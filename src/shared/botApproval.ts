@@ -282,8 +282,9 @@ export interface ApprovalKeyUse {
   /** The lines right above the buttons, by their code: the bot can send its
    *  running worker more messages and resume it; it had read outside text; it had read both that and these
    *  connected folders (none named: not known which; `remembered`: by saved
-   *  words alone, not in this conversation); the repository is in one. */
-  above: Array<{ code: 'messages' | 'outside' } | { code: 'both'; names: string[]; remembered?: true } | { code: 'repoIn'; folder: string }>;
+   *  words alone, not in this conversation); the repository is in one; its
+   *  words add these to the files the task may change. */
+  above: Array<{ code: 'messages' | 'outside' } | { code: 'addsFiles'; names: string[] } | { code: 'both'; names: string[]; remembered?: true } | { code: 'repoIn'; folder: string }>;
   keys: Array<{ name: string; connection?: string }>;
   /** Keys the tasks get too, which do not ask first. */
   also?: string[];
@@ -416,18 +417,31 @@ export const OWNER_APPROVAL_TEXT_MAX = 40;
 export const OWNER_APPROVAL_WORDS: readonly string[] = [
   '머지해', '머지', '머지해줘', '머지하자', '머지할거 머지해', '올려', '올려줘', '진행해', '진행', '진행해줘', '해', '해줘', '응', '그래', '좋아', 'ㅇㅇ', 'ㅇㅋ',
   'merge', 'merge it', 'merge them', 'ok', 'okay', 'go', 'go ahead', 'yes', 'approve', 'approved', 'ship it', 'lgtm',
+  // What the Approve button says in the other languages.
+  '승인', '승인해', '승인해 줘', '승인해줘', '승인할게', 'zatwierdź', '批准',
 ];
 
 /** Whether an owner message reads as approval of the pending requests above
- *  it: short, and one of OWNER_APPROVAL_WORDS once trimmed, lowercased and
- *  stripped of trailing punctuation and a 요/주세요/please. Pure. */
+ *  it: hasOnlyApprovalWords, and no question ("merge it?"). Pure. */
 export function isOwnerApprovalText(text: unknown): boolean {
+  return hasOnlyApprovalWords(text) && !/[?？][\s.!~?？,]*$/u.test(text as string);
+}
+
+/** Approval words that say what they approve ("merge it"), not only yes. Pure. */
+export function namesTheApproval(text: string): boolean {
+  return hasOnlyApprovalWords(text) && /^(머지|올려|승인|merge|approve|ship|zatwierdź|批准)/u.test(text.trim().toLowerCase());
+}
+
+/** Short, and one of OWNER_APPROVAL_WORDS once trimmed, lowercased and
+ *  stripped of trailing punctuation and a 요/주세요/please. Asked as a
+ *  question too, which approves nothing. Pure. */
+export function hasOnlyApprovalWords(text: unknown): boolean {
   if (typeof text !== 'string') return false;
   const t = text.trim();
   if (t.length === 0 || t.length > OWNER_APPROVAL_TEXT_MAX) return false;
   const core = t
     .toLowerCase()
-    .replace(/[\s.!~?,]+$/u, '')
+    .replace(/[\s.!~?？,]+$/u, '')
     .replace(/\s*(please|pls)$/u, '')
     .replace(/주세요$/u, '줘')
     .replace(/요$/u, '')

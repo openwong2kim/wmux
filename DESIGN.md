@@ -1643,6 +1643,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   something from it, the line says that instead, and ends in the underlined
   "Open its memory", which opens the bot's settings at Memory; the question
   stays open.
+  The same card asks when a bot's message adds files to a task whose list the
+  owner read on a card ("Let Desk add files to what this task may change?"):
+  right above the buttons one muted line names the files the yes adds.
 - **Bots off (owner decision 2026-10-15):** the page and its rail item
   exist only while the bots are on. They are turned on in Settings › Bots
   (the "Bots on" switch, whose description says it adds Bots to the

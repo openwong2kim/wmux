@@ -237,11 +237,11 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['worker.resumed', true], ['worker.waiting', true],
   ['worker.noReport', true], ['worker.stillNoReport', true],
   ['gate.checked', false], ['gate.passedNotCompleted', false],
-  ['gate.passed', false], ['gate.killed', false], ['gate.failed', false], ['gate.stopped', true],
+  ['gate.passed', false], ['gate.killed', false], ['gate.failed', false], ['gate.stopped', true], ['approval.onCard', false],
   ['gate.skipped', false], ['gate.busy', true], ['gate.noBase', true], ['gate.refused', false],
   ['gate.notRunNoBot', true], ['gate.notRunNoWorktree', true], ['gate.notRunNoBaseRef', true],
   ['research.completed', true], ['research.unverified', true], ['research.notCompleted', false], ['task.merged', true],
-  ['budget.exhausted', true], ['budget.held', true], ['bot.usageLimit', false], ['workers.full', true], ['workers.off', true], ['key.ask', true], ['start.ask', true], ['message.ask', true], ['resume.ask', true],
+  ['budget.exhausted', true], ['budget.held', true], ['bot.usageLimit', false], ['workers.full', true], ['workers.off', true], ['key.ask', true], ['start.ask', true], ['message.ask', true], ['resume.ask', true], ['files.ask', true],
   ['task.done', false], ['task.reported', false], ['task.failed', false], ['task.cancelled', false],
   ['task.apart', false], ['task.apartEmpty', false], ['task.apartWaiting', false], ['task.apartUnknown', false], ['wake.apart', false], ['routine.workersDropped', false],
   ['task.stoppedByOwner', false], ['task.inputRequired', false], ['task.keptFolderCleaned', true],
@@ -416,7 +416,7 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   const budget = budgetNoticeKeys(notice.code, args);
   if (budget) return { title: t(budget.title, vars), body: t(budget.body, vars) };
   // Its body sends the phone's reader to the computer, where this is.
-  if (/^(key|start|message|resume)\.ask$/.test(notice.code)) return { title: t(`room.notice.${notice.code}`, vars), body: t('room.approval.keyUse.once') };
+  if (/^(key|start|message|resume|files)\.ask$/.test(notice.code)) return { title: t(`room.notice.${notice.code}`, vars), body: t('room.approval.keyUse.once') };
   // The question about a stopped task: main's words, then the output block as it is.
   if (notice.code === 'gate.stopped') {
     const key = 'room.notice.gate.stopped';
@@ -458,7 +458,8 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   const key = `room.notice.${notice.code}`;
   // A PR closed with no title known says only its number; a worker card
   // written before it named its task says what happened only.
-  const titleKey = UNTITLED_NOTICE_CODES.has(notice.code) && args.title === undefined ? `${key}.untitled`
+  const titleKey = notice.code === 'approval.onCard' && Number(args.total) > 1 ? `${key}.many`
+    : UNTITLED_NOTICE_CODES.has(notice.code) && args.title === undefined ? `${key}.untitled`
     // A no-changes skip names its task (a card written before it did does not).
     : notice.code === 'gate.skipped' && typeof args.title === 'string' ? `${key}.titled`
       // Only what there is: no "0 new".

@@ -1038,11 +1038,12 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
         if (botTaskStoppedWaiting(t)) void getHandoffRouter()?.closeTaskQuestions(t.entry.id).catch(() => undefined);
         // A task that is over waits for no answer. One that failed or was
         // cancelled stays stopped, so that its bot does not go on with it; a
-        // failed one taken up again is asked about again.
+        // failed one taken up again is asked about again, or for the first
+        // time when it failed before it could be.
         if (t.entry.dispatch?.origin.kind !== 'bot') return;
         if (t.to === 'completed') void liftGateStop(t.entry.id);
         else if (t.to === 'cancelled' || t.to === 'failed') void getHandoffRouter()?.closeStopQuestion(t.entry.id).catch(() => undefined);
-        else if (t.from === 'failed' && t.entry.sameFailure?.stopped) void stopOnSameFailure(t.entry.id);
+        else if (t.from === 'failed' && t.entry.sameFailure) void stopOnSameFailure(t.entry.id);
       }));
       // A task's branch (the Bots page, and the gate's merged PRs).
       const branches = new TaskBranchCache(async (owner) => {

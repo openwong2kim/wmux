@@ -983,6 +983,18 @@ describe('a research task (scratch folder, no worktree)', () => {
     deliver = false;
     expect(await resume()).not.toHaveProperty('note');
     expect(addFiles).toHaveBeenCalledTimes(1);
+    // A list the owner read: they are asked about the files, and their yes adds them.
+    deliver = true;
+    tainted = false;
+    Object.assign(listed.dispatch, { filesShown: true });
+    const askWords = vi.fn((): { why: string } | { permit: string } => ({ why: 'the owner is asked' }));
+    Object.assign(ports, { askWords });
+    expect(await resume()).toMatchObject({ ok: false, code: 'not_now', message: 'the owner is asked' });
+    expect(askWords).toHaveBeenCalledWith(BOT, TASK, 'go on\nadd files: docs', { files: ['docs'], clean: true, taskTainted: true });
+    askWords.mockReturnValue({ permit: grantKeyPermit({ botId: BOT, items: [{ kind: 'files', id: '[]' }], fingerprint: 'f' }) });
+    expect(await resume()).toMatchObject({ ok: true, note: expect.stringContaining('Added') });
+    expect(addFiles).toHaveBeenCalledTimes(2);
+    __resetKeyPermitsForTesting();
     await settled(store);
   });
 
@@ -1027,6 +1039,29 @@ describe('a research task (scratch folder, no worktree)', () => {
     expect(await resumeWorker(ports, 'wtask-abc-12345678', { kind: 'bot', botId: BOT })).toMatchObject({ ok: false, code: 'not_now', message: 'the owner is asked' });
     expect(typeLine).not.toHaveBeenCalled();
     await settled(store);
+  });
+
+  it('a stop that lands while the worker\'s new pane opens ends that worker; the owner\'s resume goes on', async () => {
+    for (const by of [{ kind: 'bot' as const, botId: BOT }, { kind: 'owner' as const }]) {
+      const store = ReclaimedWorkers.at(path.join(dir, by.kind));
+      await reclaimWorker(reclaimPorts(store, [session()], { row: () => row('review_requested'), turnEnded: () => true }).ports, row('review_requested'), 'reported');
+      let stopped: string | null = null;
+      const stopAgent = vi.fn(async () => ({ ok: true, stopped: true }));
+      const ports: WorkerResumePorts = {
+        store, listSessions: async () => [], typeLine: vi.fn(() => true), now: () => 9_000, gatewayTask: () => false, senderSignedIn: () => false, folderExists: () => true,
+        respawn: async () => { stopped = 'the owner is asked'; return { ok: true as const, workspaceId: 'ws-new', sessionId: 'daemon-9' }; },
+        agentAlive: async () => true, stopAgent, gateStopped: () => stopped,
+      };
+      const r = await resumeWorker(ports, 'wtask-abc-12345678', by);
+      if (by.kind === 'bot') {
+        expect(r).toMatchObject({ ok: false, code: 'not_now', message: 'the owner is asked' });
+        expect(stopAgent).toHaveBeenCalledWith('daemon-9');
+      } else {
+        expect(r).toMatchObject({ ok: true });
+        expect(stopAgent).not.toHaveBeenCalled();
+      }
+      await settled(store);
+    }
   });
 });
 
