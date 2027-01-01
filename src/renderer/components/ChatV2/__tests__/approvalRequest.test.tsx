@@ -231,6 +231,24 @@ describe('what the card shows', () => {
     expect(text()).toBe('mv \u05d0\u05d1 \u05d2\u05d3 && echo a  \nls \\ \n-a');
   });
 
+  it('says Windows line ends once when an edit has no other, and marks them everywhere else', async () => {
+    const edit = async (input: object, tool = 'Edit') => {
+      await show(asks(JSON.stringify(input, null, 2), { tool }));
+      return [[...host.querySelectorAll('[data-field] > :last-child')].map((f) => f.textContent), q('[data-chatv2-line-ends]')?.textContent];
+    };
+    const cr = '\u27e8U+000D\u27e9';
+    expect(await edit({ old_string: 'a\r\nb', new_string: 'a\r\nc\r\n' })).toEqual([['a\nb', 'a\nc\u21b5'], 'Windows line ends']);
+    // Ends that differ, in one text or between the two, and a CR of its own.
+    expect(await edit({ old_string: 'a\r\nb\nc' })).toEqual([[`a${cr}\nb\nc`], undefined]);
+    expect(await edit({ old_string: 'a\r\nb', new_string: 'a\nb' })).toEqual([[`a${cr}\nb`, 'a\nb'], undefined]);
+    expect(await edit({ content: 'a\r\nb\rc' }, 'Write')).toEqual([[`a${cr}\nb${cr}c`], undefined]);
+    // Not in a command, or in what may be one.
+    expect(await edit({ command: 'cd a\r\nls\r\n' }, 'mcp__ssh__run')).toEqual([[`cd a${cr}\nls${cr}\u21b5`], undefined]);
+    await show(asks('cd a\r\nls\r\n'));
+    expect(text()).toBe(`cd a${cr}\nls${cr}\n`);
+    expect(q('[data-chatv2-line-ends]')).toBeNull();
+  });
+
   it('draws a text of a megabyte in one pass over it', async () => {
     for (const long of [`${' '.repeat(500_000)}x`, 'a '.repeat(300_000), '\u05d0 '.repeat(300_000), ' \n'.repeat(300_000)]) {
       const started = Date.now();

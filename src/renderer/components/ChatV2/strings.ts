@@ -88,6 +88,7 @@ export const S = {
   get requestUnknownField() { return t('chat2.requestUnknownField'); },
   get requestMayCarry() { return t('chat2.requestMayCarry'); },
   get requestTooLong() { return t('chat2.requestTooLong'); },
+  get windowsLineEnds() { return t('chat2.windowsLineEnds'); },
   get requestFailed() { return t('chat2.requestFailed'); },
   get requestChanged() { return t('chat2.requestChanged'); },
   showRequest: (size: string) => t('chat2.showRequest', { size }),

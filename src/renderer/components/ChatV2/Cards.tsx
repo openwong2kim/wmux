@@ -9,7 +9,7 @@ import { useT } from '../../hooks/useT';
 import { S } from './strings';
 import { toolFamily } from './rows';
 import { relativeToCwd } from './format';
-import { isDestructive, isShell, requestNotes, RequestText, requestTitle, sizeText, useSeenEnd, useWholeRequest, type ReadBody } from './approvalRequest';
+import { isDestructive, isShell, requestNotes, RequestText, requestTitle, sizeText, useSeenEnd, useWholeRequest, windowsLineEnds, type ReadBody } from './approvalRequest';
 import { IconCheck, IconWarning, IconX } from '../icons';
 
 // When this renderer first saw each request, by request id. The arm counts
@@ -179,6 +179,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
     return { title: requestTitle(request.tool), subject: read.text, destructive: isDestructive(request.tool, read.text), partial: false };
   }, [block, cwd, request, read.text]);
   const destroys = asked.destructive;
+  const windowsEnds = useMemo(() => !!request && windowsLineEnds(request.tool, read.text), [request, read.text]);
   const ask = { ...asked, destructive: destroys || !!request?.unsandboxed };
   // Not to its end yet, or there is no change to read yet.
   const unread = !read.whole || !seen;
@@ -279,9 +280,10 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
         </div>
         <p className="wmux-chatv2-card-title">{ask.title}</p>
         <div ref={textRef} className="wmux-chatv2-card-subject" data-mono dir="ltr" {...(scrolled || read.cut ? { role: 'region', 'aria-label': S.requestText, tabIndex: 0 } : {})}>
-          {request ? <RequestText tool={request.tool} text={read.text} commandChars={request.commandChars} /> : ask.subject}
+          {request ? <RequestText tool={request.tool} text={read.text} commandChars={request.commandChars} plainLineEnds={windowsEnds} /> : ask.subject}
           {read.whole && <div ref={endRef} className="wmux-chatv2-card-end" />}
         </div>
+        {windowsEnds && <p className="wmux-chatv2-card-note" data-chatv2-line-ends>{S.windowsLineEnds}</p>}
         {(request ? requestNotes(request) : ask.partial ? [S.partOfRequest] : []).map((note) => <p key={note} className="wmux-chatv2-card-note" data-chatv2-partial>{note}</p>)}
         {request?.unsandboxed && <p className="wmux-chatv2-card-warning" data-chatv2-unsandboxed><IconWarning size={16} />{S.approveUnsandboxed}</p>}
         {destroys && <p className="wmux-chatv2-card-warning"><IconWarning size={16} />{request && !isShell(request.tool) ? S.approveDestructiveText : S.approveDestructive}</p>}

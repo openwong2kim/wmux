@@ -529,6 +529,7 @@ export const pl = {
   'chat2.requestUnknownField': "Ma część, której ta wersja wmux nie zna.",
   'chat2.requestMayCarry': "Agent nie podaje, czy to polecenie dostaje dodatkowe uprawnienia lub opuszcza piaskownicę.",
   'chat2.requestTooLong': "Usuwany plik jest zbyt długi, aby pokazać jego treść.",
+  'chat2.windowsLineEnds': "Końce wierszy Windows",
   'chat2.requestFailed': "Nie udało się wczytać całego żądania.",
   'chat2.requestChanged': "Żądanie się zmieniło. Sprawdź je ponownie.",
   'chat2.showRequest': "Pokaż całe żądanie ({size})",

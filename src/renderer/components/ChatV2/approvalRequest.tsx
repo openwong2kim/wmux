@@ -208,8 +208,19 @@ function Field({ name, label, kind, children }: { name: string; label: React.Rea
   );
 }
 
+/**
+ * Whether an edit's texts have Windows line ends and no other: the card says so
+ * once instead of marking every line. Texts that differ in their line ends keep
+ * the marks, and so does a command, where a carriage return changes what runs.
+ */
+export function windowsLineEnds(tool: string, text: string): boolean {
+  if (!FILE_TOOLS.has(tool)) return false;
+  const broken = strings(requestFields(tool, text)?.map(([, value]) => value)).filter((value) => /[\r\n]/.test(value));
+  return broken.length > 0 && broken.every((value) => !/\r(?!\n)|(?<!\r)\n/.test(value));
+}
+
 /** Memoized: the card draws again for its timer and its buttons, a long text does not. */
-export const RequestText = memo(function RequestText({ tool, text, commandChars }: { tool: string; text: string; commandChars?: number }) {
+export const RequestText = memo(function RequestText({ tool, text, commandChars, plainLineEnds = false }: { tool: string; text: string; commandChars?: number; plainLineEnds?: boolean }) {
   const fields = useMemo(() => requestFields(tool, text), [tool, text]);
   // The command, then what goes with it, apart: a line of a command can read like a field.
   if (commandChars !== undefined) {
@@ -225,7 +236,8 @@ export const RequestText = memo(function RequestText({ tool, text, commandChars 
   const known = FILE_TOOLS.has(tool) ? fileFields() : new Map<string, FieldName>();
   return (
     <>
-      {fields.map(([name, value]) => {
+      {fields.map(([name, given]) => {
+        const value = plainLineEnds && typeof given === 'string' ? given.replaceAll('\r\n', '\n') : given;
         const [label, kind] = known.get(name) ?? [];
         const shown = fieldText(value, !!label, text.startsWith('{\n'));
         // A last line end shows as nothing: it gets a sign of its own.
