@@ -588,7 +588,7 @@ describe('a key that asks first', () => {
     const say = (text: string) => deliverWorkerMessage({
       row: () => task, livePane: async () => 'pty-1', submit: async () => true, botName: () => 'Desk', addFiles,
       senderTainted: () => true, senderSignedIn: () => false, senderWakeId: () => 'w-1', guestOfWake: () => false, noteFolders: async () => true,
-      askWords: (botId, w, about) => asks.words(botId, w, about),
+      askWords: (...a) => asks.words(...a),
     }, new WorkerMessageLimiter(), BOT.botId, { taskId: 'wtask-1', text });
     try {
       startConversation(BOT.botId, { tainted: true, signedIn: false }, { fresh: true });
