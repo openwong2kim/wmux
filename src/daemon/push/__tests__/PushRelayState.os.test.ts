@@ -12,7 +12,9 @@ const id: RelayTokenId = { relayUrl: RELAY, apnsToken: TOKEN };
 describe('PushRelayState on disk', () => {
   let dir: string;
   let now: number;
-  const open = (): PushRelayState => new PushRelayState({ dir, now: () => now });
+  // Not after the folder is gone: on Windows it starts a process.
+  const scheduleHarden = (): void => undefined;
+  const open = (): PushRelayState => new PushRelayState({ dir, now: () => now, scheduleHarden });
   const file = (): string => path.join(dir, PUSH_RELAY_STATE_FILE);
 
   beforeEach(() => {
@@ -50,7 +52,7 @@ describe('PushRelayState on disk', () => {
 
   it('writes nothing for a push that changes nothing', () => {
     const write = vi.fn();
-    const state = new PushRelayState({ dir, now: () => now, write });
+    const state = new PushRelayState({ dir, now: () => now, write, scheduleHarden });
     state.noteAccepted(id, undefined);
     state.noteServiceAnswers(RELAY);
     state.noteAsked(RELAY);

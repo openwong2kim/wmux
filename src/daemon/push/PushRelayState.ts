@@ -58,8 +58,9 @@ export interface PushRelayStateOptions {
   dir?: string;
   now?: () => number;
   log?: (level: 'info' | 'warn' | 'error', message: string) => void;
-  /** Test seam. */
+  /** Test seams. */
   write?: (filePath: string, data: unknown) => void;
+  scheduleHarden?: (filePath: string) => void;
 }
 
 function hash(...parts: string[]): string {
@@ -192,12 +193,9 @@ export class PushRelayState {
     if (!this.filePath) return;
     const file: StateFileV1 = { v: 1, tokens: Object.fromEntries(this.tokens), relays: Object.fromEntries(this.relays) };
     try {
-      if (this.opts.write) this.opts.write(this.filePath, file);
-      else {
-        atomicWriteJSONSync(this.filePath, file);
-        // A receipt is not for other accounts of this machine.
-        scheduleTokenFileReHarden(this.filePath);
-      }
+      (this.opts.write ?? atomicWriteJSONSync)(this.filePath, file);
+      // A receipt is not for other accounts of this machine.
+      (this.opts.scheduleHarden ?? scheduleTokenFileReHarden)(this.filePath);
       this.writeFailed = false;
     } catch (err) {
       // Still right in memory; a restart costs one more try per token.
