@@ -5,6 +5,7 @@ import type { Party } from '../../../shared/handoff';
 import type { CardKind, RoomCard, ThreadId, ThreadSummary } from '../../../shared/room';
 import { MEMORY_CARD_WORDS, SKILL_CARD_LINES } from '../../../shared/botSkill';
 import type { FactoryBotRow } from './factoryPorts';
+import { approvalLine, approvalTitle } from './approvalWords';
 import { getLocale } from '../../i18n';
 import { closesFence, fenceOpenLength } from '../../../shared/markdownFence';
 import { APP_NOT_ANSWERED, RESUMABLE_NOTICE_CODES } from '../../../shared/phoneRoomNotices';
@@ -549,12 +550,12 @@ export const ASKED_WHY: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** A card's first line, "<bot> asks: <why>", in the app's language: a why of
- *  the bot's own stays as it wrote it. */
-function askedLine(line: string, t: T): string {
+ *  the bot's own stays as it wrote it (`own`: this card's always is). */
+function askedLine(line: string, t: T, own = false): string {
   const at = line.indexOf(' asks: ');
   if (at <= 0) return line;
   const why = line.slice(at + ' asks: '.length);
-  const key = ASKED_WHY.get(why);
+  const key = own ? undefined : ASKED_WHY.get(why);
   return t('room.approval.skill.asks', { name: line.slice(0, at), reason: key ? t(key) : why });
 }
 
@@ -585,6 +586,27 @@ export function savingCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, 
   return { title: savingLine(card.title, t) ?? card.title, body: lines.join('\n') };
 }
 
+/** An approval card of an act (a merge, a release, a comment…) with main's
+ *  title, "<bot> asks:" and main's own sentences in the app's language, each
+ *  only when it is exactly one main writes (approvalWords.ts); the blocks and
+ *  the bot's reason stay. A title that is not known leaves the whole card as
+ *  it is: null. Pure over `t`. */
+export function actCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
+  const title = card.kind === 'approval' ? approvalTitle(card.title, t) : null;
+  if (title === null) return null;
+  let fence = 0;
+  const lines = (card.body ?? '').split('\n').map((line, i) => {
+    if (fence > 0) {
+      if (closesFence(line, fence)) fence = 0;
+      return line;
+    }
+    fence = fenceOpenLength(line);
+    if (fence > 0) return line;
+    return i === 0 ? askedLine(line, t, true) : approvalLine(line, t) ?? line;
+  });
+  return { title, body: lines.join('\n') };
+}
+
 /** The card of a bot that asks for an app: main's title (botSecret.rpc.ts
  *  requestApp) in the reader's language, the bot's reason as it wrote it. */
 export function appCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
@@ -592,9 +614,11 @@ export function appCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: 
   return m ? { title: t('appRequest.card', { app: m[1] }), body: card.body ?? '' } : null;
 }
 
-/** A card main words itself, in the reader's language; null for any other. */
+/** A card main words itself, in the reader's language; null for any other. An
+ *  act's comes before the ones known by a line of their body: the text it
+ *  publishes may hold such a line. */
 export function wordedCard(card: Pick<RoomCard, 'kind' | 'title' | 'body' | 'actor' | 'notice'>, t: T): { title: string; body: string } | null {
-  return noticeText(card, t) ?? skillCardText(card, t) ?? savingCardText(card, t) ?? appCardText(card, t) ?? routineCardText(card, t);
+  return noticeText(card, t) ?? actCardText(card, t) ?? skillCardText(card, t) ?? savingCardText(card, t) ?? appCardText(card, t) ?? routineCardText(card, t);
 }
 
 /** A card's title and body as the owner reads them: a factory system card

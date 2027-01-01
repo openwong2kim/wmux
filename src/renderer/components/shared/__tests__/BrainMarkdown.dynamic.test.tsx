@@ -476,6 +476,16 @@ describe('renderBrainMarkdown richCode (the Bots chat)', () => {
     expect(container.querySelector('pre[data-brain-md-code]')?.className).toContain('border');
   });
 
+  it('says no label that tells the owner nothing: plain text and main\'s own payload mark; any other language, and the block, stay', () => {
+    const labels = (lang: string) => {
+      act(() => { root.render(createElement('div', null, renderBrainMarkdown(`\`\`\`${lang}\nv1.2.3\n\`\`\``, { richCode: true }))); });
+      expect(container.querySelector('[data-brain-md-code-rich] pre')?.textContent, lang).toBe('v1.2.3');
+      return container.querySelector('[data-brain-md-code-lang]')?.textContent ?? null;
+    };
+    expect(['text', 'plaintext', 'wmux-payload'].map(labels)).toEqual([null, null, null]);
+    expect(['ts', 'diff', 'wmux-payload-2', 'payload'].map(labels)).toEqual(['ts', 'diff', 'wmux-payload-2', 'payload']);
+  });
+
   it('an html block with htmlPreview: Code first, Preview in a sandboxed frame; other blocks and the option off keep no toggle', () => {
     const source = '```html\n<p>hi</p><script>alert(1)</script>\n```';
     act(() => {
