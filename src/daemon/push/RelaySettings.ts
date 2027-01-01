@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { scheduleTokenFileReHarden, secureWriteTokenFile } from '../../shared/security';
-import type { PushRelayChange, PushRelayOff } from '../../shared/pushRelay';
+import type { PushRelayChange, PushRelayStatus } from '../../shared/pushRelay';
 
 export const PUSH_RELAY_FILE = 'push-relay.json';
 
@@ -90,7 +90,7 @@ export class RelaySettings {
   }
 
   /** What Settings may show. Never the secret. */
-  view(): { off: PushRelayOff | null; source: 'settings' | 'environment' | null; relayUrl: string | null; on: boolean } {
+  view(): PushRelayStatus {
     const setting = this.load();
     const relay = setting ? setting.relay ?? relayFromEnv(this.opts.env) : null;
     return {

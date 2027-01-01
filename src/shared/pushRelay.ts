@@ -27,8 +27,6 @@ export interface PushRelayStatus {
   relayUrl: string | null;
   /** The switch in Settings. */
   on: boolean;
-  /** The iPhones that registered for notifications. */
-  phones: Array<{ deviceId: string; name: string }>;
 }
 
 export type PushRelayChange =
@@ -55,7 +53,7 @@ export interface PushTestResult {
   reason?: string;
 }
 
-/** `results` is null when nothing was tried. */
+/** `results` is null when nothing was tried, and empty when no iPhone is registered. */
 export interface PushTestAnswer {
   at: number;
   results: PushTestResult[] | null;

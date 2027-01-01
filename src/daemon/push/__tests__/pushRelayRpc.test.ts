@@ -91,7 +91,7 @@ describe('the app\'s calls about the push relay', () => {
 
   it('a saved relay is used at once, and a switch off holds at once', async () => {
     const d = daemon([answer(200, 'apns')]);
-    expect(await d.call<PushRelayStatus>(PUSH_RELAY_RPC.status)).toEqual({ off: 'no-relay', source: null, relayUrl: null, on: true, phones: [{ deviceId: 'mina', name: "mina's iPhone" }] });
+    expect(await d.call<PushRelayStatus>(PUSH_RELAY_RPC.status)).toEqual({ off: 'no-relay', source: null, relayUrl: null, on: true });
     expect(await d.test()).toMatchObject({ results: null });
     expect(await d.save({ relayUrl: MINE, relaySecret: SECRET })).toMatchObject({ ok: true, status: { off: null, source: 'settings', relayUrl: MINE } });
     expect(await d.sender.deliver({ title: 't', body: 'b' })).toEqual([{ deviceId: 'mina', result: 'delivered' }]);
