@@ -22,6 +22,7 @@ import {
   type ChatV2Status,
 } from '../../../shared/chatv2/ipc';
 import {
+  CHATV2_APPROVAL_REQUEST_BYTES,
   CHATV2_BODY_STORE_MAX_BYTES,
   CHATV2_DISPOSE_TIMEOUT_MS,
   CHATV2_IDLE_REST_MS,
@@ -96,6 +97,8 @@ interface HeldDecision {
   revision?: string;
   /** The digest of what the permission card asks; an allow that names one must name this. */
   digest?: string;
+  /** The card's block holds a part of what it asks, so an allow must name the digest. */
+  cut?: boolean;
   native: NativeDecisionRef;
   /** The registry record, or null when none was made (failed closed). */
   registryId: string | null;
@@ -1144,8 +1147,10 @@ class Host implements ChatV2Host {
     const held = live.decisions.get(p.requestId);
     // Allowed for another text than the one that waits now. Nothing is awaited
     // between this and the two answer paths, and both refuse a card replaced later.
-    if (held?.kind === 'permission' && p.decision === 'allow' && p.digest !== undefined && p.digest !== held.digest) {
-      return chatV2Error('approval-refused', 'prompt-changed');
+    if (held?.kind === 'permission' && p.decision === 'allow') {
+      if (p.digest === undefined ? held.cut : p.digest !== held.digest) {
+        return chatV2Error('approval-refused', p.digest === undefined ? 'request-not-shown' : 'prompt-changed');
+      }
     }
     if (held?.desktopOnly) return this.answerDesktopOnly(live, p, held);
     const registry = this.deps.approvals();
@@ -2018,7 +2023,7 @@ class Host implements ChatV2Host {
       kind: decision.kind,
       requestId: decision.requestId,
       ...(revision !== undefined ? { revision } : {}),
-      ...(decision.kind === 'permission' ? { digest: decision.request.digest } : {}),
+      ...(decision.kind === 'permission' ? { digest: decision.request.digest, cut: decision.request.bytes > CHATV2_APPROVAL_REQUEST_BYTES } : {}),
       native,
       registryId: null,
       failClosed: false,
