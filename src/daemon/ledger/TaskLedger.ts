@@ -89,7 +89,7 @@ import { A2A_REMOTE_MESSAGE_ID_RE, parseA2aRemoteProgress } from '../../shared/a
 import { SPAWN_BASE_NOTE_MAX } from '../../shared/a2aSpawn';
 import { MAX_FANOUT_DEPTH } from '../../shared/fanoutTaskCaps';
 import { FANOUT_SCOPE_ENTRY_MAX_CHARS, FANOUT_SCOPE_MAX_ENTRIES } from '../../shared/fanoutTaskGraph';
-import { allowedFilesOf } from '../../shared/agreedFiles';
+import { filesToAdd } from '../../shared/agreedFiles';
 import type { CompletionEvidence } from '../../shared/types';
 
 export const LEDGER_FILENAME = 'task-ledger.jsonl';
@@ -1115,10 +1115,9 @@ export class TaskLedger {
     return this.serialize(async () => {
       const entry = this.entries.get(id);
       if (!entry?.dispatch?.files) return 'the task was started with no list of files';
-      const had = allowedFilesOf(entry.dispatch);
-      const fresh = files.filter((f) => !had.includes(f));
+      const fresh = filesToAdd(entry.dispatch, files);
+      if ('error' in fresh) return fresh.error;
       if (fresh.length === 0) return null;
-      if (had.length + fresh.length > FANOUT_SCOPE_MAX_ENTRIES) return `a task's list holds at most ${FANOUT_SCOPE_MAX_ENTRIES} entries; name a folder instead`;
       const dispatch = copyDispatch({ ...entry.dispatch, filesAdded: [...(entry.dispatch.filesAdded ?? []), { files: fresh, at }] });
       const updated: LedgerEntry = this.redact({ ...entry, dispatch });
       await this.append({ op: 'entry', entry: updated });

@@ -104,11 +104,10 @@ describe.each([['this git', defaultGit], ['a git with no merge-tree --write-tree
     const ended = (await push(['src'], { ended: true })) as { error: string };
     expect(ended.error).toMatch(/end the turn.*worker_resume.*"add files: path, path"/);
     expect(ended.error).not.toContain('input_required');
-    // A list the owner read: the line is not offered, the ways that work are.
+    // A list the owner read: the line is offered, and that they are asked first.
     for (const over of [{ ownerRead: true }, { ownerRead: true, ended: true }]) {
       const read = (await push(['src'], over)) as { error: string };
-      expect(read.error).toMatch(/Take those changes out.*neither you nor the bot can add to it.*Create PR/);
-      expect(read.error).not.toContain('add files:');
+      expect(read.error).toMatch(/Take those changes out.*wmux asks them before it adds to it.*"add files: path, path".*Create PR/);
     }
     // Allowed since, or with no list: the same commit goes.
     expect(await push(['src', 'lib/*.ts'])).toMatchObject({ ok: true });

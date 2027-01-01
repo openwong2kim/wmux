@@ -22,6 +22,7 @@ import {
   type ChatV2Status,
 } from '../../../shared/chatv2/ipc';
 import {
+  CHATV2_APPROVAL_REQUEST_BYTES,
   CHATV2_BODY_STORE_MAX_BYTES,
   CHATV2_DISPOSE_TIMEOUT_MS,
   CHATV2_IDLE_REST_MS,
@@ -36,7 +37,7 @@ import {
 } from '../../../shared/chatv2/limits';
 import { chatPaneStatus, chatPendingSummary, chatStatusAnnounced, type ChatPaneEdge, type ChatPaneState } from '../../../shared/chatv2/paneState';
 import { agentExecEnv } from '../../../shared/execEnv';
-import { newChatSession, sessionNeedsInput, type Attachment, type Block, type Session, type TurnOutcome } from '../../../shared/chatv2/session';
+import { newChatSession, sessionNeedsInput, type ApprovalRequest, type Attachment, type Block, type Session, type TurnOutcome } from '../../../shared/chatv2/session';
 import { CHAT_IMAGE_EXTENSIONS, CHAT_IMAGE_MAX_BYTES } from '../../../shared/transcript/chatAttachments';
 import type { DecisionForm, NativeDecisionOutcome, NativeDecisionRef, NativeDecisionReply } from '../../approvals/types';
 import { ClaudeDriver } from './claude/claudeDriver';
@@ -53,6 +54,8 @@ import type { ResumeBinding } from '../../../shared/agentResume';
 import { findExecutable } from '../../../shared/exeSearch';
 import { sameProcessStartTime } from '../../phantomExit';
 import { classifyShell } from '../../shell-integration';
+import { withLinks } from './approvalRequest';
+import { phoneRequest, type PhoneRequest } from './phoneRequest';
 import { ChatV2Store } from './store';
 import { loadChatSkills } from '../../transcript/chatSkills';
 import {
@@ -96,6 +99,8 @@ interface HeldDecision {
   revision?: string;
   /** The digest of what the permission card asks; an allow that names one must name this. */
   digest?: string;
+  /** The card's block holds a part of what it asks, so an allow must name the digest. */
+  cut?: boolean;
   native: NativeDecisionRef;
   /** The registry record, or null when none was made (failed closed). */
   registryId: string | null;
@@ -103,13 +108,21 @@ interface HeldDecision {
   failClosed: boolean;
   /**
    * The record landed on the `none` channel (native phone decisions are
-   * off): a view-only card for the phone, answered from the desktop only,
+   * off, or a phone may not allow this request): answered from the desktop,
    * straight to the driver.
    */
   desktopOnly: boolean;
+  /** A `desktopOnly` card a phone may still deny. */
+  phoneMayDeny: boolean;
+  /** What the driver raised, and what a phone was shown of it. */
+  asked: ChatV2DriverDecision;
+  phone?: PhoneRequest;
+  /** A permission: its request as every view gets it, with the links of its files, and the event that carries it. */
+  request?: ApprovalRequest;
+  event?: HarnessEvent;
   /** When the host recorded it; a desktop-only answer arms CHATV2_ANSWER_ARM_MS later. */
   notedAt: number;
-  /** A desktop-only answer is on its way to the driver. */
+  /** An answer to a desktop-only card is on its way to the driver. */
   answering: boolean;
   /** Settles once the registry call (and a fail-closed deny) is done. */
   recorded: Promise<void>;
@@ -117,7 +130,8 @@ interface HeldDecision {
 
 type InboxItem =
   | { kind: 'event'; driver: ChatV2Driver; event: HarnessEvent }
-  | { kind: 'decision'; driver: ChatV2Driver; decision: ChatV2DriverDecision }
+  /** `again`: the card to record anew, unless it is settled by then. */
+  | { kind: 'decision'; driver: ChatV2Driver; decision: ChatV2DriverDecision; again?: HeldDecision }
   | { kind: 'gone'; requestId: string }
   | { kind: 'exited'; driver: ChatV2Driver }
   | { kind: 'stamp'; event: HarnessEvent };
@@ -1144,8 +1158,10 @@ class Host implements ChatV2Host {
     const held = live.decisions.get(p.requestId);
     // Allowed for another text than the one that waits now. Nothing is awaited
     // between this and the two answer paths, and both refuse a card replaced later.
-    if (held?.kind === 'permission' && p.decision === 'allow' && p.digest !== undefined && p.digest !== held.digest) {
-      return chatV2Error('approval-refused', 'prompt-changed');
+    if (held?.kind === 'permission' && p.decision === 'allow') {
+      if (p.digest === undefined ? held.cut : p.digest !== held.digest) {
+        return chatV2Error('approval-refused', p.digest === undefined ? 'request-not-shown' : 'prompt-changed');
+      }
     }
     if (held?.desktopOnly) return this.answerDesktopOnly(live, p, held);
     const registry = this.deps.approvals();
@@ -1164,9 +1180,9 @@ class Host implements ChatV2Host {
   }
 
   /**
-   * The desktop's answer to a card on the `none` channel: no phone can answer
+   * The desktop's answer to a card on the `none` channel: no phone can allow
    * it, so it goes straight to the driver, under the same arming delay and
-   * one answer at a time; the registry's view-only card is then dropped.
+   * one answer at a time; the registry's view-only card is then settled.
    */
   private async answerDesktopOnly(live: Live, p: ChatV2ParamsByMethod['answer'], held: HeldDecision): Promise<Result<'answer'>> {
     if (this.deps.now() - held.notedAt < CHATV2_ANSWER_ARM_MS) return chatV2Error('approval-refused', 'answer-too-soon');
@@ -1175,6 +1191,9 @@ class Host implements ChatV2Host {
     if (!driver) return chatV2Error('approval-not-found', 'That request is no longer waiting.');
     held.answering = true;
     try {
+      if (p.decision === 'allow' && !(await this.stillAsShown(live, held, true))) {
+        return live.decisions.has(held.requestId) ? chatV2Error('approval-refused', 'prompt-changed') : chatV2Error('approval-not-found', 'That request is no longer waiting.');
+      }
       const reply: NativeDecisionReply = {
         decision: p.decision === 'allow' ? 'approve' : 'deny',
         formKind: held.kind,
@@ -1183,12 +1202,12 @@ class Host implements ChatV2Host {
       };
       const outcome = await this.settleAnswer(live, held, driver, reply);
       if (outcome === 'ok') {
-        void this.deps.approvals()?.expireNative(live.record.paneId, held.native, 'answered-locally');
+        void this.deps.approvals()?.settleFromDesktop(live.record.paneId, held.native, reply.decision);
         return { ok: true };
       }
-      return outcome === 'not-found'
-        ? chatV2Error('approval-not-found', 'That request is no longer waiting.')
-        : chatV2Error('approval-refused', 'answer-uncertain');
+      if (outcome !== 'not-found') return chatV2Error('approval-refused', 'answer-uncertain');
+      void this.deps.approvals()?.expireNative(live.record.paneId, held.native, 'answered-locally');
+      return chatV2Error('approval-not-found', 'That request is no longer waiting.');
     } finally {
       held.answering = false;
     }
@@ -1582,11 +1601,41 @@ class Host implements ChatV2Host {
     if (native.threadId !== live.record.chatSessionId || native.relayId !== live.epoch) return 'not-found';
     const held = [...live.decisions.values()].find((h) => h.native.requestId === native.requestId);
     const driver = live.driver;
-    if (!held || held.failClosed || held.desktopOnly || !driver) return 'not-found';
+    if (!held || held.failClosed || !driver) return 'not-found';
+    if (held.desktopOnly && !(held.phoneMayDeny && reply.decision === 'deny')) return 'not-found';
     // The record answered is the card the driver raised last: a request raised
     // again (its diff changed) has a new revision and a new record.
     if (native.digest !== held.native.digest) return 'changed';
-    return this.settleAnswer(live, held, driver, { ...reply, ...(held.revision !== undefined ? { revision: held.revision } : {}) });
+    // The desktop's own answer to such a card does not pass the registry's claim.
+    if (held.answering) return 'unavailable';
+    const { atDesktop, ...answer } = reply;
+    if (answer.decision === 'approve' && !(await this.stillAsShown(live, held, atDesktop === true))) return 'changed';
+    held.answering = held.desktopOnly;
+    try {
+      return await this.settleAnswer(live, held, driver, { ...answer, ...(held.revision !== undefined ? { revision: held.revision } : {}) });
+    } finally {
+      held.answering = false;
+    }
+  }
+
+  /**
+   * Whether the card still tells where its request leads: a link or a file may
+   * have changed on disk since. If not, the request gets a new card. The
+   * desktop's card tells only the links of a file edit, and a disk that does
+   * not say in time does not hold its allow up.
+   */
+  private async stillAsShown(live: Live, held: HeldDecision, atDesktop: boolean): Promise<boolean> {
+    const { asked, phone: shown } = held;
+    if (asked.kind !== 'permission' || (!asked.files && (atDesktop || asked.folder === undefined))) return true;
+    const driver = live.driver;
+    const now = await phoneRequest(asked, live.record.session.cwd);
+    if (live.decisions.get(held.requestId) !== held || live.driver !== driver || !driver) return false;
+    const same = atDesktop
+      ? now.late || JSON.stringify(now.links) === JSON.stringify(shown?.links ?? [])
+      : shown && !now.viewOnly && now.phoneText === shown.phoneText;
+    if (same) return true;
+    this.enqueue(live, { kind: 'decision', driver, decision: asked, again: held });
+    return false;
   }
 
   /** Hand one reply to the driver; on `ok` / `not-found` the card settles in the transcript. */
@@ -1927,7 +1976,16 @@ class Host implements ChatV2Host {
     try {
       for (let item = live.inbox.shift(); item; item = live.inbox.shift()) {
         try {
-          if (item.kind === 'decision') await this.recordDecision(live, item.driver, item.decision);
+          if (item.kind === 'decision') {
+            const { again } = item;
+            if (again && live.decisions.get(item.decision.requestId) !== again) continue;
+            await this.recordDecision(live, item.driver, item.decision);
+            const held = live.decisions.get(item.decision.requestId);
+            if (!again?.event || !held) continue;
+            held.event = again.event;
+            // The desktop's card carries the links too: it is raised again with them.
+            if (held.digest !== again.digest || held.failClosed) this.take(live, { kind: 'event', driver: item.driver, event: again.event });
+          }
           else this.take(live, item);
         } catch (error) {
           this.deps.log('error', `[chatv2] ${live.record.paneId}: ${String(error)}`);
@@ -1980,9 +2038,14 @@ class Host implements ChatV2Host {
         }
         const asked = event.type === 'approval.requested' || event.type === 'question.asked';
         const held = asked ? live.decisions.get(event.requestId) : undefined;
+        let stamped: HarnessEvent = event;
+        if (held && event.type === 'approval.requested') {
+          held.event = event;
+          if (event.request && held.request) stamped = { ...event, request: held.request };
+        }
         // A card denied at once goes out in one push with its cancel, so no
         // client ever shows it as waiting.
-        this.stamp(live, event, !!held?.failClosed);
+        this.stamp(live, stamped, !!held?.failClosed);
         if (asked) {
           if (held?.failClosed) {
             live.decisions.delete(event.requestId);
@@ -2018,11 +2081,13 @@ class Host implements ChatV2Host {
       kind: decision.kind,
       requestId: decision.requestId,
       ...(revision !== undefined ? { revision } : {}),
-      ...(decision.kind === 'permission' ? { digest: decision.request.digest } : {}),
+      ...(decision.kind === 'permission' ? { digest: decision.request.digest, cut: decision.request.bytes > CHATV2_APPROVAL_REQUEST_BYTES } : {}),
       native,
       registryId: null,
       failClosed: false,
       desktopOnly: false,
+      phoneMayDeny: false,
+      asked: decision,
       notedAt: this.deps.now(),
       answering: false,
       recorded: new Promise<void>((resolve) => { recorded = resolve; }),
@@ -2040,6 +2105,13 @@ class Host implements ChatV2Host {
     const { native } = held;
     const registry = this.deps.approvals();
     let id: string | null = null;
+    const phone = registry && !live.closed && decision.kind === 'permission'
+      ? await phoneRequest(decision, record.session.cwd) : undefined;
+    held.phone = phone;
+    if (phone && decision.kind === 'permission') {
+      held.request = withLinks(decision.request, phone.links);
+      held.digest = held.request.digest;
+    }
     if (registry && !live.closed) {
       const workspaceId = this.deps.sessionManager.getSession(record.paneId)?.meta.env.WMUX_WORKSPACE_ID;
       try {
@@ -2054,8 +2126,8 @@ class Host implements ChatV2Host {
                 form: { v: 1, kind: 'permission', actions: decision.denyLabel ? [PERMISSION_ACTIONS[0], { ...PERMISSION_ACTIONS[1], label: decision.denyLabel }] : PERMISSION_ACTIONS },
                 question: decision.question,
                 toolName: decision.toolName,
-                summary: decision.summary,
-                critical: decision.critical,
+                ...phone,
+                critical: decision.critical || phone?.critical === true,
               }
             : { form: { v: 1, kind: 'questions', questions: decision.questions, actions: QUESTION_ACTIONS } }),
         });
@@ -2068,8 +2140,9 @@ class Host implements ChatV2Host {
     held.registryId = id;
     held.notedAt = this.deps.now();
     if (id && channel === 'none') {
-      // Native phone decisions are off: the phone shows the card, the desktop answers it.
+      // The phone shows the card, the desktop answers it.
       held.desktopOnly = true;
+      held.phoneMayDeny = phone?.viewOnly === true;
     } else if (!id || channel !== 'native-rpc') {
       held.failClosed = true;
       if (id && registry) void registry.expireNative(record.paneId, native, 'answered-locally').catch(() => undefined);

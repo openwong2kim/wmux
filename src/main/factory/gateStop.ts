@@ -21,6 +21,11 @@ import { redactStoredSecrets } from './secretRedaction';
 import { taskGuest, taskTainted } from './wakeTaint';
 
 const STOP_AFTER = 2;
+/** The one-press answer beside the text field; the app shows it in its own
+ *  language (RoomCard.tsx), the bot gets these words. */
+export const TRY_AGAIN = 'Try again';
+/** A task that is over waits for no answer. */
+const isOver = (row: LedgerEntry | null): boolean => !row || row.status === 'completed' || row.status === 'failed' || row.status === 'cancelled';
 const SHOWN_LINES = 20;
 const SHOWN_CHARS = 1_500;
 
@@ -101,7 +106,7 @@ export async function stopOnSameFailure(taskId: string, ports: GateStopPorts = L
     const row = ports.ledger().get(taskId);
     const f = row?.sameFailure;
     const questions = ports.questions();
-    if (!row) return;
+    if (!row || isOver(row)) return;
     if (f?.stopped) {
       const asked = questions?.get(f.askId ?? '')?.status;
       // Answered, but a quit kept the row from saying so: this is the first
@@ -119,16 +124,24 @@ export async function stopOnSameFailure(taskId: string, ports: GateStopPorts = L
     const store = ports.items();
     const askId = bot && questions ? await questions.askAboutStop(bot, {
       key: `gate-stop:${taskId}:${f.at}${f.askId ? `:${f.askId}` : ''}`, taskId, guest: taskGuest(row) !== false, marks: marksOf(row, bot.botId),
+      options: [TRY_AGAIN],
       ...gateStopQuestion(row, itemOfTask(store?.read(bot.botId) ?? null, taskId)?.n ?? null),
     }) : null;
     if (!bot || !questions || !askId) {
       ports.log(`[factory] task ${taskId} failed the same way ${f.times} times and is not stopped: the owner could not be asked`);
       return;
     }
+    // Over while the owner was asked: what closes its question then may have
+    // run before there was one.
+    if (isOver(ports.ledger().get(taskId))) {
+      await questions.closeStopQuestion(taskId, askId);
+      return;
+    }
     const stopped = await ports.ledger().changeSameFailure(taskId, (kept) => (kept.at === f.at ? { ...kept, stopped: true, askId } : undefined)).catch(() => false);
     if (!stopped) {
       ports.log(`[factory] task ${taskId} is not stopped: its row could not be written`);
-      await questions.closeStopQuestion(taskId);
+      // This question only: a newer failure may have asked its own meanwhile.
+      await questions.closeStopQuestion(taskId, askId);
       return;
     }
     ports.changed?.(bot.botId);

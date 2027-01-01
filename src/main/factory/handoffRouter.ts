@@ -1679,11 +1679,11 @@ export class HandoffRouter {
    *  is one), or null when its card could not be put up. It goes to the task's
    *  own thread: in the 1:1 or the group the task came from it would hold up
    *  that conversation's other questions, and any word there would answer it. */
-  askAboutStop(bot: BotBinding, q: { key: string; taskId: string; title: string; body: string; notice: CardNotice; guest: boolean; marks?: CardMarks }): Promise<string | null> {
+  askAboutStop(bot: BotBinding, q: { key: string; taskId: string; title: string; body: string; options: string[]; notice: CardNotice; guest: boolean; marks?: CardMarks }): Promise<string | null> {
     return this.serial(async () => {
       const all = [...this.records.values()];
       const prior = all.find((h) => h.taskStop && h.clientHandoffId === q.key && h.from.kind === 'bot' && h.from.botId === bot.botId && (isOpenAsk(h) || h.status === 'answered'));
-      if (prior) return prior.id;
+      if (prior) return this.withCard(prior);
       const threadId = `task:${q.taskId}` as ThreadId;
       // Like a newer question of the bot's own: it takes the place of the
       // open one in the thread.
@@ -1696,23 +1696,32 @@ export class HandoffRouter {
         version: 1, id: newId('h'), runId: newId('run'), threadId, depth: 0, hopsInRun: 1,
         from, to: { kind: 'human' }, kind: 'ask_person', taskStop: true, notice: q.notice,
         attribution: { originator: from, chain: [] }, landing: 'room+phone',
-        payload: { title, body: capBody(q.body, HANDOFF_STORE_LIMITS.BODY_MAX), refs: { taskId: q.taskId } },
+        payload: { title, body: capBody(q.body, HANDOFF_STORE_LIMITS.BODY_MAX), refs: { taskId: q.taskId }, options: q.options },
         status: 'queued', clientHandoffId: q.key, guestSourced: q.guest, ...(q.marks ? { marks: q.marks } : {}),
         createdAt: this.now(), updatedAt: this.now(),
       };
       if (!this.put(h)) return null;
       for (const old of replaced) await this.closeQuietly(old);
-      if ((await this.tryRaise(h)).decision) return h.id;
-      await this.closeQuietly(this.records.get(h.id) ?? h);
-      return null;
+      return this.withCard(h);
     });
   }
 
+  /** A stopped task's question, its card put up if it has none: its id, or
+   *  null when there is no card to answer, and then it is closed. Inside serial. */
+  private async withCard(h: Handoff): Promise<string | null> {
+    const answered = h.status === 'answered' || (this.decisionOf(h)?.status ?? 'pending') !== 'pending';
+    if (!answered && !this.questionCardId(h)) await this.tryRaise(h);
+    if (answered || this.questionCardId(h)) return h.id;
+    await this.closeQuietly(this.records.get(h.id) ?? h);
+    return null;
+  }
+
   /** The task's stop is over without an answer (it ended, its worker was
-   *  resumed by the owner, or it now fails another way): close its question. */
-  closeStopQuestion(taskId: string): Promise<void> {
+   *  resumed by the owner, or it now fails another way): close its question.
+   *  `askId`: that one only. */
+  closeStopQuestion(taskId: string, askId?: string): Promise<void> {
     return this.serial(async () => {
-      for (const h of [...this.records.values()]) if (h.taskStop && isOpenAsk(h) && h.payload.refs?.taskId === taskId) await this.closeQuietly(h);
+      for (const h of [...this.records.values()]) if (h.taskStop && isOpenAsk(h) && h.payload.refs?.taskId === taskId && (askId === undefined || h.id === askId)) await this.closeQuietly(h);
     });
   }
 
@@ -1753,7 +1762,8 @@ export class HandoffRouter {
     // A lost status line is adopted again on the next reconcile.
     this.put({ ...h, status: 'delivered' });
     if (this.questionCardId(h)) return { decision };
-    const options = h.payload.options?.length ? `\n\nOptions: ${h.payload.options.join(' / ')}` : '';
+    // A card the app words shows its choices as buttons only.
+    const options = h.payload.options?.length && !h.notice ? `\n\nOptions: ${h.payload.options.join(' / ')}` : '';
     const writer = this.opts.rooms();
     // Raised now or later (queued behind the thread's open decision), the
     // question answers the owner message the bot asked it about.
@@ -1834,7 +1844,7 @@ export class HandoffRouter {
       const picks: { h: Handoff; option: string }[] = [];
       for (const h of [...this.records.values()]) {
         const options = h.payload.options ?? [];
-        if (!isOpenAsk(h) || options.length === 0 || !asked(h) || h.status !== 'delivered') continue;
+        if (!isOpenAsk(h) || h.taskStop || options.length === 0 || !asked(h) || h.status !== 'delivered') continue;
         const option = options.find((o) => isSameAnswer(text, o));
         const d = this.decisionOf(h);
         if (option && d && (d.status ?? 'pending') === 'pending') picks.push({ h, option });
@@ -2038,7 +2048,7 @@ export class HandoffRouter {
   private noteOverride(ask: Handoff, text: string): void {
     const ws = partyWorkspace(ask.from);
     const options = ask.payload.options ?? [];
-    if (ask.from.kind !== 'bot' || !ws || options.length === 0) return;
+    if (ask.from.kind !== 'bot' || ask.taskStop || !ws || options.length === 0) return;
     if (options.some((o) => isSameAnswer(text, o)) || invitesFreeText(ask)) return;
     emitHumanCorrection(this.opts.ports(), {
       workspaceId: ws,

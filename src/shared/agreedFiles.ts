@@ -224,6 +224,13 @@ export function ownerReadFiles(d: Pick<LedgerDispatch, 'filesShown' | 'reconcile
   return d?.filesShown === true || d?.reconciled === true;
 }
 
+/** What `files` add to the task's list, or why it cannot hold them. Pure. */
+export function filesToAdd(d: Pick<LedgerDispatch, 'files' | 'filesAdded'>, files: readonly string[]): string[] | { error: string } {
+  const had = allowedFilesOf(d);
+  const fresh = files.filter((f) => !had.includes(f));
+  return fresh.length > 0 && had.length + fresh.length > FANOUT_SCOPE_MAX_ENTRIES ? { error: `a task's list holds at most ${FANOUT_SCOPE_MAX_ENTRIES} entries; name a folder instead` } : fresh;
+}
+
 /** The line a bot's message to its worker adds files with. */
 export const ADD_FILES_PREFIX = 'add files: ';
 

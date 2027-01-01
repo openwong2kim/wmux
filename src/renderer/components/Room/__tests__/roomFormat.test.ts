@@ -141,6 +141,15 @@ describe('factory system cards in the reader\'s language (RoomCard.notice)', () 
   const card = (over: Partial<RoomCard>): Pick<RoomCard, 'kind' | 'title' | 'body' | 'actor' | 'notice' | 'refs'> => ({ kind: 'fact', title: 'English title', body: 'English body', actor: system, ...over });
   afterEach(() => setLocale('en'));
 
+  it('a card asking for files says on the computer what the yes is, not to go to the computer; the approval line says how many wait on their card', () => {
+    for (const code of ['message.ask', 'files.ask']) {
+      expect(noticeText(card({ kind: 'approval', notice: { code, args: { bot: 'Dev' } } }), i18nT)).toMatchObject({ title: expect.stringContaining('Dev'), body: i18nT('room.approval.keyUse.once') });
+    }
+    const line = (count: number, total: number) => noticeText(card({ notice: { code: 'approval.onCard', args: { count, total } } }), i18nT)?.title;
+    expect(line(1, 1)).toBe(i18nT('room.notice.approval.onCard'));
+    expect(line(1, 2)).toBe(i18nT('room.notice.approval.onCard.many', { count: 1, total: 2 }));
+  });
+
   it('a task wmux moved to input_required says why in the reader\'s language; a worker\'s own words stay (#2231)', () => {
     setLocale('ko');
     const trust = noticeText(card({ body: "worker is waiting on Claude Code's workspace trust dialog; it needs a keypress in the pane", notice: { code: 'task.inputRequired', args: { title: 'add', why: 'trustDialog' } } }), i18nT);

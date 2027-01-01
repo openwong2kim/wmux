@@ -311,8 +311,29 @@ form's option keys.
 `src/shared/chatv2/session.ts`), written out by the daemon from the agent's
 input. A long one is cut to 8 KiB on the block and read in full through `bodies`
 (field `request`) while it waits; it is not saved with the record. The desktop's
-answer can name the text it was given for by its `digest`: an allow for a text
-that has been replaced is refused.
+answer names the text it was given for by its `digest`: an allow for a text that
+has been replaced is refused, and so is one that names no text for a request that
+was cut. The card allows such a request, and any other whose end counts
+(`endMatters` in `ChatV2/approvalRequest.tsx`), only after its end was on the
+screen.
+
+A phone is shown the same text, up to 4,000 characters or 100 lines, and can
+allow or deny it there. For the agent's own file tools it is shown each file
+and its size instead: `Edit src/a.ts, +3 −1`, `Write src/a.ts, 40 lines,
+replaces the file`. Some requests can only be denied on the phone and are
+allowed at the computer: longer ones, text with control characters or with
+characters that are invisible or reorder it, a request to run outside the
+agent's sandbox, a file outside the chat's folder, a Codex command that is not
+named, runs outside the chat's folder or brings more permissions of its own,
+and a Codex file change that asks for a whole folder. Without
+`--allow-transcript` a phone is sent at most 200 characters, and a longer
+request can only be denied there. The destructive mark, there and on the
+desktop's card, looks at commands, connector calls and paths, not at the content
+the agent writes into a file. A file that runs by itself is marked by its path:
+git hooks and git's config, `.claude/settings*.json`, `.mcp.json` and CI
+workflows. A path that leads through a link is shown with the file it leads to,
+and both count. If such a link changes while the card waits, an allow does not
+run the edit: the card comes again.
 
 The driver loads your user, project and local Claude Code settings, as `claude`
 in a terminal does. A tool call your `permissions.allow` rules (or the session's

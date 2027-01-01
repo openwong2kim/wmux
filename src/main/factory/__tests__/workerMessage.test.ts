@@ -129,6 +129,16 @@ describe('worker_message', () => {
       __resetKeyPermitsForTesting();
     });
 
+    it('a list that is full, or has the files already, asks the owner nothing', async () => {
+      const askWords = vi.fn(() => null);
+      const full = await send(listed({ filesShown: true, files: Array.from({ length: 31 }, (_, i) => `f${i}`) }), 'add files: a.ts, b.ts', { askWords });
+      expect(full.result).toMatchObject({ ok: true, note: expect.stringMatching(/added nothing: .*at most 32 entries/) });
+      expect(full.addFiles).not.toHaveBeenCalled();
+      const there = await send(listed({ filesShown: true }), 'add files: src', { askWords });
+      expect(there.result).toMatchObject({ ok: true, note: expect.stringContaining('src') });
+      for (const c of askWords.mock.calls as unknown[][]) expect(c).toHaveLength(3);
+    });
+
     it('an unclear line, a task with no list and a row that refuses add nothing, and the bot is told why', async () => {
       for (const [task, text, why] of [
         [listed(), 'please add files: docs', 'a line of its own'], [listed(), 'add files: ../x', 'leaves the repository'], [listed(), 'add files: **', 'whole repository'],
@@ -145,8 +155,12 @@ describe('worker_message', () => {
     it('a bot that answers a waiting worker of a listed task without the line is told of it; others hear nothing', async () => {
       expect((await send(listed({ filesAdded: [{ files: ['docs'], at: 1 }] }), 'go ahead')).result.note).toMatch(/src, docs.*"add files: path, path"/);
       const read = (await send(listed({ filesShown: true }), 'go ahead')).result.note;
-      expect(read).toMatch(/cannot add to it by yourself.*Create PR/);
-      expect(read).not.toContain('add files:');
+      expect(read).toMatch(/"add files: path, path".*they are asked first/);
+      expect(read).not.toContain('Create PR');
+      // No card comes from a turn with outside text.
+      const outside = (await send(listed({ filesShown: true }), 'go ahead', { senderTainted: () => true })).result.note;
+      expect(outside).toMatch(/cannot add to it by yourself.*Create PR/);
+      expect(outside).not.toContain('add files:');
       expect((await send(row({ status: 'working', dispatch: { ...BASE, files: ['src'] } }), 'go ahead')).result.note).toBeUndefined();
       expect((await send(row(), 'go ahead')).result.note).toBeUndefined();
     });

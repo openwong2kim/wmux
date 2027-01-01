@@ -12,6 +12,7 @@ import type { ChatV2Binding, ChatV2EventsPush } from '../../../shared/chatv2/ipc
 import { applyHarnessEvent } from '../../../shared/chatv2/apply';
 import { newChatSession, type Session } from '../../../shared/chatv2/session';
 import type { ChatV2PhoneHost } from '../chatWire';
+import { en } from '../../../renderer/i18n/locales/en';
 
 /**
  * Phone chat routes for a chat-v2 record, against a FAKE host (the driver host
@@ -78,6 +79,7 @@ describe('phone chat routes for a chat-v2 record', () => {
   let pushListeners: Array<(push: ChatV2EventsPush) => void>;
   let bridge: { resolve: ReturnType<typeof vi.fn>; managedSnapshot: ReturnType<typeof vi.fn>; blocked: ReturnType<typeof vi.fn>; send: ReturnType<typeof vi.fn>; launch: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn> };
   let approvals: ApprovalRequest[];
+  let longText: string;
   let pane: ReturnType<typeof mkPane>;
   let liveRows: Array<Record<string, unknown>>;
 
@@ -100,9 +102,11 @@ describe('phone chat routes for a chat-v2 record', () => {
       cancel: vi.fn(async () => ({ clientCancelId: 'x', replayed: false, effect: 'interrupt-requested' })),
     };
     approvals = [];
+    longText = 'make build\nmake test';
     const registry: ApprovalRegistryApi = {
       list: () => ({ pending: approvals.filter((r) => r.state === 'pending'), recentlyResolved: [] }),
       pendingCount: () => approvals.length,
+      nativeRequestText: (id) => (id === 'apr_long' ? longText : undefined),
       resolve: async () => ({ ok: false, reason: 'not-found' }),
       onEvent: () => () => undefined,
     };
@@ -299,6 +303,61 @@ describe('phone chat routes for a chat-v2 record', () => {
     pushListeners[0]({ paneId: 's1', chatSessionId: 'c1', epoch: EPOCH, events: [], blockCount: 2, lastBlockId: '2.1', touchedFrom: 1 });
     expect(await events.until('event: chat.unblocked')).toContain('event: chat.unblocked');
     events.close();
+  });
+
+  it('gives a pending request\'s whole text and what a view-only card takes to a client that draws it, and the short line to any other', async () => {
+    const row = { id: 'apr_long', sessionId: 's1', agent: 'claude', kind: 'terminal_prompt', state: 'pending', createdAt: 1, toolName: 'Bash', summary: 'make build ↵ make test',
+      channel: 'none', viewOnly: true, native: { adapter: 'claude', via: 'chat-v2', requestId: 'r1', threadId: 'c1', relayId: EPOCH } };
+    approvals.push(row as unknown as ApprovalRequest);
+    const list = async (token: string, caps?: string) => ((await (await fetch(`${base()}/api/approvals`, {
+      headers: auth(token, caps ? { 'x-wmux-client-caps': caps } : {}),
+    })).json()) as { pending: Array<Record<string, unknown>> }).pending[0];
+    let token = await start({ allowInput: true });
+    const all = 'terminal-prompt-answer, terminal-prompt-decline';
+    expect(await list(token, 'decision-v2')).toMatchObject({ summary: 'make build\nmake test', reason: 'Answer this at the computer, or deny it here.' });
+    expect(await list(token, all)).toMatchObject({ summary: 'make build\nmake test', reason: 'Answer this at the computer, or deny it here.' });
+    expect(await list(token, 'terminal-prompt-answer')).toMatchObject({ summary: 'make build\nmake test', reason: 'Answer this at the computer.' });
+    const plain = await list(token);
+    expect(plain).toMatchObject({ summary: 'make build ↵ make test' });
+    for (const field of ['reason', 'viewOnly', 'native', 'choices']) expect(plain).not.toHaveProperty(field);
+    await server.stop();
+    token = await start({ allowInput: false });
+    expect(await list(token, all)).toMatchObject({ reason: 'Answer this at the computer.' });
+  });
+
+  it('without --allow-transcript sends no long request, and takes no allow for what it did not show', async () => {
+    approvals.push({ id: 'apr_long', sessionId: 's1', agent: 'claude', kind: 'terminal_prompt', state: 'pending', createdAt: 1, toolName: 'Bash', summary: 'short…', channel: 'native-rpc',
+      choices: [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }], promptFingerprint: 'a'.repeat(32), formFingerprint: 'a'.repeat(32), question: 'Allow Bash?',
+      form: { v: 1, kind: 'permission', actions: [{ id: 'approve', label: 'Yes' }, { id: 'deny', label: 'No' }] },
+      native: { adapter: 'claude', via: 'chat-v2', requestId: 'r1', threadId: 'c1', relayId: EPOCH } } as unknown as ApprovalRequest);
+    const caps = { 'x-wmux-client-caps': 'terminal-prompt-answer, terminal-prompt-decline, decision-v2', 'content-type': 'application/json' };
+    const look = async (allowTranscript: boolean) => {
+      const token = await start({ allowInput: true, allowTranscript });
+      const headers = auth(token, caps);
+      const row = ((await (await fetch(`${base()}/api/approvals`, { headers })).json()) as { pending: Array<Record<string, unknown>> }).pending[0];
+      const v1 = await fetch(`${base()}/api/approvals/apr_long`, { method: 'POST', headers, body: JSON.stringify({ decision: 'approve', choiceKey: '1', promptFingerprint: 'a'.repeat(32) }) });
+      const v2 = await fetch(`${base()}/api/approvals/apr_long/answer`, { method: 'POST', headers, body: '{}' });
+      await server.stop();
+      return { row, status: [v1.status, v2.status] };
+    };
+    const open = { choices: expect.any(Array), form: expect.any(Object) };
+    longText = 'a'.repeat(200);
+    expect((await look(false)).row).toMatchObject({ summary: longText, ...open });
+    longText = 'a'.repeat(201);
+    expect((await look(true)).row).toMatchObject({ summary: longText, ...open });
+    const { row, status } = await look(false);
+    // Named as the app names it.
+    expect(row).toMatchObject({ summary: 'short…', reason: `To see the whole request here, turn on “${en['web.allowTranscript']}” for phones at the computer. Answer this at the computer, or deny it here.` });
+    for (const field of ['choices', 'form', 'promptFingerprint', 'formFingerprint', 'question']) expect(row).not.toHaveProperty(field);
+    expect(status).toEqual([501, 501]);
+    // The grant would show it, but not make it one to allow here.
+    approvals[0] = { ...approvals[0], channel: 'none', viewOnly: true };
+    expect((await look(false)).row).toMatchObject({ reason: 'Answer this at the computer, or deny it here.' });
+    // With phone decisions off nothing is taken here, a deny neither.
+    delete approvals[0].viewOnly;
+    const off = (await look(false)).row;
+    expect(off).toMatchObject({ summary: 'short…' });
+    expect(off).not.toHaveProperty('reason');
   });
 
   it('ignores a claude approval of another conversation or an earlier load', async () => {

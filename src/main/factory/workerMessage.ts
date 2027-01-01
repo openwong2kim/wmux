@@ -32,7 +32,7 @@ import { GUEST_TURN_STARTS_NO_WORKERS, guestOfWake, runningWakeTainted, type Gue
 import { askWorkerWords, type WordsTask } from './keyAsk';
 import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
 import { currentWakeId } from './wakeQueue';
-import { agreedFilesHint, planAddFiles, runAddFiles } from './taskFiles';
+import { addsForOwner, agreedFilesHint, planAddFiles, runAddFiles } from './taskFiles';
 import { FOLDERS_NOT_WRITTEN, conversationMarks, conversationSignedIn, foldersOfWords, noteMarkRefusal, signedInRefusal, wroteFolders } from './conversationMarks';
 
 export const WORKER_MESSAGE_TASK_RE = /^wtask-[A-Za-z0-9_-]{1,80}$/;
@@ -199,7 +199,7 @@ export async function deliverWorkerMessage(
   }
   const plan = planAddFiles(row, text, clean);
   // What the bot read in the owner's folders could go out in these words.
-  const asked = (ports.askWords ?? askWorkerWords)(botId, { tool: 'worker_message', taskId, text }, wordsTask(row));
+  const asked = (ports.askWords ?? askWorkerWords)(botId, { tool: 'worker_message', taskId, text }, wordsTask(row), ...addsForOwner(plan));
   if (asked && 'why' in asked) return refuse('not_now', asked.why);
   const from = foldersOfWords(botId);
   const now = (ports.now ?? Date.now)();
@@ -235,7 +235,7 @@ export async function deliverWorkerMessage(
     if (asked && typed) spendKeyPermit(asked.permit);
     const note = !typed ? undefined
       : plan ? await runAddFiles(plan, asked !== null, ports.addFiles && ((files) => ports.addFiles!(taskId, files)))
-        : agreedFilesHint(row);
+        : agreedFilesHint(row, clean);
     return typed
       ? { ok: true, status: 'delivered', taskId, ...(note ? { note } : {}) }
       : refuse('held', 'the worker\'s pane stayed busy (someone typing, or a prompt open); nothing was typed — try again later');

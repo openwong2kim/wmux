@@ -210,7 +210,7 @@ export function RoomCard({ card, workspaceId, t, bots, replyToCard, decisionApi,
       )}
       {openQuestion && api && (
         <div className={answerable ? 'mt-1.5' : 'hidden'}>
-          <DeckDecisionCard api={api} onStream={NO_STREAM} workspaceId={workspaceId} onPendingChange={setAnswerable} bare words={card.notice && (
+          <DeckDecisionCard api={api} onStream={NO_STREAM} workspaceId={workspaceId} onPendingChange={setAnswerable} bare optionLabel={card.notice?.code === 'gate.stopped' ? () => t('room.notice.gate.stopped.again') : undefined} words={card.notice && (
             <>
               <div className="text-[13px] font-semibold leading-relaxed break-words text-[var(--text-main)]">{title}</div>
               <div data-card-body className="text-[13px] leading-relaxed text-[var(--text-sub)] break-words">{renderBrainMarkdown(body, { links: true, richCode: true })}</div>

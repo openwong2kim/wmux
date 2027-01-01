@@ -3,7 +3,7 @@
 // from the input the agent sent, never from the agent's own words about it
 // (`description`, `reason`); this file adds what names that text.
 import { createHash } from 'node:crypto';
-import { CHATV2_APPROVAL_REQUEST_MAX_BYTES, utf8Bytes } from '../../../shared/chatv2/limits';
+import { CHATV2_APPROVAL_REQUEST_MAX_BYTES, CHATV2_APPROVAL_REQUEST_MAX_LINES, utf8Bytes } from '../../../shared/chatv2/limits';
 import type { ApprovalIncomplete, ApprovalRequest } from '../../../shared/chatv2/session';
 
 /** One request as a driver writes it out. `incomplete` empty: the text is all of it. */
@@ -12,10 +12,17 @@ export interface ApprovalText {
   text: string;
   incomplete: ApprovalIncomplete[];
   unsandboxed?: boolean;
+  /** The command `text` starts with, when other lines follow it. */
+  command?: string;
 }
 
 /** Why a request was declined instead of shown, in the words of its status line. */
 export class ApprovalUnshown extends Error {}
+
+/** Whether a card can show `text` to its end: not too long, and not too many lines. */
+export function canBeShown(text: string): boolean {
+  return utf8Bytes(text) <= CHATV2_APPROVAL_REQUEST_MAX_BYTES && (text.match(/\n|\\n/g)?.length ?? 0) <= CHATV2_APPROVAL_REQUEST_MAX_LINES;
+}
 
 /** `error` as the end of a status line. */
 export function unshownReason(error: unknown): string {
@@ -37,17 +44,27 @@ export function unshownMessage(error: unknown): string {
 export function approvalRequest(written: ApprovalText, card: { requestId: string; revision?: string; driver?: string }): ApprovalRequest {
   const { tool, text } = written;
   const bytes = utf8Bytes(text);
-  if (bytes > CHATV2_APPROVAL_REQUEST_MAX_BYTES) throw new ApprovalUnshown('it is too long to show');
+  if (!canBeShown(text)) throw new ApprovalUnshown('it is too long to show');
   const incomplete = [...new Set(written.incomplete)];
   const flags = {
     complete: incomplete.length === 0,
     ...(incomplete.length ? { incomplete } : {}),
     ...(written.unsandboxed ? { unsandboxed: true as const } : {}),
+    ...(written.command && written.command !== text ? { commandChars: written.command.length } : {}),
   };
   const digest = createHash('sha256')
     .update(JSON.stringify([tool, text, flags, card.requestId, card.revision ?? null, card.driver ?? null])).digest('hex');
   return { tool, text, ...flags, bytes, digest };
 }
+
+/** `request` with the links its files lead through, which its digest covers as well. */
+export function withLinks(request: ApprovalRequest, links: NonNullable<ApprovalRequest['links']>): ApprovalRequest {
+  if (!links.length) return request;
+  return { ...request, links, digest: createHash('sha256').update(JSON.stringify([request.digest, links])).digest('hex') };
+}
+
+/** Stands for a value that could not be written out. */
+export const UNWRITTEN = '(cannot be shown)';
 
 /**
  * An input field on one line of its own. Throws on a value too deep to write;
@@ -60,7 +77,7 @@ export function fieldLine(name: string, value: unknown, incomplete?: ApprovalInc
   } catch (error) {
     if (!incomplete) throw error;
     incomplete.push('unknown-field');
-    return `${label}: (cannot be shown)`;
+    return `${label}: ${UNWRITTEN}`;
   }
 }
 

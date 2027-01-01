@@ -60,7 +60,7 @@
 // stopped again the same way (createResumedIdleSweep), resumable once more.
 
 import { giveBackKeyPermit, spendKeyPermit, useKeyPermit } from './keyPermits';
-import { planAddFiles, runAddFiles } from './taskFiles';
+import { addsForOwner, planAddFiles, runAddFiles, type AddFilesPlan, type AddsFiles } from './taskFiles';
 import { holderInputsChanged } from './holderInputs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1719,7 +1719,7 @@ export interface WorkerResumePorts {
   addFiles?: (taskId: string, files: readonly string[]) => Promise<string | null>;
   /** The owner's yes a bot's words need (keyAsk.ts askWorkerWords). Absent: none. */
   noteFolders?: (taskId: string, folders: readonly string[]) => Promise<boolean>;
-  askWords?: (botId: string, taskId: string, text: string) => { permit: string } | { why: string } | null;
+  askWords?: (botId: string, taskId: string, text: string, adds?: AddsFiles) => { permit: string } | { why: string } | null;
   /** Why the bot's own worker budget refuses one more worker now, or null
    *  (a bot's resume starts a worker like its fan-out does). `starting`:
    *  the bot's other resumes under way, not yet counted as resumed;
@@ -1801,7 +1801,7 @@ export async function resumeWorker(
     release = null;
   }
   const booking = { botId: '', done: true };
-  const yes: { permit: string | null } = { permit: null };
+  const yes: OwnersYes = { permit: null, plan };
   const unbook = (): void => {
     if (booking.done) return;
     booking.done = true;
@@ -1872,6 +1872,9 @@ export async function ownerResumeWorker(
   }
 }
 
+/** The owner's yes a resume's words took, and the files they add. */
+interface OwnersYes { permit: string | null; plan: AddFilesPlan | null }
+
 async function resumeOnce(
   ports: WorkerResumePorts,
   taskId: string,
@@ -1880,7 +1883,7 @@ async function resumeOnce(
   onLaunched: (() => void) | undefined,
   book: (botId: string) => void,
   stillOk: (() => string | null) | undefined,
-  yes: { permit: string | null },
+  yes: OwnersYes,
 ): Promise<WorkerResumeResult> {
   if (by.kind === 'bot' && ports.gateStopped) {
     // Asked again at the launch and at the message: its gate may end meanwhile.
@@ -1927,7 +1930,7 @@ async function resumeOnce(
       budget = `the worker budget could not be read: ${String(err)}`;
     }
     if (budget) return refuse('not_now', budget);
-    const asked = text ? ports.askWords?.(by.botId, taskId, text) ?? null : null;
+    const asked = text ? ports.askWords?.(by.botId, taskId, text, ...addsForOwner(yes.plan)) ?? null : null;
     if (asked && 'why' in asked) return refuse('not_now', asked.why);
     if (asked) {
       if (!useKeyPermit(asked.permit, `resume:${taskId}`)) return refuse('not_now', 'the owner\'s yes to these words is no longer good; try again and they are asked');
@@ -2086,11 +2089,12 @@ async function respawnOnce(
     await stopRelaunched(ports, rec.taskId, r.sessionId);
     return refuse('not_reopened', 'the task could not be moved to the worker\'s new pane; try again');
   }
-  if (stopped()) {
+  const waits = by.kind === 'bot' ? ports.gateStopped?.(rec.taskId) ?? null : null;
+  if (stopped() || waits) {
     // The pane opened with the line as its launch after the stop ran: its
     // agent is stopped here once it is up.
     await stopRelaunched(ports, rec.taskId, r.sessionId);
-    return refuse('not_now', 'the bot\'s work was stopped while this resume was under way');
+    return refuse('not_now', waits ?? 'the bot\'s work was stopped while this resume was under way');
   }
   return launched(ports, rec, r.sessionId, pane.resumeSessionId, r.workspaceId, by, message, onLaunched, 'newPane', stillOk);
 }

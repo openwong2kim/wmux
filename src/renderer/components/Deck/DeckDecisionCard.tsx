@@ -46,6 +46,7 @@ export function DeckDecisionCard({
   onPendingChange,
   bare = false,
   words,
+  optionLabel,
   t: tProp,
 }: {
   api?: DeckDecisionApi;
@@ -62,6 +63,8 @@ export function DeckDecisionCard({
   /** Drawn in place of the question and its context: the card's own words in
    *  the reader's language, which the stored decision does not have. */
   words?: React.ReactNode;
+  /** What a choice's button says; what it answers stays the choice. */
+  optionLabel?: (option: string) => string;
   t?: (key: string) => string;
 }): React.ReactElement | null {
   const t = tProp ?? (() => '');
@@ -190,7 +193,7 @@ export function DeckDecisionCard({
               onClick={() => void submit(opt)}
               className={`h-[26px] px-2 rounded-md text-[12px] text-[color-mix(in_srgb,var(--text-main)_70%,transparent)] bg-[var(--selection)] hover:bg-[var(--selection-hover)] hover:[--text-muted:var(--text-subtle)] hover:text-[var(--text-main)] transition-colors disabled:opacity-40 ${FOCUS_RING}`}
             >
-              {opt}
+              {optionLabel?.(opt) ?? opt}
             </button>
           ))}
         </div>

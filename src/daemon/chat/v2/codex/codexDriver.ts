@@ -51,6 +51,7 @@ import {
   commandJudged,
   commandRequest,
   commandSummary,
+  commandPhonePartial,
   denyDecision,
   fileChangeCard,
   fileChangeParams,
@@ -58,6 +59,7 @@ import {
   fileChangeRequest,
   fileChangesOf,
   permissionsCard,
+  phoneFileEdits,
   permissionsRequest,
   str,
   type CodexFileChange,
@@ -812,7 +814,7 @@ export class CodexDriver implements ChatV2Driver {
         const { request } = written;
         this.pending.set(requestId, { kind: 'command', rpcId: id, deny, revision });
         const command = str(params.command);
-        sink.decision({ kind: 'permission', requestId, revision, question: 'Run this command?', toolName: 'Shell', summary: commandSummary(params), request, critical: gateInputIsCritical({ tool_input: commandJudged(params) }), ...(deny === 'cancel' ? { denyLabel: CODEX_CANCEL_LABEL } : {}) });
+        sink.decision({ kind: 'permission', requestId, revision, question: 'Run this command?', toolName: 'Shell', summary: commandSummary(params), request, critical: gateInputIsCritical({ tool_input: commandJudged(params) }), phonePartial: commandPhonePartial(params), ...(str(params.cwd) ? { folder: str(params.cwd) } : {}), ...(deny === 'cancel' ? { denyLabel: CODEX_CANCEL_LABEL } : {}) });
         this.emit({ type: 'approval.requested', requestId, title: command || 'Run a command', kind: 'execute', ...(itemId ? { callId: itemId } : {}), ...(command ? { preview: { kind: 'shell', command } } : {}), request });
         return;
       }
@@ -893,7 +895,10 @@ export class CodexDriver implements ChatV2Driver {
       toolName: 'Edit',
       summary: card.summary,
       request,
-      critical: gateInputIsCritical({ tool_input: { changes, asked: pending.params.lines } }),
+      // The files' content is the work, not a command.
+      critical: gateInputIsCritical({ tool_input: [(changes ?? []).map((c) => [c.path, c.movePath, c.unknown]), pending.params.lines] }),
+      ...(changes?.length ? { files: phoneFileEdits(changes, pending.params) } : {}),
+      phonePartial: pending.params.grantsRoot,
       ...(pending.deny === 'cancel' ? { denyLabel: CODEX_CANCEL_LABEL } : {}),
     });
     this.emit({

@@ -3,9 +3,9 @@
 import { describe, expect, it } from 'vitest';
 import { applyHarnessEvent } from '../../../../shared/chatv2/apply';
 import type { HarnessEvent } from '../../../../shared/chatv2/harnessEvents';
-import { CHATV2_APPROVAL_REQUEST_BYTES, CHATV2_APPROVAL_REQUEST_MAX_BYTES, CHATV2_MAX_EVENT_BYTES, utf8Bytes } from '../../../../shared/chatv2/limits';
+import { CHATV2_APPROVAL_REQUEST_BYTES, CHATV2_APPROVAL_REQUEST_MAX_LINES, CHATV2_APPROVAL_REQUEST_MAX_BYTES, CHATV2_MAX_EVENT_BYTES, utf8Bytes } from '../../../../shared/chatv2/limits';
 import { newChatSession } from '../../../../shared/chatv2/session';
-import { approvalRequest, readableJson } from '../approvalRequest';
+import { ApprovalUnshown, approvalRequest, readableJson, withLinks } from '../approvalRequest';
 import { boundEvent } from '../eventBatcher';
 
 describe('boundEvent on an approval', () => {
@@ -26,6 +26,29 @@ describe('boundEvent on an approval', () => {
     }
   });
 
+  it('leaves a long command out of the preview instead of shortening it, and keeps a short one', () => {
+    const command = `echo ${'a'.repeat(200 * 1024)}`;
+    const tool = (over: string, more: Record<string, unknown>): HarnessEvent => ({
+      type: 'tool.updated', callId: 't1', title: over, kind: 'execute', status: 'pending', detail: `Bash: ${over}`, preview: { kind: 'shell', title: over, command: over, ...more } });
+    const request = approvalRequest({ tool: 'Bash', text: command, incomplete: [] }, { requestId: 'r1' });
+    for (const event of [tool(command, {}), { type: 'approval.requested', requestId: 'r1', title: command, kind: 'execute', preview: { kind: 'shell', title: command, command }, request } satisfies HarnessEvent]) {
+      const [bounded] = boundEvent(event);
+      expect(utf8Bytes(JSON.stringify(bounded))).toBeLessThan(CHATV2_MAX_EVENT_BYTES);
+      expect((bounded as { preview?: object }).preview).not.toHaveProperty('command');
+    }
+    // The fold does not take the shorter command an earlier event of the call carried.
+    const both = [tool('echo a', {}), { type: 'approval.requested', requestId: 'r1', callId: 't1', title: command, kind: 'execute', preview: { kind: 'shell', command }, request } satisfies HarnessEvent]
+      .flatMap((event) => boundEvent(event));
+    const session = both.reduce((s, event, i) => applyHarnessEvent(s, { seq: i + 1, at: 1_000, event }), newChatSession({ id: 'c1', harness: 'claude', cwd: '/repo' }));
+    expect(session.blocks[0]!.tool!.preview).toMatchObject({ commandOmitted: true });
+    expect(session.blocks[0]!.tool!.preview!.command).toBeUndefined();
+    expect(boundEvent(tool('ls', { output: 'x'.repeat(CHATV2_MAX_EVENT_BYTES) }))[0]).toMatchObject({ preview: { command: 'ls' } });
+    // It goes only when the event does not fit with it: a long output does not cost a call its command.
+    const some = `echo ${'a'.repeat(8 * 1024)}`;
+    const [kept] = boundEvent(tool(some, { output: 'x'.repeat(CHATV2_MAX_EVENT_BYTES) }));
+    expect((kept as { preview?: { command?: string } }).preview?.command === some).toBe(true);
+  });
+
   it('gives another digest to another text, flag, request, revision or driver, and the same one to the same', () => {
     const base = { tool: 'Bash', text: 'ls', incomplete: [] };
     const card = { requestId: '3', revision: '1', driver: 'a' };
@@ -33,9 +56,28 @@ describe('boundEvent on an approval', () => {
       approvalRequest(base, card), approvalRequest(base, { ...card, requestId: '4' }), approvalRequest(base, { ...card, revision: '2' }),
       approvalRequest(base, { ...card, driver: 'b' }), approvalRequest({ ...base, text: 'ls ' }, card), approvalRequest({ ...base, tool: 'Shell' }, card),
       approvalRequest({ ...base, unsandboxed: true }, card), approvalRequest({ ...base, incomplete: ['missing'] }, card),
+      approvalRequest({ ...base, text: 'ls\ntimeout: 1' }, card), approvalRequest({ ...base, text: 'ls\ntimeout: 1', command: 'ls' }, card),
     ].map((request) => request.digest);
     expect(new Set(digests).size).toBe(digests.length);
     expect(approvalRequest(base, { ...card }).digest).toBe(digests[0]);
+  });
+
+  it('covers the files that links lead to', () => {
+    const plain = approvalRequest({ tool: 'Write', text: '/w/a.md', incomplete: [] }, { requestId: '3' });
+    const led = (leadsTo: string) => withLinks(plain, [{ path: '/w/a.md', leadsTo }]);
+    expect(led('/w/b.md')).toEqual({ ...plain, links: [{ path: '/w/a.md', leadsTo: '/w/b.md' }], digest: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(new Set([plain, led('/w/b.md'), led('/w/c.md')].map((request) => request.digest)).size).toBe(3);
+    expect(withLinks(plain, [])).toBe(plain);
+  });
+});
+
+describe('a request too long to show', () => {
+  it('is declined by its size and by its lines, those inside a JSON string too', () => {
+    const card = { requestId: '1' };
+    const asked = (text: string) => () => approvalRequest({ tool: 'Bash', text, incomplete: [] }, card);
+    expect(asked('a\n'.repeat(CHATV2_APPROVAL_REQUEST_MAX_LINES))).not.toThrow();
+    expect(asked('a\n'.repeat(CHATV2_APPROVAL_REQUEST_MAX_LINES + 1))).toThrow(ApprovalUnshown);
+    expect(asked(JSON.stringify({ content: '\n'.repeat(CHATV2_APPROVAL_REQUEST_MAX_LINES + 1) }))).toThrow(ApprovalUnshown);
   });
 });
 

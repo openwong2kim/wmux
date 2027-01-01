@@ -415,6 +415,8 @@ interface RowCtx {
    *  is named above its run, as in a room. */
   selfBot?: string;
   onOpenBot?: (botId: string) => void;
+  /** Brings a card of the chat into view, or opens the thread it is in. */
+  onCard?: (cardId: string) => void;
   /** How message text renders: links (PR and issue links as chips), rich
    *  code blocks. */
   markdown: MarkdownOptions;
@@ -819,13 +821,13 @@ function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; threa
   const runAgain = (c: RoomCardData): boolean => !ctx.readOnly && (isNotStartedCard(c) || isRerunCard(c)) && c.state !== 'resolved';
   // So does one with a skill to read: its window opens from its line.
   const toRead = (c: RoomCardData): boolean => !ctx.readOnly && skillToReadBot(c) !== null;
-  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c) || toRead(c) || (c.actor.kind === 'system' && APP_LINES.has(c.notice?.code ?? '')))) {
+  if (cards.length === 1 || open || cards.some((c) => resumeOf(c) !== null || applyOf(c) !== null || runAgain(c) || toRead(c) || (c.actor.kind === 'system' && (APP_LINES.has(c.notice?.code ?? '') || c.notice?.code === 'approval.onCard')))) {
     return (
       <div data-bots-system-group={cards.length > 1 ? cards.length : undefined}>
         {cards.map((c) => {
           const taskId = resumeOf(c);
           const applyId = applyOf(c);
-          return <SystemLine key={c.id} card={c} t={t} onThread={onThread} now={ctx.now} botNames={ctx.botNames} taskTitle={ctx.taskTitle} requestTitle={ctx.requestTitle} hideThread={hide} onResume={taskId && resume ? () => resume.run(taskId) : undefined} onApply={applyId && apply ? () => apply.run(applyId) : undefined} readOnly={ctx.readOnly} />;
+          return <SystemLine key={c.id} card={c} t={t} onThread={onThread} now={ctx.now} botNames={ctx.botNames} taskTitle={ctx.taskTitle} requestTitle={ctx.requestTitle} hideThread={hide} onResume={taskId && resume ? () => resume.run(taskId) : undefined} onApply={applyId && apply ? () => apply.run(applyId) : undefined} onCard={ctx.onCard} readOnly={ctx.readOnly} />;
         })}
         {summary}
         {open && (
@@ -1349,19 +1351,24 @@ function BotsThreadPanel({ conversation, cards, workspaceId, threadId, ctx: pare
   /** The panel's width beside the chat (the splitter's). */
   style?: React.CSSProperties;
 }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const onCard = (cardId: string): void => {
+    const el = [...(scrollRef.current?.querySelectorAll<HTMLElement>('[data-room-card-id]') ?? [])].find((n) => n.dataset.roomCardId === cardId);
+    if (el) el.scrollIntoView?.({ block: 'center' });
+    else parentCtx.onCard?.(cardId);
+  };
   const [prefill, setPrefill] = useState<React.ComponentProps<typeof BotsComposer>['prefill']>(undefined);
   // What a report here puts to its bot goes in this panel's own box.
   const report = parentCtx.report?.ask
     ? { ...parentCtx.report, ask: (text: string, botId?: string) => setPrefill({ text, nonce: Date.now(), added: true, ...(botId ? { to: botId } : {}) }) }
     : parentCtx.report;
-  const ctx: RowCtx = { ...parentCtx, hideThread: threadId, ...(report ? { report } : {}) };
+  const ctx: RowCtx = { ...parentCtx, hideThread: threadId, onCard, ...(report ? { report } : {}) };
   const { t } = ctx;
   const label = threadLabel(threadId, t, ctx.taskTitle, ctx.requestTitle);
   const placed = placeReports(cards, { cards });
   const [root, ...replies] = placed.main;
   const rootItems = root ? buildTimeline([{ kind: 'card', card: root }], { waits, reports: placed.reports }) : [];
   const replyItems = buildTimeline(replies.map((card): RoomEntry => ({ kind: 'card', card })), { waits, reports: placed.reports });
-  const scrollRef = useRef<HTMLDivElement>(null);
   const lastId = cards[cards.length - 1]?.id ?? '';
   // Not while the window is hidden (see BotsChat's own pin): the pin missed
   // then is made when the window is shown again.
@@ -1432,7 +1439,7 @@ async function signIn(botId: string, t: T): Promise<void> {
  *  Details for the rest: the full text and its evidence. With nothing to
  *  press it is a centred muted line; with a button it stands where a message
  *  does. An app's answer is a card named for the app, its text whole. */
-function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestTitle, hideThread, onResume, onApply, readOnly }: { card: RoomCardData; t: T; onThread: (id: ThreadId) => void; now?: number; botNames?: readonly string[]; taskTitle?: TaskTitleOf; requestTitle?: RequestTitleOf; hideThread?: ThreadId; onResume?: () => Promise<void>; onApply?: () => Promise<FactoryTaskApplyResult>; readOnly?: boolean }) {
+function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestTitle, hideThread, onResume, onApply, onCard, readOnly }: { card: RoomCardData; t: T; onThread: (id: ThreadId) => void; now?: number; botNames?: readonly string[]; taskTitle?: TaskTitleOf; requestTitle?: RequestTitleOf; hideThread?: ThreadId; onResume?: () => Promise<void>; onApply?: () => Promise<FactoryTaskApplyResult>; /** Leads to a card of the chat. */ onCard?: (cardId: string) => void; readOnly?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [applied, setApplied] = useState<FactoryTaskApplyResult | null>(null);
@@ -1492,6 +1499,14 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
           {' '}
           <button type="button" data-bots-app-access onClick={openConnectors} className={`underline underline-offset-2 hover:text-[var(--text-main)] ${FOCUS_RING}`}>
             {t('botsPage.chat.appAccess')}
+          </button>
+        </>
+      )}
+      {card.notice?.code === 'approval.onCard' && card.replyTo && onCard && (
+        <>
+          {' '}
+          <button type="button" data-bots-to-card={card.replyTo} onClick={() => onCard(card.replyTo as string)} className={`underline underline-offset-2 hover:text-[var(--text-main)] ${FOCUS_RING}`}>
+            {t('botsPage.chat.toCard')}
           </button>
         </>
       )}
@@ -3139,6 +3154,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   // A work item's card: its detail opens in the Work panel, its question
   // goes where Work's own link goes (openAsk, defined below).
   const openAskRef = useRef<(cardId: string) => void>(() => undefined);
+  const openWaitingRef = useRef<(cardId: string) => void>(() => undefined);
   const openItem = useCallback((n: number) => {
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
@@ -3186,7 +3202,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       },
     }),
   }), [taskById, roomCards, openWorker, readOnly]);
-  const ctx: RowCtx = { report: reportCtx, t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, onFold, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
+  const ctx: RowCtx = { report: reportCtx, t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, onCard: (cardId) => openWaitingRef.current(cardId), onFold, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
   // The open thread is read whole, from its first card (the cached room
   // timeline holds only its newest page), and shown from every card read
   // for the room — not only this conversation's.
@@ -3308,6 +3324,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   openAskRef.current = openAsk;
   // A waiting card stands in the chat whatever its thread (the live line).
   const openWaiting = useCallback((cardId: string) => { if (!showCard(cardId)) openAsk(cardId); }, [showCard, openAsk]);
+  openWaitingRef.current = openWaiting;
   useEffect(() => {
     const id = pendingAsk.current;
     if (id && scrollToCard(id)) pendingAsk.current = null;

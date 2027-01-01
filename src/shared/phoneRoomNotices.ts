@@ -86,7 +86,7 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'gate.skipped': { args: { reason: 'string', title: 'string' }, titles: [k('gate.skipped'), `${k('gate.skipped')}.titled`], more: GATE_REASONS },
   // The owner's question about a task whose gate failed the same way twice
   // (gateStop.ts), on a `question` card of its bot.
-  'gate.stopped': bodied('gate.stopped', { title: 'string', command: 'string', times: 'number', exit: 'number', item: 'number', signedIn: 'number' }, ['item', 'output', 'signedIn'].map((w) => `${k('gate.stopped')}.${w}`)),
+  'gate.stopped': bodied('gate.stopped', { title: 'string', command: 'string', times: 'number', exit: 'number', item: 'number', signedIn: 'number' }, ['item', 'output', 'signedIn', 'again'].map((w) => `${k('gate.stopped')}.${w}`)),
   'gate.busy': bodied('gate.busy'),
   'gate.noBase': bodied('gate.noBase', { detail: 'string' }),
   'gate.refused': titled('gate.refused'),
@@ -133,6 +133,11 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'start.ask': bodied('start.ask', { bot: 'string' }),
   'message.ask': bodied('message.ask', { bot: 'string' }),
   'resume.ask': bodied('resume.ask', { bot: 'string' }),
+  // A bot's message adds files to a task whose list the owner read.
+  'files.ask': bodied('files.ask', { bot: 'string' }),
+  // The owner's typed words reached a request that is approved on its card only
+  // (approvals.ts); the card answers the first one's (`replyTo`).
+  'approval.onCard': { args: { count: 'number', total: 'number' }, titles: [k('approval.onCard'), `${k('approval.onCard')}.many`] },
   'budget.held': titled('budget.held', { bot: 'string', until: 'number' }, ['room.notice.budget.held.at', 'room.notice.budget.held.manual']),
   'bot.usageLimit': titled('bot.usageLimit', { bot: 'string', until: 'number' }),
   'bot.error': titled('bot.error', { bot: 'string' }),

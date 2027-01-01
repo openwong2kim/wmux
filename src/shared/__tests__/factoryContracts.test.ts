@@ -21,6 +21,7 @@ import {
 } from '../bot';
 import { botFanoutIdempotencyKey, wakeReasonDedupeKey } from '../wake';
 import { APPROVAL_NEVER_BY_RULE, isOwnerApprovalText } from '../botApproval';
+import { loadLocale, setLocale, t } from '../../renderer/i18n';
 import { SECRET_GRANT_ID_RE, isBotSecretName } from '../botSecret';
 
 const AT = Date.UTC(2026, 9, 12, 9, 30, 15);
@@ -264,6 +265,28 @@ describe('owner approval text', () => {
     for (const yes of ['머지해', '머지해요', '머지해!', ' 진행해주세요 ', 'merge', 'Merge it.', 'OK', 'go ahead', 'lgtm', '응', 'ok please']) {
       expect(isOwnerApprovalText(yes), yes).toBe(true);
     }
+  });
+
+  it('reads the word on the Approve button as approval in each language it is worded in, alone only', async () => {
+    for (const locale of ['en', 'ko', 'pl', 'zh'] as const) {
+      await loadLocale(locale);
+      setLocale(locale);
+      const word = t('room.approval.approve');
+      setLocale('en');
+      expect(isOwnerApprovalText(word), word).toBe(true);
+    }
+    for (const yes of ['승인해', '승인해 줘', '승인해줘', '승인해 주세요', '승인해주세요', '승인할게', '승인할게요.', ' 승인! ', 'zatwierdź', '批准']) {
+      expect(isOwnerApprovalText(yes), yes).toBe(true);
+    }
+    for (const no of [
+      '승인?', '승인해?', '승인할게?', '승인 안 해', '승인하지 마', '승인은 나중에', '승인 전에 테스트 먼저', '승인해도 돼?', '미승인', '승인 취소',
+      'zatwierdź?', 'nie zatwierdzaj', 'zatwierdź później', '批准?', '批准？', '不批准', '先别批准', '批准之前先测试',
+    ]) expect(isOwnerApprovalText(no), no).toBe(false);
+  });
+
+  it('reads no approval word asked as a question as approval', () => {
+    for (const no of ['머지해?', 'merge it?', 'ok?', '진행해?', '머지해？', '머지해?!', 'merge it ?? ', 'OK?.', '진행해 주세요?']) expect(isOwnerApprovalText(no), no).toBe(false);
+    for (const yes of ['머지해!', '머지해.', 'ok']) expect(isOwnerApprovalText(yes), yes).toBe(true);
   });
 
   it('reads anything else — a question, a long message, a negation, a non-string — as no approval', () => {
