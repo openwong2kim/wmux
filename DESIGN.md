@@ -1215,16 +1215,21 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   of them all; no card kind is stored for it. Its state and time, then the
   task's name, then two parts that never mix. **The worker says** is the
   worker's own text, plain: no markdown, no links, a character that does not
-  show written out, cut after 4 lines with Show all. **wmux checked**, on the
-  raised fill, is what main found: the check with its command and commit, the
-  changed files ("not compared" when they were not), the pull request from the
-  task's branch and its checks. A check that failed or did not run says so
-  there, and a failed one comes before the worker's words; a result about an
-  earlier report is named as one. How much of its evidence is verified is the
-  worker's claim, so it stands with the worker's words. Then the agreed files,
-  and what was added later with its time. Details holds the "done means" lines,
-  what the check printed, and the task's thread. A signed-in task shows counts
-  and status only. Apply, Resume, Open terminal and the open question's link
+  show written out. **wmux checked**, on the raised fill, is what main found:
+  the check with its command and commit, the changed files, the pull request
+  from the task's branch (named once, by its link) and its checks. A failed
+  check comes before the worker's words; a result about an earlier report is
+  named as one. How much of its evidence is verified is the worker's claim, so
+  it stands with the worker's words. **Folded** it is read at a glance, a done
+  task in about 200px and a question in about 130px: two lines of the worker's
+  words, wmux's facts in a row, one action. One **Details** opens the rest: the
+  whole text, the agreed files, "done means", what the check printed, what was
+  not compared, the other actions. Never behind it: a check that failed, was
+  skipped or has not run, files outside the agreed ones, files added later, and
+  a stop after the same failure twice. A question has its action on the card
+  (Open terminal, or the bot's open question) and "Not checked yet" as a quiet
+  word beside it, no box. Apply beside a failed check is in Details. A signed-in
+  task shows counts and status only. Apply, Resume, Open terminal and the link
   are main's own; a worker's text never makes a button. The card stands where
   the task's newest result stands and moves on with the task, but not while the
   owner reads further up: it changes in place and moves when they are back at

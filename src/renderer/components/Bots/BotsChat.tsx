@@ -778,9 +778,8 @@ function ReportRow({ item, ctx }: { item: Extract<TimelineItem, { kind: 'report'
       {...(ctx.report ? { onTerminal: ctx.report.openTerminal } : {})}
       {...(thread ? { onThread: () => ctx.onThread(thread.workspaceId, thread.threadId) } : {})}
       {...(ctx.onFold ? { onFold: ctx.onFold } : {})}
-      {...(canApply || canResume ? {
-        action: <WorkActions t={t} {...(canApply && apply ? { apply: () => apply.run(report.taskId) } : {})} {...(canResume && resume ? { resume: () => resume.run(report.taskId) } : {})} />,
-      } : {})}
+      {...(canApply && apply ? { apply: <WorkActions t={t} apply={() => apply.run(report.taskId)} /> } : {})}
+      {...(canResume && resume ? { resume: <WorkActions t={t} resume={() => resume.run(report.taskId)} /> } : {})}
     />
   );
 }

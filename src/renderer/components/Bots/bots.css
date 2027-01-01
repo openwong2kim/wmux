@@ -616,18 +616,23 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
 .wmux-bots-work-steps-foot { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .wmux-bots-work-link { display: inline-flex; align-items: center; min-height: 24px; padding: 0 2px; border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--text-sub); }
 /* A task's report (BotsReportCard.tsx): what the worker says and what wmux
-   checked stand apart, each under its own label. */
-.wmux-bots-report { font-size: 14px; line-height: 21px; color: var(--text-sub); }
-.wmux-bots-report-part { margin-top: 12px; overflow-wrap: anywhere; }
-.wmux-bots-report-part[data-report-part='wmux'] { padding: 10px 14px; border-radius: 14px; background: var(--bots-raise); }
-.wmux-bots-report-label { margin-bottom: 2px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text-muted); }
-.wmux-bots-report-said { white-space: pre-wrap; color: var(--text-main); }
-.wmux-bots-report-said.is-cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
-.wmux-bots-report-facts { margin: 0; padding: 0; list-style: none; }
-.wmux-bots-report-facts > li { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 1px 0; }
-.wmux-bots-report-sign { flex: none; width: 12px; text-align: center; font-weight: 600; }
+   checked stand apart, each after its own label. Folded it is a few lines. */
+.wmux-bots-report { padding: 12px 16px; font-size: 14px; line-height: 20px; color: var(--text-sub); }
+.wmux-bots-report-title { margin-top: 2px; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--text-main); overflow-wrap: anywhere; }
+.wmux-bots-report-part { margin-top: 8px; overflow-wrap: anywhere; }
+.wmux-bots-report-part[data-report-part='wmux'] { padding: 7px 12px; border-radius: 12px; background: var(--bots-raise); }
+.wmux-bots-report-label { margin-right: 2px; font-size: 13px; font-weight: 600; color: var(--text-muted); }
+.wmux-bots-report-said { color: var(--text-main); }
+.wmux-bots-report-said > p { margin: 0; white-space: pre-wrap; }
+.wmux-bots-report-said > p + p { margin-top: 10px; }
+.wmux-bots-report-said.is-cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.wmux-bots-report-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; padding: 0; list-style: none; }
+.wmux-bots-report-facts.is-open { flex-direction: column; }
+.wmux-bots-report-facts > li { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.wmux-bots-report-sign { flex: none; font-weight: 600; }
 .wmux-bots-report-output { max-height: 240px; margin: 4px 0 0; padding: 10px 12px; overflow: auto; border-radius: 12px; background: var(--bots-raise); font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; line-height: 18px; white-space: pre-wrap; }
-.wmux-bots-report-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.wmux-bots-report-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: 24px; margin-top: 8px; }
+.wmux-bots-report-foot [data-bots-work-actions] { margin-top: 0; }
 .wmux-bots-work-link:hover { color: var(--text-main); text-decoration: underline; text-underline-offset: 3px; }
 /* A bot's work items in its 1:1 (BotsItemCard.tsx): rows of a GroupCard. */
 .wmux-bots-item-main { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; text-align: left; color: var(--text-sub); }

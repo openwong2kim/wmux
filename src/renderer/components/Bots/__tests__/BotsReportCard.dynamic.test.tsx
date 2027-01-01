@@ -34,6 +34,7 @@ function draw(over: Partial<BotTaskView> | null, props: Partial<React.ComponentP
   return box;
 }
 const part = (el: HTMLElement, name: string): HTMLElement | null => el.querySelector(`[data-report-part="${name}"]`);
+const unfold = (el: HTMLElement): void => act(() => el.querySelector<HTMLElement>('[data-report-details-toggle]')!.click());
 const order = (el: HTMLElement): string[] => [...el.querySelectorAll<HTMLElement>('[data-report-part]')].map((x) => x.dataset.reportPart!);
 
 it('keeps the worker\'s words out of what wmux checked, as plain text', () => {
@@ -43,7 +44,9 @@ it('keeps the worker\'s words out of what wmux checked, as plain text', () => {
   expect(said.querySelector('a, button, strong')).toBeNull();
   expect(part(el, 'wmux')!.textContent).not.toContain('tests pass');
   expect(part(el, 'wmux')!.querySelector('[data-report-fact="check"]')!.textContent).toContain('Not checked yet');
-  // Never a count nobody compared.
+  // Never a count nobody compared, and no line for it while folded.
+  expect(el.textContent).not.toContain('Changed files');
+  unfold(el);
   expect(part(el, 'wmux')!.textContent).toContain('Changed files: not compared');
 });
 
@@ -52,22 +55,57 @@ it('a failed check comes first, and its output is behind Details as output', () 
   expect(order(el)).toEqual(['wmux', 'worker']);
   expect(el.querySelector('[data-report-fact="check"]')!.textContent).toContain('npm test: failed (exit 1) at aaaaaaa');
   expect(el.querySelector('[data-report-output]')).toBeNull();
-  act(() => el.querySelector<HTMLElement>('[data-report-details-toggle]')!.click());
+  unfold(el);
   expect(el.querySelector('[data-report-output]')!.textContent).toBe('3 tests failed');
 });
 
-it('a long report is cut, with Show all', () => {
-  const el = draw({ says: { text: `${'word '.repeat(100)}end`, by: 'worker' } });
-  expect(el.querySelector('[data-report-says]')!.classList.contains('is-cut')).toBe(true);
-  act(() => el.querySelector<HTMLElement>('[data-report-says-all]')!.click());
-  expect(el.querySelector('[data-report-says]')!.classList.contains('is-cut')).toBe(false);
+it('has one fold: Details opens the whole report and the rest', () => {
+  const el = draw({ says: { text: 'First.\n\nSecond.\n- a\n- b', by: 'worker' }, criteria: ['It works'], files: ['src/a'] });
+  expect(el.querySelectorAll('[aria-expanded]')).toHaveLength(1);
+  const said = () => el.querySelector('[data-report-says]')!;
+  expect([said().classList.contains('is-cut'), said().textContent]).toEqual([true, 'The worker says First. Second. - a - b']);
+  // Agreed files nobody left, and nothing added: no line for them.
+  expect(part(el, 'files')).toBeNull();
+  unfold(el);
+  expect([...said().querySelectorAll('p')].map((p) => p.textContent)).toEqual(['First.', 'Second.\n- a\n- b']);
+  expect(part(el, 'files')!.textContent).toContain('src/a');
+  expect(el.querySelector('[data-report-details]')!.textContent).toContain('It works');
+});
+
+it('folded, never hides a skipped check, files outside or added, or the same failure twice', () => {
+  const el = draw({ gate: { exitCode: 0, at: 1, skipped: 'no_gate_command' }, files: ['src/a'], filesAdded: [{ files: ['src/b'], at: 5 }], changed: { count: 2, paths: ['src/a', 'x'], outside: ['x'] }, sameFailure: {} });
+  const folded = el.textContent!;
+  for (const words of ['Not checked: this repository has no check command', 'Outside the agreed files: x', 'src/b', 'The same check failed twice']) expect(folded).toContain(words);
+});
+
+it('names the pull request once: as its link, else in words', () => {
+  const pr: Partial<BotTaskView> = { pr: { number: 7, state: 'open' }, prGrades: [{ prNumber: 7, grade: 'green', at: 1 }] };
+  expect(draw(pr, { prChip: <a href="#pr">#7</a> }).querySelector('[data-report-fact="pr"]')!.textContent).toBe('✓#7 checks passed');
+  act(() => root!.unmount());
+  expect(draw(pr).querySelector('[data-report-fact="pr"]')!.textContent).toBe('✓PR #7: checks passed');
+});
+
+it('Apply beside a failed check is in Details; on a passed one it is on the card', () => {
+  const apply = <button type="button" data-apply>Apply</button>;
+  const resume = <button type="button" data-resume>Resume</button>;
+  const gate = { exitCode: 1, at: 1, headSha: SHA, command: 'npm test' };
+  const el = draw({ gate }, { apply, resume });
+  expect([!!el.querySelector('[data-apply]'), !!el.querySelector('[data-report-foot] [data-resume]')]).toEqual([false, true]);
+  unfold(el);
+  expect(el.querySelector('[data-report-rest] [data-apply]')).not.toBeNull();
+  act(() => root!.unmount());
+  const passed = draw({ gate: { ...gate, exitCode: 0 } }, { apply, resume });
+  // One action on the folded card.
+  expect([!!passed.querySelector('[data-report-foot] [data-apply]'), !!passed.querySelector('[data-resume]')]).toEqual([true, false]);
 });
 
 it('a question the bot already asks the owner is linked, not repeated', () => {
   const onQuestion = vi.fn();
   const over: Partial<BotTaskView> = { stage: 'needs_input', status: 'input_required', says: { text: 'Which branch?', by: 'worker' } };
   const own = draw(over);
-  expect(part(own, 'worker')!.textContent).toContain('The worker asksWhich branch?');
+  expect(part(own, 'worker')!.textContent).toContain('The worker asks Which branch?');
+  // Not checked yet is a quiet word beside the action, not a box.
+  expect([part(own, 'wmux'), own.querySelector('[data-report-quiet]')!.textContent]).toEqual([null, 'Not checked yet']);
   act(() => root!.unmount());
   const el = draw(over, { onQuestion });
   expect(el.textContent).not.toContain('Which branch?');
@@ -83,20 +121,21 @@ it('a signed-in task: its counts and status, and the evidence count as the worke
   expect(part(el, 'worker')!.textContent).toContain('3 of 4');
   expect(part(el, 'wmux')!.textContent).toContain('Mail: 12/20 calls');
   expect(part(el, 'wmux')!.textContent).not.toContain('3 of 4');
+  expect(el.textContent).not.toContain('No code check');
+  unfold(el);
   expect(part(el, 'wmux')!.textContent).toContain('No code check for this kind of task');
-  expect(el.querySelector('[data-report-details-toggle]')).toBeNull();
 });
 
 it('a task main holds no more is told from its stored line, as of its date', () => {
   const el = draw(null, {}, { body: 'Moved the button.\n\ngate exit 0 at abcdef0' });
   expect(el.querySelector('[data-report-as-of]')!.textContent).toContain('2026');
-  expect(part(el, 'worker')!.textContent).toBe('The worker saysMoved the button.');
+  expect(part(el, 'worker')!.textContent).toBe('The worker says Moved the button.');
   expect(el.querySelector('[data-report-fact="check"]')!.textContent).toContain('No check on record');
 });
 
 it('the agreed files, and what was added later apart with its time', () => {
   const el = draw({ files: ['src/login'], filesAdded: [{ files: ['src/routes.ts'], at: 5 }], changed: { count: 3, paths: ['src/login/a.ts'], outside: ['README.md'] } });
-  expect(el.querySelector('[data-report-files="agreed"]')!.textContent).toBe('At the start: src/login');
+  expect(el.querySelector('[data-report-files="agreed"]')!.textContent).toBe('Agreed files At the start: src/login');
   expect(el.querySelector('[data-report-files="added"]')!.textContent).toContain('src/routes.ts');
   expect(el.querySelector('[data-report-fact="changed"]')!.textContent).toContain('3 files changed. Outside the agreed files: README.md');
 });

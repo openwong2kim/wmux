@@ -2329,6 +2329,26 @@ describe('Bots page', () => {
     expect(work.querySelector('[data-bots-apply-result="ok"]')?.textContent).toContain('a.txt');
   });
 
+  it('a failed check\'s report offers Resume on the card, and Apply to my checkout in its Details', async () => {
+    const taskId = 'wtask-resu-00000001';
+    cards.push(card({ workspaceId: 'w1', threadId: `dm:${LEAD}`, actor: { kind: 'system' }, kind: 'fact', title: 'Task reported · in review: Add a flag', refs: { taskId }, notice: { code: 'task.reported', args: { title: 'Add a flag' } }, at: 800 }));
+    seedRooms();
+    bots[1] = { ...bots[1], tasks: [{
+      taskId, taskWorkspaceId: 't1', ownerWorkspaceId: 'w1', botId: LEAD, title: 'Add a flag', worker: 'resumable' as const,
+      status: 'review_requested' as const, stage: 'coded' as const, updatedAt: Date.now(), gate: { exitCode: 1, at: 1, command: 'npm test', headSha: 'a'.repeat(40) },
+    }] };
+    const resumeWorker = vi.fn(async () => ({ ok: true as const }));
+    setFactoryBotPort({ ...port, resumeWorker, applyTask: vi.fn(async () => ({ ok: true as const, changed: [], created: [], removed: [] })) });
+    await render(<BotsPage />);
+    act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    const report = q(`[data-bots-report="${taskId}"]`)!;
+    expect([report.dataset.reportHead, !!report.querySelector('[data-bots-card-apply]')]).toEqual(['checkFailed', false]);
+    await act(async () => { (report.querySelector('[data-report-foot] [data-bots-card-resume]') as HTMLButtonElement).click(); });
+    expect(resumeWorker).toHaveBeenCalledWith(taskId);
+    act(() => (report.querySelector('[data-report-details-toggle]') as HTMLButtonElement).click());
+    expect(report.querySelector('[data-report-rest] [data-bots-card-apply]')).not.toBeNull();
+  });
+
   it('a cleared open task whose folder was kept for uncommitted changes says so in the panel, with no Resume when its worker cannot resume', async () => {
     seedRooms();
     act(() => useStore.setState({ fanoutOrigin: {} } as never));

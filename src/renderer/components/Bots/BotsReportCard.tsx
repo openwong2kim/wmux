@@ -2,12 +2,17 @@
 //
 // What became of a bot's task, at a glance: its state and name, then two
 // parts that are never mixed. "The worker says" is the worker's own text,
-// plain: no markdown, no links, a character that does not show written out,
-// cut with Show all. "wmux checked" is what main found itself: the check and
-// the commit it ran on, the changed files, the pull request and its checks. A
-// check that failed, or did not run, is said there in so many words; a failed
-// one comes first. A signed-in task's card has counts and status only.
-import { useEffect, useRef, useState } from 'react';
+// plain: no markdown, no links, a character that does not show written out.
+// "wmux checked" is what main found itself: the check and the commit it ran
+// on, the changed files, the pull request and its checks. A check that failed,
+// or did not run, is said there in so many words; a failed one comes first. A
+// signed-in task's card has counts and status only.
+//
+// Folded it is read at a glance: two lines of the worker's words, and of
+// wmux's only what says something. One Details opens the rest. Never behind
+// it: a check that failed, was skipped or has not run, files outside the
+// agreed ones, files added later, and a stop after the same failure twice.
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { BotTaskView } from '../../../shared/botTask';
 import { shownPrGrade } from '../../../shared/botTask';
 import { hiddenWrittenOut } from '../../../shared/botTextScan';
@@ -27,8 +32,8 @@ type Tone = 'good' | 'bad' | 'warn' | 'plain';
 /** Somebody else's words as they are: hidden characters written out. */
 const plain = (text: string): string => hiddenWrittenOut(text.replace(/\r\n?/g, '\n'));
 
-/** A text longer than this is cut, with Show all. */
-const LONG = { chars: 280, lines: 4 } as const;
+/** Whether two folded lines cannot hold a text. */
+const isLong = (text: string): boolean => text.length > 60 || text.includes('\n');
 const FILES_SHOWN = 6;
 
 /** What the owner opened on each card, kept for the session: the card moves
@@ -49,19 +54,21 @@ function useOpened(key: string, onFold?: () => void): [boolean, () => void] {
   }];
 }
 
-function Toggle({ open, more, less, onClick, ...rest }: { open: boolean; more: string; less: string; onClick: () => void; [data: `data-${string}`]: string | boolean }) {
-  return <button type="button" aria-expanded={open} onClick={onClick} className={`wmux-bots-more ${FOCUS_RING}`} {...rest}>{open ? less : more}</button>;
+/** A label that runs into the text after it, so a folded part is one line. */
+function Label({ children }: { children: React.ReactNode }) {
+  return <span className="wmux-bots-report-label">{children}</span>;
 }
 
-function Said({ text, id, t, onFold }: { text: string; id: string; t: T; onFold?: () => void }) {
-  const [open, toggle] = useOpened(`says:${id}`, onFold);
+/** Somebody else's words: folded, two lines of them run together; open, whole,
+ *  their paragraphs apart. */
+function Said({ text, label, open }: { text: string; label: string; open: boolean }) {
   const shown = plain(text);
-  const long = shown.length > LONG.chars || shown.split('\n').length > LONG.lines;
+  if (!open) return <div data-report-says dir="auto" className="wmux-bots-report-said is-cut"><Label>{label}</Label> {shown.replace(/\s*\n\s*/g, ' ')}</div>;
   return (
-    <>
-      <div data-report-says dir="auto" className={`wmux-bots-report-said${long && !open ? ' is-cut' : ''}`}>{shown}</div>
-      {long && <Toggle open={open} more={t('bots.savedFrom.showAll')} less={t('room.showLess')} onClick={toggle} data-report-says-all />}
-    </>
+    <div data-report-says dir="auto" className="wmux-bots-report-said">
+      <Label>{label}</Label>
+      {shown.split(/\n{2,}/).map((para, i) => <p key={i}>{para}</p>)}
+    </div>
   );
 }
 
@@ -116,84 +123,91 @@ export interface BotsReportCardProps {
   onTerminal?: (workspaceId: string) => void;
   /** Opens the task's own thread. */
   onThread?: () => void;
-  /** Apply to my checkout and Resume. */
-  action?: React.ReactNode;
+  /** Apply to my checkout: behind Details beside a failed check. */
+  apply?: React.ReactNode;
+  resume?: React.ReactNode;
   /** The reader opened or folded a part of it, once drawn. */
   onFold?: () => void;
 }
 
-export default function BotsReportCard({ report, task, t, now, prChip, onQuestion, onTerminal, onThread, action, onFold }: BotsReportCardProps): React.ReactElement {
+/** A pull request's checks without its number, which its link says. */
+function prState(pr: NonNullable<BotTaskView['pr']>, v: ReportView, at: number, t: T): { text: string; tone: Tone } {
+  if (!v.grade) return { text: t(`botsPage.report.prIs.${pr.state}`), tone: 'plain' };
+  const graded = shownPrGrade(v.grade, at);
+  const names = graded === 'red' && v.grade.failing?.length ? plain(v.grade.failing.join(', ')) : '';
+  return {
+    text: names ? t('botsPage.report.prIs.redNamed', { names }) : t(`botsPage.report.prIs.${graded === 'closed' ? 'gradedClosed' : graded}`),
+    tone: graded === 'red' ? 'bad' : graded === 'green' ? 'good' : graded === 'pending' ? 'plain' : 'warn',
+  };
+}
+
+export default function BotsReportCard({ report, task, t, now = Date.now(), prChip, onQuestion, onTerminal, onThread, apply, resume, onFold }: BotsReportCardProps): React.ReactElement {
   const v: ReportView = reportView(report, task);
-  const id = `${report.workspaceId}:${report.taskId}`;
-  const [details, toggleDetails] = useOpened(`details:${id}`, onFold);
+  const [open, toggle] = useOpened(`${report.workspaceId}:${report.taskId}`, onFold);
   const pane = task ? task.workerWorkspaceId ?? task.taskWorkspaceId : '';
   const paneOpen = useStore((s) => !!pane && s.workspaces.some((w) => w.id === pane));
   const title = plain(v.title) || t('botsPage.report.untitled');
-  const state = t(`botsPage.report.state.${v.head}`);
   const check = checkText(v.check, t, v.stored);
+  const failed = check.tone === 'bad';
   const first = v.head === 'checkFailed' || v.head === 'sameFailure';
-  const asks = v.head === 'needsInput' && onQuestion;
-
-  const worker = (() => {
-    if (v.signedIn) {
-      return (
-        <div className="wmux-bots-report-part" data-report-part="worker">
-          <div className="wmux-bots-report-label">{t('botsPage.report.workerSays')}</div>
-          <div data-report-signed-in className="text-[var(--text-muted)]">{t(v.head === 'needsInput' ? 'botsPage.report.signedInAsks' : 'botsPage.report.signedIn')}</div>
-          {v.evidence && <div data-report-evidence>{t('botsPage.report.evidence', v.evidence)}</div>}
-        </div>
-      );
-    }
-    // The bot asks the owner already: its question is not said twice.
-    if (asks || (v.says?.by === 'wmux') || (!v.says && !v.evidence)) return null;
-    const label = v.says?.by === 'bot' ? 'botsPage.report.botSays' : v.head === 'needsInput' ? 'botsPage.report.workerAsks' : 'botsPage.report.workerSays';
-    return (
-      <div className="wmux-bots-report-part" data-report-part="worker">
-        <div className="wmux-bots-report-label">{t(label)}</div>
-        {v.says && <Said text={v.says.text} id={id} t={t} {...(onFold ? { onFold } : {})} />}
-        {v.evidence && <div data-report-evidence className="text-[var(--text-muted)]">{t('botsPage.report.evidence', v.evidence)}</div>}
-      </div>
-    );
-  })();
-
+  const asking = v.head === 'needsInput';
+  // Nothing checked while it asks: a quiet word beside the action, no box for it.
+  const quiet = asking && v.check.state === 'none' && !open;
   const changed = task?.changed;
+  const outside = changed?.outside ?? [];
+  const files = task?.files ?? [];
+  const added = task?.filesAdded ?? [];
   const calls = task ? connectorCallsLabel(task.connectorCalls, t) : null;
   const pr = task?.pr;
-  const grade = v.grade;
-  const graded = grade ? shownPrGrade(grade, now ?? Date.now()) : null;
-  const prTone: Tone = graded === 'red' ? 'bad' : graded === 'green' ? 'good' : graded === 'pending' || !graded ? 'plain' : 'warn';
-  const checked = (
+
+  const words = v.signedIn ? t(asking ? 'botsPage.report.signedInAsks' : 'botsPage.report.signedIn') : null;
+  const evidence = v.evidence && <div data-report-evidence className="text-[var(--text-muted)]">{t('botsPage.report.evidence', v.evidence)}</div>;
+  // A question the bot asks the owner already is not said twice.
+  const says = (asking && onQuestion) || v.says?.by === 'wmux' ? null : v.says;
+  const label = t(says?.by === 'bot' ? 'botsPage.report.botSays' : asking && !v.signedIn ? 'botsPage.report.workerAsks' : 'botsPage.report.workerSays');
+  const worker = (words || says || evidence) && (
+    <div className="wmux-bots-report-part" data-report-part="worker">
+      {says ? <Said text={says.text} label={label} open={open} /> : <Label>{label}</Label>}
+      {words && <span data-report-signed-in className="text-[var(--text-muted)]"> {words}</span>}
+      {evidence}
+    </div>
+  );
+
+  const facts: React.ReactNode[] = [];
+  const fact = (tone: Tone, name: string, text: React.ReactNode) => facts.push(<Fact key={`${name}:${facts.length}`} tone={tone} name={name}>{text}</Fact>);
+  if (v.why) fact('plain', 'why', t(whyKey(v.why.code), { agent: v.why.agent ?? 'Claude Code' }));
+  if (v.says?.by === 'wmux') fact('plain', 'why', plain(v.says.text));
+  if (!quiet && (open || v.check.state !== 'notForKind')) fact(check.tone, 'check', check.text);
+  if (v.head === 'sameFailure') fact('bad', 'same-failure', t('botsPage.report.sameFailure'));
+  if (changed) {
+    fact(outside.length > 0 ? 'bad' : 'plain', 'changed', `${changed.count === 1 ? t('botsPage.report.changed.one') : t('botsPage.report.changed.count', { count: changed.count })}${outside.length > 0 ? `. ${t('botsPage.report.changed.outside', { files: pathList(outside, open, t) })}` : ''}`);
+  } else if (open && v.code && !v.stored) fact('plain', 'changed', t('botsPage.report.changed.notCompared'));
+  if (pr) {
+    const state = prState(pr, v, now, t);
+    fact(state.tone, 'pr', prChip ? <>{prChip} {state.text}</> : `PR #${pr.number}: ${state.text}`);
+  } else if (v.code && !v.stored && (open || !asking)) fact('plain', 'pr', t('botsPage.report.pr.none'));
+  for (const g of v.named) fact('bad', 'named-pr', t('botsPage.report.pr.named', { result: prGradesLabel([g], now, t) ?? '' }));
+  if (calls) fact(task?.connectorCalls?.some((c) => c.reached) ? 'warn' : 'plain', 'calls', calls);
+  const checked = facts.length > 0 && (
     <div className="wmux-bots-report-part" data-report-part="wmux">
-      <div className="wmux-bots-report-label">{t('botsPage.report.wmuxChecked')}</div>
-      <ul className="wmux-bots-report-facts">
-        {v.why && <Fact tone="plain" name="why">{t(whyKey(v.why.code), { agent: v.why.agent ?? 'Claude Code' })}</Fact>}
-        {v.says?.by === 'wmux' && <Fact tone="plain" name="why">{plain(v.says.text)}</Fact>}
-        <Fact tone={check.tone} name="check">{check.text}</Fact>
-        {v.head === 'sameFailure' && <Fact tone="bad" name="same-failure">{t('botsPage.report.sameFailure')}</Fact>}
-        {changed && (
-          <Fact tone={changed.outside.length > 0 ? 'bad' : 'plain'} name="changed">
-            {changed.count === 1 ? t('botsPage.report.changed.one') : t('botsPage.report.changed.count', { count: changed.count })}
-            {changed.outside.length > 0 && `. ${t('botsPage.report.changed.outside', { files: pathList(changed.outside, details, t) })}`}
-          </Fact>
-        )}
-        {!changed && v.code && !v.stored && <Fact tone="plain" name="changed">{t('botsPage.report.changed.notCompared')}</Fact>}
-        {pr ? (
-          <Fact tone={prTone} name="pr">
-            {grade ? prGradesLabel([grade], now ?? Date.now(), t) : t(`botsPage.report.pr.${pr.state}`, { number: pr.number })}
-            {prChip && <span className="ml-1.5 inline-flex align-middle">{prChip}</span>}
-          </Fact>
-        ) : v.code && !v.stored && <Fact tone="plain" name="pr">{t('botsPage.report.pr.none')}</Fact>}
-        {v.named.map((g) => <Fact key={g.prNumber} tone="bad" name="named-pr">{t('botsPage.report.pr.named', { result: prGradesLabel([g], now ?? Date.now(), t) ?? '' })}</Fact>)}
-        {calls && <Fact tone={task?.connectorCalls?.some((c) => c.reached) ? 'warn' : 'plain'} name="calls">{calls}</Fact>}
+      <ul className={`wmux-bots-report-facts${open ? ' is-open' : ''}`}>
+        <li><Label>{t('botsPage.report.wmuxChecked')}</Label></li>
+        {facts}
       </ul>
     </div>
   );
 
-  const files = task?.files;
-  const evidenceBody = v.check.card && v.check.state === 'notRun' ? ownerCardText(v.check.card, [], undefined, t).body : '';
+  const notRun = v.check.card && v.check.state === 'notRun' ? ownerCardText(v.check.card, [], undefined, t).body : '';
   const criteria = task?.criteria ?? [];
-  const hasDetails = criteria.length > 0 || !!v.check.tail || !!evidenceBody || !!onThread || (changed?.paths.length ?? 0) > 0 || (files?.length ?? 0) > FILES_SHOWN;
-  const terminal = paneOpen && onTerminal && (v.mark === 'needsYou' || v.mark === 'working') ? () => onTerminal(pane) : null;
+  const agreedShown = files.length > 0 && (open || added.length > 0 || outside.length > 0);
+  const applyBehind = failed || v.head === 'sameFailure';
+  const terminal = paneOpen && onTerminal && (asking || v.mark === 'working') ? <Button size="sm" variant="secondary" data-report-terminal onClick={() => onTerminal(pane)}>{t('botsPage.report.openTerminal')}</Button> : null;
+  const question = onQuestion && (asking || v.head === 'sameFailure') ? <Button size="sm" variant="secondary" data-report-question onClick={onQuestion}>{t('botsPage.report.seeQuestion')}</Button> : null;
+  // One action on the folded card; the others are in Details.
+  const actions = [question, terminal, applyBehind ? null : apply, resume].filter(Boolean);
+  const rest = [...actions.slice(1), ...(applyBehind && apply ? [apply] : [])];
+  const more = (!!says && isLong(plain(says.text))) || criteria.length > 0 || !!v.check.tail || !!notRun || !!onThread || rest.length > 0
+    || (changed?.paths.length ?? 0) > 0 || (v.code && !v.stored) || v.check.state === 'notForKind' || (files.length > 0 && !agreedShown);
 
   return (
     <div className="wmux-bots-msg" data-bots-bubble="report" data-room-card-id={report.anchor.id}>
@@ -201,61 +215,52 @@ export default function BotsReportCard({ report, task, t, now, prChip, onQuestio
         <section className="wmux-bots-work wmux-bots-report" aria-label={t('botsPage.report.label', { title })} data-bots-report={report.taskId} data-report-head={v.head} data-report-stored={v.stored || undefined}>
           <div className="wmux-bots-work-meta">
             <StateMark state={v.mark} />
-            <span data-report-state className={stateClass(v.mark)}>{state}</span>
+            <span data-report-state className={stateClass(v.mark)}>{t(`botsPage.report.state.${v.head}`)}</span>
             <span aria-hidden="true">·</span>
             {v.stored
               ? <span data-report-as-of>{t('botsPage.report.asOf', { date: new Date(v.at).toLocaleDateString(getLocale(), { year: 'numeric', month: 'short', day: 'numeric' }) })}</span>
               : <span className="tabular-nums" title={fullTime(v.at)}>{clockTime(v.at)}</span>}
           </div>
-          <div className="wmux-bots-work-title" dir="auto">{title}</div>
-          {asks && (
-            <div className="wmux-bots-report-part" data-report-part="question">
-              <button type="button" data-report-question onClick={onQuestion} className={`wmux-bots-more ${FOCUS_RING}`}>{t('botsPage.report.seeQuestion')}</button>
-            </div>
-          )}
+          <div className="wmux-bots-report-title" dir="auto">{title}</div>
           {first ? checked : worker}
-          {v.head === 'sameFailure' && onQuestion && (
-            <button type="button" data-report-question onClick={onQuestion} className={`wmux-bots-more ${FOCUS_RING}`}>{t('botsPage.report.seeQuestion')}</button>
-          )}
           {first ? worker : checked}
-          {files && files.length > 0 && (
+          {agreedShown && (
             <div className="wmux-bots-report-part" data-report-part="files">
-              <div className="wmux-bots-report-label">{t('botsPage.report.files.label')}</div>
-              <div data-report-files="agreed">{t('botsPage.report.files.agreed', { files: pathList(files, details, t) })}</div>
-              {(task?.filesAdded ?? []).map((a) => <div key={`${a.at}:${a.files[0]}`} data-report-files="added">{t('botsPage.report.files.added', { files: pathList(a.files, details, t), time: fullTime(a.at) })}</div>)}
+              <div data-report-files="agreed"><Label>{t('botsPage.report.files.label')}</Label> {t('botsPage.report.files.agreed', { files: pathList(files, open, t) })}</div>
+              {added.map((a) => <div key={`${a.at}:${a.files[0]}`} data-report-files="added">{t('botsPage.report.files.added', { files: pathList(a.files, open, t), time: fullTime(a.at) })}</div>)}
             </div>
           )}
-          {details && hasDetails && (
+          {open && (
             <div className="wmux-bots-report-details" data-report-details>
               {criteria.length > 0 && (
                 <div className="wmux-bots-report-part">
-                  <div className="wmux-bots-report-label">{t('botsPage.report.doneMeans')}</div>
+                  <Label>{t('botsPage.report.doneMeans')}</Label>
                   <ul className="list-disc pl-5">{criteria.map((c, i) => <li key={i}>{plain(c)}</li>)}</ul>
                 </div>
               )}
               {changed && changed.paths.length > 0 && (
-                <div className="wmux-bots-report-part">
-                  <div className="wmux-bots-report-label">{t('botsPage.report.changed.list')}</div>
-                  <div data-report-changed-paths>{changed.paths.map(plain).join(', ')}{changed.count > changed.paths.length ? ` ${t('botsPage.report.files.more', { count: changed.count - changed.paths.length })}` : ''}</div>
+                <div className="wmux-bots-report-part" data-report-changed-paths>
+                  <Label>{t('botsPage.report.changed.list')}</Label> {changed.paths.map(plain).join(', ')}{changed.count > changed.paths.length ? ` ${t('botsPage.report.files.more', { count: changed.count - changed.paths.length })}` : ''}
                 </div>
               )}
               {v.check.tail && (
                 <div className="wmux-bots-report-part">
-                  <div className="wmux-bots-report-label">{t('botsPage.report.output')}</div>
+                  <Label>{t('botsPage.report.output')}</Label>
                   <pre data-report-output className="wmux-bots-report-output">{plain(v.check.tail)}</pre>
                 </div>
               )}
-              {evidenceBody && <div className="wmux-bots-report-part whitespace-pre-wrap" data-report-not-run>{plain(evidenceBody)}</div>}
+              {notRun && <div className="wmux-bots-report-part whitespace-pre-wrap" data-report-not-run>{plain(notRun)}</div>}
               {onThread && <button type="button" data-report-thread onClick={onThread} className={`wmux-bots-more ${FOCUS_RING}`}>{t('botsPage.work.openThread')}</button>}
+              {rest.length > 0 && <div data-report-rest className="wmux-bots-report-foot is-rest">{rest.map((a, i) => <Fragment key={i}>{a}</Fragment>)}</div>}
             </div>
           )}
-          {(hasDetails || terminal) && (
-            <div className="wmux-bots-report-foot">
-              {hasDetails && <Toggle open={details} more={t('botsPage.chat.details')} less={t('room.showLess')} onClick={toggleDetails} data-report-details-toggle />}
-              {terminal && <Button size="sm" variant="secondary" data-report-terminal onClick={terminal}>{t('botsPage.report.openTerminal')}</Button>}
+          {(more || quiet || actions.length > 0) && (
+            <div className="wmux-bots-report-foot" data-report-foot>
+              {quiet && <span data-report-quiet className="text-[var(--text-muted)]">{check.text}</span>}
+              {more && <button type="button" data-report-details-toggle aria-expanded={open} onClick={toggle} className={`wmux-bots-more ${FOCUS_RING}`}>{open ? t('room.showLess') : t('botsPage.chat.details')}</button>}
+              {actions[0] && <span className="ml-auto">{actions[0]}</span>}
             </div>
           )}
-          {action}
         </section>
       </div>
     </div>
