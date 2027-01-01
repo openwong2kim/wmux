@@ -348,6 +348,15 @@ describe('state a checkpoint does not keep', () => {
     expect((await screen(p))[3]).toBe('───');
   });
 
+  it('is taken again once the output that left such a state on is cleared', async () => {
+    const p = pane(1 << 20, false);
+    await p.feed('\x1b[?1049h\x1b[2J\x1b[4h');
+    expect(await take(p)).toBe(false);
+    p.ring.clear();
+    await p.feed('\x1b[2J');
+    expect(await take(p)).toBe(true);
+  });
+
   it('is taken after another program left margins of a smaller pane, tab stops or an unused character set', async () => {
     const p = pane(1 << 20, false);
     p.ring.noteGeometry(COLS, 5);

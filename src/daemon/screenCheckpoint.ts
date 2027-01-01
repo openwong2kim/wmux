@@ -112,8 +112,8 @@ const attempts = new WeakMap<CheckpointRing, { at: number; share: number }>();
 /** Structural failures in a row, per ring (STRUCTURAL_FAILURES). */
 const structural = new WeakMap<CheckpointRing, number>();
 const running = new WeakSet<CheckpointRing>();
-/** Per ring, the state its bytes left on that a checkpoint cannot keep. */
-const hazards = new WeakMap<CheckpointRing, TailHazardScan>();
+/** Per ring, the state its bytes since the last clear() left on that a checkpoint cannot keep. */
+const hazards = new WeakMap<CheckpointRing, { generation: number; scan: TailHazardScan }>();
 /** Rings whose checkpoints wait while a repair resizes the pane and back. */
 const paused = new WeakSet<CheckpointRing>();
 
@@ -247,9 +247,9 @@ export async function takeScreenCheckpoint(
   const read = screenReplay(ring, modes, at, { markUnknown: true });
   // A ring that failed to wake read only its newest bytes.
   if (ring.isHibernated) return false;
-  let scan = hazards.get(ring);
-  if (!scan) hazards.set(ring, (scan = new TailHazardScan()));
-  const left = scan.atEnd(read.data, read.writtenAt);
+  let hazard = hazards.get(ring);
+  if (hazard?.generation !== generation) hazards.set(ring, (hazard = { generation, scan: new TailHazardScan() }));
+  const left = hazard.scan.atEnd(read.data, read.writtenAt);
   if (left.on || cursorSaveOpen(read.data.toString('latin1', Math.max(0, read.data.length - OPEN_SAVE_BYTES)))) {
     counters.failed++;
     return false;
