@@ -448,6 +448,9 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   // for a coordinator's relay.
   if (notice.code === 'handoff.sent') {
     if (args.hop === undefined) return null;
+    // An answer names its question: one main words itself, in the same words.
+    const stopped = args.hop === 'answer' ? /^Same failure twice, stopped: (.+)$/.exec(String(args.title)) : null;
+    if (stopped) vars.title = t('room.notice.gate.stopped', { title: stopped[1] });
     const hop = t(`room.notice.handoff.${args.hop}`, vars);
     return { title: args.relay ? t('room.notice.handoff.forwarded', { hop }) : hop, body: card.body ?? '' };
   }

@@ -253,7 +253,7 @@ describe('RoomCard', () => {
     });
     await render(createElement(RoomCard, { card: q, workspaceId: WS, t, bots: [] }));
     await act(async () => { await Promise.resolve(); });
-    const words = container.querySelector('[data-deck-decision] [data-card-words]')!;
+    const words = container.querySelector('[data-deck-decision]')!;
     expect(words.textContent).toMatch(/^room\.notice\.gate\.stopped\(title=Fix the README.*room\.notice\.gate\.stopped\.body\(/);
     expect(words.querySelector('pre')!.textContent).toContain('line one\nline two');
     expect(container.textContent).not.toMatch(/stored|```/);

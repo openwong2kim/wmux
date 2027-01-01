@@ -32,6 +32,8 @@ describe('the question about a stopped task', () => {
     setLocale('ko');
     const { title, body } = shown(gateStopQuestion(row(), 3));
     expect(title).toBe(`같은 실패 두 번, 멈춤: ${TITLE}`);
+    const answered = ownerCardText({ kind: 'fact', actor: { kind: 'system' }, title: 'x', notice: { code: 'handoff.sent', args: { hop: 'answer', to: 'Dev', title: gateStopQuestion(row(), 3).title } } }, [], undefined, t);
+    expect(answered.title).toContain(title);
     expect(body).toContain('답하시면 봇이 다시 시도할 수 있어요. 쓰신 내용은 작업자에게 전달돼요.');
   });
 
