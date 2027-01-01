@@ -669,7 +669,7 @@ describe('ask_person', () => {
     expect(h.router.get(ask.handoffId)!.status).toBe('answered');
     const answer = h.router.list({ workspaceId: 'ws1' }).find((x) => x.kind === 'answer')!;
     expect(answer).toMatchObject({ from: { kind: 'human' }, to: { kind: 'bot', botId: lead.id }, replyTo: ask.handoffId, threadId: 'pr:github.com/acme/app#7', status: 'delivered', payload: { body: 'Yes' } });
-    expect(h.wakes).toEqual([{ botId: lead.id, workspaceId: 'ws1', reason: { kind: 'handoff', handoffId: answer.id }, priority: 1, threadId: 'pr:github.com/acme/app#7', overCap: true }]);
+    expect(h.wakes).toEqual([{ botId: lead.id, workspaceId: 'ws1', reason: { kind: 'handoff', handoffId: answer.id, askedAt: now }, priority: 1, threadId: 'pr:github.com/acme/app#7', overCap: true }]);
     expect(h.facts.find((f) => f.kind === 'handoff.received')).toMatchObject({ ref: { botId: lead.id, handoffId: answer.id } });
     expect(loadThreadDecision('ws1', 'pr:github.com/acme/app#7', dir)).toBeNull();
     expect(h.rooms.get('ws1', q.id)!.state).toBe('resolved');
@@ -692,7 +692,7 @@ describe('ask_person', () => {
     await h.router.idle();
     expect(h.router.get(answered.answerHandoffId!)).toMatchObject({ kind: 'answer', status: 'delivered' });
     const answerWakes = queue.list({ botId: lead.id, states: ['queued'] }).filter((i) => i.reason.kind === 'handoff');
-    expect(answerWakes).toEqual([expect.objectContaining({ reason: { kind: 'handoff', handoffId: answered.answerHandoffId } })]);
+    expect(answerWakes).toEqual([expect.objectContaining({ reason: { kind: 'handoff', handoffId: answered.answerHandoffId, askedAt: now } })]);
     expect(h.facts.some((f) => f.kind === 'handoff.refused')).toBe(false);
     await queue.flush();
   });
@@ -719,7 +719,7 @@ describe('ask_person', () => {
     const closedAt = lines.findIndex((l) => l.id === ask.handoffId && l.status === 'answered');
     expect(answerAt).toBeGreaterThanOrEqual(0);
     expect(answerAt).toBeLessThan(closedAt);
-    expect(h.wakes).toEqual([expect.objectContaining({ botId: lead.id, reason: { kind: 'handoff', handoffId: lines[answerAt].id } })]);
+    expect(h.wakes).toEqual([expect.objectContaining({ botId: lead.id, reason: { kind: 'handoff', handoffId: lines[answerAt].id, askedAt: now } })]);
   });
 
   it('the answer wakes the asker in the question\'s thread, so its next post without a thread lands there', async () => {

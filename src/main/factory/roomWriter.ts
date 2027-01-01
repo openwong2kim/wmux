@@ -2029,19 +2029,16 @@ export function ofOthersThreads(botId: string, writer: Pick<RoomWriter, 'threadR
     if (inAnotherBotsDm(f.payload?.threadId, botId)) return true;
     if (!f.workspaceId || !writer || f.ref?.botId === botId) return false;
     const thread = factThreadId(f);
-    const closed = (t: ThreadId): boolean => {
-      let hidden = rooms.get(f.workspaceId);
-      if (!hidden) rooms.set(f.workspaceId, hidden = writer.threadReader(f.workspaceId, botId, turn?.workspaceId === f.workspaceId ? turn.threadId : null));
-      return hidden(t) !== null;
-    };
+    const hidden = rooms.get(f.workspaceId) ?? writer.threadReader(f.workspaceId, botId, turn?.workspaceId === f.workspaceId ? turn.threadId : null);
+    rooms.set(f.workspaceId, hidden);
     // In General only these repeat what somebody said.
     if (thread === GENERAL_THREAD) {
       if (!/^(?:handoff|human)\./.test(f.kind)) return false;
       const said = f.payload?.fromWorkspaceId;
       return !writer.readsGeneral(f.workspaceId, botId, f.at) || (isRoomWorkspaceId(said) && !writer.readsGeneral(said, botId, f.at))
-        || (!!f.ref?.handoffId && closed(`handoff:${f.ref.handoffId}`));
+        || (!!f.ref?.handoffId && hidden(`handoff:${f.ref.handoffId}`) !== null);
     }
-    return closed(thread);
+    return hidden(thread) !== null;
   };
 }
 
