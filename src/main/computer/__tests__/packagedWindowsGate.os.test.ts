@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ignoresFileModes, skipWithout } from '../../../test-utils/missingTool';
 
 // A packaged Windows wmux whose helper has no release signature (every 4.0.0
 // install): the switch turns on and the helper runs, as long as its bytes
@@ -160,6 +161,7 @@ describe('packaged Windows build, helper that fails its pin', () => {
 
   // chmod does not stop reads on Windows.
   it.skipIf(realPlatform === 'win32')('keeps a helper it could not read ready: only a definite mismatch reads damaged', async () => {
+    skipWithout(ignoresFileModes());
     const { get, set } = await load();
     expect(await set(true)).toMatchObject({ helper: 'ready', stopKeyStatus: 'held' });
     await fs.writeFile(h.helperPath.value, 'other bytes');

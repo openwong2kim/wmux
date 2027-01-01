@@ -8,7 +8,7 @@
 // every test file at once, instead of each engine test failing or skipping on
 // its own. A CI job that runs no such test opts out with
 // WMUX_TERMINAL_CORE_NOT_NEEDED=1. Locally an unset path is allowed; the tests
-// that need the module then fail with TERMINAL_CORE_MISSING.
+// that need the module then skip (missingTool.ts) or fail with TERMINAL_CORE_MISSING.
 //
 // The module is checked with a plain require, not through
 // shared/nativeTerminalCore: a module a setup file imports is already loaded

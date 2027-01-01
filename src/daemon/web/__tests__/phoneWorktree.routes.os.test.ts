@@ -7,9 +7,10 @@ import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { WebTerminalServer, type WebDeviceResolver, type WebTerminalStartOptions } from '../WebTerminalServer';
 import { buildGitEnv } from '../sessionDiff';
-import { PhoneWorktreeService } from '../phoneWorktree';
+import { MIN_GIT, PhoneWorktreeService } from '../phoneWorktree';
 import { PHONE_WORKTREE_RECEIPTS_FILE } from '../phoneWorktreeReceipts';
 import type { DaemonSessionManager } from '../../DaemonSessionManager';
+import { gitMissing, skipWithout } from '../../../test-utils/missingTool';
 
 /**
  * `POST …/git/worktree` and its receipt through the real HTTP surface: the
@@ -79,6 +80,7 @@ describe('phone worktree routes', { timeout: 60_000 }, () => {
     (await fetch(`${base()}/api/sessions/s1/git/worktree/${requestId}`, { headers })).json() as Promise<Record<string, unknown>>;
 
   it('creates through a paired phone, polls the receipt to created, and replays', async () => {
+    skipWithout(gitMissing(MIN_GIT));
     await start();
     const phone = device('phone', true);
     expect(await (await fetch(`${base()}/api/config`, { headers: phone })).json()).toMatchObject({ gitWorktrees: true });

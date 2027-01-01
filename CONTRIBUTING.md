@@ -14,7 +14,9 @@ npm test        # run tests
 
 Requires Node.js 22+ (on Windows, avoid 24.16–24.20 and 26.0–26.7, whose libuv mishandles `fs.watch` on 8.3 short paths such as the CI runner's `%TEMP%`; 24.21.0+ and 26.8.0+ carry the fix, #984) with **npm 11** (`npm install -g npm@11` if your Node bundles npm 10 — npm 11 owns the lockfile lineage, and `npm ci` under npm 10 rejects the lock) and Windows 10/11 (ConPTY).
 
-Also requires a Rust toolchain (`rustup`, stable): the terminal core in `core/wmux-term` is wmux's only terminal engine. `npm run start` and `npm run package` build it for you. `npm run start` does not check types, so run `npm run typecheck` before opening a PR. Tests that start a real terminal need it too: set `WMUX_TERMINAL_CORE_MODULE` to the absolute path of `core/wmux-term/dist/native-core/index.cjs`.
+Also requires a Rust toolchain (`rustup`, stable): the terminal core in `core/wmux-term` is wmux's only terminal engine. `npm run start` and `npm run package` build it for you. `npm run start` does not check types, so run `npm run typecheck` before opening a PR. Tests that start a real terminal need it too: run `npm run build:terminal-core` and set `WMUX_TERMINAL_CORE_MODULE` to the absolute path of `core/wmux-term/dist/native-core/index.cjs`.
+
+Tests that need Google Chrome, git 2.43 or later, or a user other than root skip without it and print `skipped (<what is missing>)`. On GitHub Actions they fail instead.
 
 ## Pull Requests
 

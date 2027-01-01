@@ -15,6 +15,7 @@ import {
 import { buildSync } from 'esbuild';
 import * as pty from 'node-pty';
 import { codexHandoffLines } from '../../cli/commands/codex';
+import { ignoresFileModes, skipWithout } from '../../test-utils/missingTool';
 import { REMOVE_TEMP_DIR_HOOK_TIMEOUT_MS, removeTempDir } from '../../test-utils/removeTempDir';
 
 describe('buildShimCmd', () => {
@@ -683,6 +684,7 @@ describe.skipIf(process.platform === 'win32')('installCliShimDarwin', () => {
   });
 
   it('첫 후보 실패(권한) 시 폴백 후보에 설치하고 PATH 미포함이면 안내를 돌려준다', () => {
+    skipWithout(ignoresFileModes());
     const fallback = path.join(tmp, 'home', '.local', 'bin', 'wmux');
     // 첫 후보를 읽기 전용 디렉토리 밑으로 둬서 실패시킨다
     const roDir = path.join(tmp, 'ro');

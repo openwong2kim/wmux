@@ -21,6 +21,12 @@ vi.mock('electron', () => ({ app: { getPath: () => os.tmpdir() } }));
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8' }).trim();
 
+/** Only git's version and the config list ran against the repository. A git that gitVersionRefusal does not know also
+ *  runs the capability check, in a temp repository of its own (gitLazyFetchRefusal): those calls are left out. */
+const readNoObject = (calls: string[][]): boolean => calls
+  .filter((a) => a[0] !== '--exec-path' && !a.some((x) => x.startsWith('--git-dir=') && x.includes('wmux-git-probe-')))
+  .every((a) => a.includes('--version') || a.includes('--list'));
+
 const FILE_OK = { protocols: ['https', 'ssh', 'file'] };
 
 describe('relay git: argv, env and config replay', () => {
@@ -497,7 +503,7 @@ describe.skipIf(process.platform === 'win32')('relay git: real git', () => {
     expect(await ports.headOf(work, rowFor())).toBeNull();
     expect(await ports.branchRef(work, 'wtask/one', rowFor())).toBe('unknown');
     // Only the version and the config list ran: no ref or object was read.
-    expect(calls.every((a) => a.includes('--version') || a.includes('--list'))).toBe(true);
+    expect(readNoObject(calls)).toBe(true);
     expect(hashTree(common)).toBe(before);
     expect(git(origin, 'for-each-ref', '--format=%(refname)')).toBe('refs/heads/main');
   });
@@ -571,7 +577,7 @@ describe.skipIf(process.platform === 'win32')('relay git: real git', () => {
     fs.symlinkSync(path.join(root, 'elsewhere'), shallow);
     expect(await fetchTaskRefs(input(), spy, FILE_OK)).toMatchObject({ ok: false, reason: 'config-refused', error: expect.stringContaining('shallow list') });
     expect(Date.now() - t0).toBeLessThan(5000);
-    expect(calls.every((a) => a.includes('--version') || a.includes('--list'))).toBe(true);
+    expect(readNoObject(calls)).toBe(true);
   });
 
   it('a git below the known versions runs the capability check with the same git: accepted, its temp folder removed, then cached', async () => {

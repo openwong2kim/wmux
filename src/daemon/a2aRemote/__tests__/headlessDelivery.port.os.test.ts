@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DaemonSessionManager } from '../../DaemonSessionManager';
 import { folderTrustRefusal, readFolderTrust } from '../../folderTrustState';
 import { deliverScheduledPrompt, deliveryInputFence } from '../../sessionPromptDelivery';
@@ -17,6 +17,7 @@ import { buildWebPaneEnv } from '../../web/webPaneEnv';
 import type { A2aRemoteTaskMarkerV1 } from '../../../shared/a2aRemote';
 import type { A2aRemoteTaskState } from '../../../shared/a2aRemoteDelivery';
 import type { Task } from '../../../shared/types';
+import { coreMissing, skipWithout } from '../../../test-utils/missingTool';
 import { deliberateSleep, waitFor } from '../../../test-utils/waitFor';
 import { queuedScreenText } from '../../queuedSessionText';
 import { usageLimitMenuOnScreen } from '../../usageLimit/limitMenu';
@@ -31,6 +32,7 @@ const WAIT_MS = 20_000;
 const PROMPT = 'Reply with PONG and the output of uname -s\nthen stop';
 
 describe.skipIf(!posix)('the headless task delivery, for real', () => {
+  beforeEach(() => skipWithout(coreMissing()));
   const saved: Record<string, string | undefined> = {};
   const managers: DaemonSessionManager[] = [];
   let root: string;

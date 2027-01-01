@@ -8,6 +8,7 @@ import {
   BUNDLE_IMPORT_GIT_FLOOR, findImportGit, gitAtLeast, importBundle, importGit, importGitEnv, importGitWith, noHooksDirReady, openHomeRepo, parseBundleHeader, parseGitVersion,
   type BundleImportInput, type ImportGit, type ImportGitStart,
 } from '../bundleImport';
+import { gitMissing, skipWithout } from '../../../test-utils/missingTool';
 import { trackedTempDir } from '../../../test-utils/trackedTempDir';
 
 const g = (cwd: string, ...args: string[]): string =>
@@ -18,13 +19,13 @@ const SPAWN = 'sp-11111111-2222-4333-8444-555555555555';
 const RUNNER_GIT = execFileSync('git', ['--version'], { encoding: 'utf8' }).trim();
 
 /**
- * The import as shipped (its floor included). A runner whose git is below the floor fails here, loudly and by that
- * name, never as a failure of the behaviour under test.
+ * The import as shipped (its floor included). A git below the floor skips the test, naming the version; on GitHub
+ * Actions it fails here, loudly and by that name, never as a failure of the behaviour under test.
  */
 async function importOnRunner(input: BundleImportInput, git: ImportGit = importGit): ReturnType<typeof importBundle> {
   const res = await importBundle(input, git);
   if (!res.ok && res.reason === 'git-too-old') {
-    throw new Error(`below floor: this runner's ${RUNNER_GIT} is older than the bundle import's floor ${BUNDLE_IMPORT_GIT_FLOOR.join('.')}`);
+    skipWithout(gitMissing(BUNDLE_IMPORT_GIT_FLOOR));
   }
   return res;
 }

@@ -6,11 +6,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { buildGitEnv, createGitRunner, type GitRunner } from '../sessionDiff';
-import { createAddRunner, PhoneWorktreeService, scanTree, type PhoneWorktreeOptions } from '../phoneWorktree';
+import { createAddRunner, MIN_GIT, PhoneWorktreeService, scanTree, type PhoneWorktreeOptions } from '../phoneWorktree';
 import { pathWithin, samePath } from '../phoneGitRead';
 import { PHONE_WORKTREE_RECEIPTS_FILE, PHONE_WORKTREE_RECEIPTS_PER_OWNER, PhoneWorktreeReceipts } from '../phoneWorktreeReceipts';
 import { parseWorktreeCreateBody, PHONE_WORKTREE_RECEIPT_TTL_MS, PHONE_WORKTREE_RETRY_AFTER_MS } from '../../../shared/phoneGitV1';
 import { windowsDirectoryHold } from '../../../shared/directoryHold';
+import { gitMissing, skipWithout } from '../../../test-utils/missingTool';
 import { deliberateSleep } from '../../../test-utils/waitFor';
 import { phonePrepSummary, prepareNewWorktree } from '../../../main/worktask/workspacePrep';
 import type { ProjectConfigState } from '../../../shared/wmuxProjectConfig';
@@ -59,6 +60,7 @@ async function create(svc: PhoneWorktreeService, cwd: string, slug: string, opts
 
 // Windows runners spawn git slowly enough to blow the 5 s default.
 describe('phone worktree creation', { timeout: 60_000 }, () => {
+  beforeEach(() => skipWithout(gitMissing(MIN_GIT)));
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-phone-wt-')));
     // Global git config is the temp root: nothing from the runner's ~/.gitconfig.
