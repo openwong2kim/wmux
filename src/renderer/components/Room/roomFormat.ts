@@ -9,7 +9,7 @@ import { approvalLine, approvalTitle } from './approvalWords';
 import { getLocale } from '../../i18n';
 import { closesFence, fenceOpenLength } from '../../../shared/markdownFence';
 import { APP_NOT_ANSWERED, RESUMABLE_NOTICE_CODES } from '../../../shared/phoneRoomNotices';
-import { describeDays, formatWhen } from '../Schedules/format';
+import { describeDays, describeMonthly, formatWhen } from '../Schedules/format';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -110,8 +110,10 @@ function routineScheduleLine(line: string, t: T): string | null {
   const every = /^every (\d+) (min|h)$/.exec(m[1]);
   const daily = /^(daily|(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat)(?:, (?:Sun|Mon|Tue|Wed|Thu|Fri|Sat))*) at (\d\d:\d\d)$/.exec(m[1]);
   const once = /^once on (\d{4})-(\d\d)-(\d\d) at (\d\d):(\d\d)$/.exec(m[1]);
+  const monthly = /^monthly on (?:the last day|day (\d+)(?: \(or the last day\))?) at (\d\d:\d\d)$/.exec(m[1]);
   const files = /^when new (?:([a-z0-9]{1,12}(?:, [a-z0-9]{1,12})*) )?files come into (.+)$/.exec(m[1]);
   const said = files ? t(files[1] ? 'schedules.routines.filesOf' : 'schedules.routines.files', { folder: files[2], endings: files[1] ?? '' })
+    : monthly ? describeMonthly(Number(monthly[1] ?? 31), monthly[2])
     : every ? t(every[2] === 'h' ? 'schedules.routines.everyHours' : 'schedules.routines.everyMinutes', { count: Number(every[1]) })
     : daily ? `${daily[1] === 'daily' ? t('schedules.daily') : describeDays(daily[1].split(', ').map((d) => DAY_NAMES.indexOf(d)))} ${daily[2]}`
       : once ? t('schedules.routines.once', { when: formatWhen(new Date(+once[1], +once[2] - 1, +once[3], +once[4], +once[5]).getTime()) }) : null;
@@ -133,6 +135,8 @@ export function routineCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>,
       }
       return line;
     }
+    const late = key === 'missed' && i === 0 ? /^It was due on (\d{4})-(\d\d)-(\d\d) at (\d\d):(\d\d), more than (\d+) days ago, so it did not run\.$/.exec(line) : null;
+    if (late) return t('room.routine.card.why.late', { when: formatWhen(new Date(+late[1], +late[2] - 1, +late[3], +late[4], +late[5]).getTime()), days: Number(late[6]) });
     const stop = key === 'paused' && i === 0 ? ROUTINE_FILES_STOPS.find(([start]) => line.startsWith(start)) : undefined;
     if (stop) return t(`schedules.routines.paused.files.${stop[1]}`);
     if (i > 0 && line.startsWith(ROUTINE_FILES_MAY)) return t('schedules.newFiles.may');

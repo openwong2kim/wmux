@@ -48,7 +48,8 @@ export function savedElsewhere(wmuxDir: string, botId: string): SavedElsewhere[]
   return all.filter((x) => getSavedFrom(wmuxDir).folders(botId, x.texts) !== null);
 }
 
-/** Every text a bot has saved and can be given again. */
+/** Every text a bot has saved and can be given again. Throws when some of them
+ *  cannot be read (RoutineStore.textsOf). */
 export function savedTextsOf(wmuxDir: string, botId: string): string[] {
   const bot = getBotStore()?.get(botId);
   return [
@@ -57,7 +58,7 @@ export function savedTextsOf(wmuxDir: string, botId: string): string[] {
     // (the history has hashes only: its texts are among the removed).
     ...storedNotes(wmuxDir, botId),
     ...removedTexts(wmuxDir, botId),
-    ...(getRoutineStore()?.list(botId) ?? []).flatMap((r) => [r.title, r.prompt]),
+    ...(getRoutineStore()?.textsOf(botId) ?? []),
     ...(getBotWorkItemStore()?.read(botId)?.items ?? []).flatMap(itemTexts),
   ];
 }

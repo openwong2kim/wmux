@@ -3,7 +3,8 @@
 // Contract for main/factory/routines.ts. A bot keeps its own routines
 // with `routine_set` / `routine_list` / `routine_pause` (shared/botSurface.ts):
 // "every hour, check the open PRs". Main stores them per bot in
-// `<wmuxDir>/factory/routines.json` (main-owned) and, when one is due, emits
+// `<wmuxDir>/factory/routines.json` (main-owned; those of a kind 4.21.0 does not
+// know in `routines-more.json` beside it) and, when one is due, emits
 // a directed `schedule.fired` fact and enqueues a `routine` wake
 // (shared/wake.ts) for that bot only. A routine is never the daemon's
 // automation (that one holds PTY permissions).
@@ -78,12 +79,14 @@ export function isNotStartedCard(c: Pick<RoomCard, 'kind' | 'actor' | 'refs' | '
 export const ROUTINE_ID_RE = /^r-[A-Za-z0-9_-]{8,32}$/;
 
 /** When a routine fires: every `everyMs` (≥ MIN_INTERVAL_MS), at a local
- *  time of day on the given weekdays (0 = Sunday; absent = every day), or
- *  once at `at` (epoch ms; `routine.set` also takes an ISO 8601 string, local
+ *  time of day on the given weekdays (0 = Sunday; absent = every day), at one
+ *  on a day of each month (the last day of a month without it, so 31 is
+ *  always the last), or once at `at` (epoch ms; `routine.set` also takes an ISO 8601 string, local
  *  time when it has no offset). */
 export type RoutineSchedule =
   | { kind: 'interval'; everyMs: number }
   | { kind: 'daily'; hour: number; minute: number; weekdays?: number[] }
+  | { kind: 'monthly'; day: number; hour: number; minute: number }
   | { kind: 'once'; at: number }
   /** When new files come into `folder`, a connected folder of the bot
    *  (main/factory/fileWatch.ts); `endings`: only of these, as 'pdf'. */
