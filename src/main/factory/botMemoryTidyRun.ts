@@ -68,8 +68,8 @@ export function tidyUserMessage(entries: readonly string[], keep: (entry: string
 }
 
 /** The SDK options of one tidy-up call: the command reviewer's, with this
- *  prompt. Pure. */
-export function tidyQueryOptions(base: { env: Record<string, string | undefined>; pathToClaudeCodeExecutable?: string; cwd: string }, abortController: AbortController): Record<string, unknown> {
+ *  prompt, or the digest's (botMemoryDigestRun.ts). Pure. */
+export function tidyQueryOptions(base: { env: Record<string, string | undefined>; pathToClaudeCodeExecutable?: string; cwd: string }, abortController: AbortController, systemPrompt: string = TIDY_SYSTEM_PROMPT): Record<string, unknown> {
   return {
     env: { ...base.env },
     ...(base.pathToClaudeCodeExecutable ? { pathToClaudeCodeExecutable: base.pathToClaudeCodeExecutable } : {}),
@@ -84,7 +84,7 @@ export function tidyQueryOptions(base: { env: Record<string, string | undefined>
     strictMcpConfig: true,
     mcpServers: {},
     persistSession: false,
-    systemPrompt: TIDY_SYSTEM_PROMPT,
+    systemPrompt,
     abortController,
   };
 }
@@ -100,9 +100,9 @@ export type TidyQueryFn = (params: { prompt: string; options: Record<string, unk
 /** One call over the SDK: the success result's text. A usage-limit, sign-in
  *  or billing error throws TidySkip; any other error, an error result or no
  *  result throws. */
-export async function sdkTidyAsk(query: TidyQueryFn, prompt: string, base: Parameters<typeof tidyQueryOptions>[0], signal: AbortSignal): Promise<string> {
+export async function sdkTidyAsk(query: TidyQueryFn, prompt: string, base: Parameters<typeof tidyQueryOptions>[0], signal: AbortSignal, systemPrompt?: string): Promise<string> {
   const abortController = new AbortController();
-  const handle = query({ prompt, options: tidyQueryOptions(base, abortController) });
+  const handle = query({ prompt, options: tidyQueryOptions(base, abortController, systemPrompt) });
   const stop = () => {
     abortController.abort();
     try {
@@ -152,6 +152,22 @@ export interface TidyRunDeps {
   changed: (botId: string) => void;
   now: () => number;
   timeoutMs?: number;
+}
+
+/** What a call runs with: the bot's own sign-in, as its turns build it, and
+ *  the factory folder. Null: no sign-in to use now. */
+export async function callBase(deps: Pick<TidyRunDeps, 'auth' | 'launch' | 'claudeExecutable'>, dir: string, workspaceId: string): Promise<Parameters<typeof tidyQueryOptions>[0] | null> {
+  const auth = deps.auth();
+  if (auth.mode === 'refused') return null;
+  const launch: BackgroundLaunch = auth.mode === 'apiKey' ? { kind: 'run', env: {}, accountId: null } : await deps.launch(workspaceId);
+  if (launch.kind === 'hold') return null;
+  const configDir = auth.mode === 'apiKey' ? ensureBotApiKeyConfigDir(dir) : null;
+  const exe = deps.claudeExecutable();
+  return {
+    env: claudeTurnEnv(process.env, auth, launch.env, configDir),
+    ...(exe ? { pathToClaudeCodeExecutable: exe } : {}),
+    cwd: path.join(dir, 'factory'),
+  };
 }
 
 /** The night whose window `at` is in or after: the date the latest window
@@ -277,17 +293,8 @@ export class TidyRunner {
       const shown = input.shown.map((i) => input.entries[i]);
       if (shown.length < 2) return record('unchanged', notesHash(input.snapshot));
       const keep = approvedKeys(dir, botId, shown);
-      const auth = this.deps.auth();
-      if (auth.mode === 'refused') return record('skipped');
-      const launch: BackgroundLaunch = auth.mode === 'apiKey' ? { kind: 'run', env: {}, accountId: null } : await this.deps.launch(bot.workspaceId);
-      if (launch.kind === 'hold') return record('skipped');
-      const configDir = auth.mode === 'apiKey' ? ensureBotApiKeyConfigDir(dir) : null;
-      const exe = this.deps.claudeExecutable();
-      const base = {
-        env: claudeTurnEnv(process.env, auth, launch.env, configDir),
-        ...(exe ? { pathToClaudeCodeExecutable: exe } : {}),
-        cwd: path.join(dir, 'factory'),
-      };
+      const base = await callBase(this.deps, dir, bot.workspaceId);
+      if (!base) return record('skipped');
       // The bot may have started a wake while the account was resolved.
       if (!this.deps.factoryOn() || this.deps.busy(botId)) return record('skipped');
       let text: string;
