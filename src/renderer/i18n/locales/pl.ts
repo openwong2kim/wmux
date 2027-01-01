@@ -7892,7 +7892,7 @@ export const pl = {
   'botsPage.notice.page.first.comesThere': "„{word}” już jest na stronie: „{routine}” zacznie, gdy zniknie i pojawi się znowu.",
   'botsPage.notice.page.first.goes': "„{routine}” zacznie, gdy ze strony zniknie „{word}”.",
   'botsPage.notice.page.first.goesMissing': "Na stronie nie ma „{word}”, więc nie może zniknąć: sprawdź, na co czeka „{routine}”.",
-  'botsPage.notice.page.unreadable': "„{routine}” nie może odczytać strony: {reason}",
+  'botsPage.notice.page.unreadable': "„{routine}” nie odczytuje strony: {reason}",
   'botsPage.notice.page.busy': "„{routine}” działała dziś dość razy: reszta nowości przyjdzie z następnym przebiegiem.",
   'botsPage.notice.page.busyAll': "Strony bota {bot} często się zmieniają: reszta nowości przyjdzie z następnymi przebiegami.",
   'botsPage.notice.page.anew': "„{routine}” obserwuje stronę od nowa: wcześniejsze zmiany nie zostaną podane.",
