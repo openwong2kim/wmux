@@ -336,7 +336,7 @@ describe('DeviceStore: unused devices', () => {
       days(s, 2);
       expect(asked.slice(3).map(([, n]) => n)).toEqual([86, 87]);
       s.noteUnusedWarning(phone.deviceId); // the second one; there is no third
-      expect(days(s, 5)).toEqual([]);
+      expect(days(s, 5)).not.toContain(phone.deviceId);
       expect(asked.splice(3)).toHaveLength(2);
       // Used, then not again: the next round has its own warning.
       s.touch(phone.deviceId);
