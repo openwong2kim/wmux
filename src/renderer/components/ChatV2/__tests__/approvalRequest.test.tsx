@@ -54,7 +54,7 @@ const notes = () => [...host.querySelectorAll('[data-chatv2-partial]')].map((p) 
 const key = async (init: KeyboardEventInit) => { await act(async () => { q('[data-log]')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })); }); };
 /** What the right button does now: reads on, allows, or waits out the press delay. */
 const step = () => (allow().dataset.chatv2Step === 'read' ? 'read' : allow().disabled || allow().getAttribute('aria-disabled') ? 'wait' : 'allow');
-const wait = async (ms = 1_600) => { await act(async () => { vi.advanceTimersByTime(ms); }); };
+const advance = async (ms = 1_600) => { await act(async () => { vi.advanceTimersByTime(ms); }); };
 const TEXT = '.wmux-chatv2-card-subject';
 const press = async (button: HTMLElement) => { await act(async () => { button.click(); }); };
 
@@ -73,10 +73,10 @@ describe('allowing what an approval asks', () => {
     await act(async () => startsOutOfView());
     expect([step(), allow().textContent, allow().disabled]).toEqual(['wait', 'Allow', false]);
     await press(allow());
-    await wait(1_400);
+    await advance(1_400);
     await press(allow());
     expect(onAnswer).not.toHaveBeenCalled();
-    await wait(200);
+    await advance(200);
     // Read once is read: scrolling back takes nothing away. A red request has no allow key.
     await act(async () => endOnScreen(false));
     await key({ key: 'Enter', ctrlKey: true });
@@ -122,7 +122,7 @@ describe('allowing what an approval asks', () => {
     await act(async () => endOnScreen(true, TEXT));
     expect(step()).toBe('read');
     await act(async () => endOnScreen(true));
-    await wait();
+    await advance();
     expect(step()).toBe('allow');
   });
 
@@ -144,7 +144,7 @@ describe('allowing what an approval asks', () => {
     onReadBody.mockResolvedValue({ text: 'a long request, the same twice' });
     await show(same, true, 'twin-1');
     await press(allow());
-    await wait();
+    await advance();
     expect(step()).toBe('allow');
     await show(same, false, 'twin-2');
     expect(text()).toBe('a long request, the s'.slice(0, 20));
@@ -152,7 +152,7 @@ describe('allowing what an approval asks', () => {
     await act(async () => { vi.advanceTimersByTime(1_600); });
     expect([deny().disabled, step()]).toEqual([false, 'read']);
     await press(allow());
-    await wait();
+    await advance();
     await press(allow());
     expect(onAnswer.mock.calls).toEqual([['twin-2', 'allow', undefined, same.digest]]);
   });
@@ -160,13 +160,13 @@ describe('allowing what an approval asks', () => {
   it('takes the end marker for the end only where the text is laid out down to it', async () => {
     textEndsBelow(20);
     await show(asks('sudo a text the engine stopped laying out'));
-    await wait();
+    await advance();
     expect(step()).toBe('read');
     // A wider pane laid it out again.
     textEndsBelow(0);
-    await wait(400);
+    await advance(400);
     expect(step()).toBe('wait');
-    await wait();
+    await advance();
     expect(step()).toBe('allow');
   });
 
@@ -183,7 +183,7 @@ describe('allowing what an approval asks', () => {
     expect(document.activeElement).toBe(deny());
     expect(step()).toBe('read');
     await act(async () => endOnScreen(true));
-    await wait();
+    await advance();
     expect(step()).toBe('allow');
   });
 
@@ -243,7 +243,7 @@ describe('a request the block holds a part of', () => {
     await act(async () => startsOutOfView());
     await key({ key: 'Enter', ctrlKey: true });
     expect(onAnswer).not.toHaveBeenCalled();
-    await wait();
+    await advance();
     await key({ key: 'Enter', ctrlKey: true });
     expect(onAnswer).toHaveBeenCalledWith('r1', 'allow', undefined, request.digest);
   });
@@ -260,13 +260,13 @@ describe('a request the block holds a part of', () => {
       expect(q('[role="alert"]')!.textContent).toBe('The whole request could not be loaded.');
       expect([deny().disabled, allow().disabled, step(), allow().textContent]).toEqual([false, false, 'read', 'Try again']);
       // It waits for the next press.
-      await wait();
+      await advance();
       expect(onReadBody).toHaveBeenCalledTimes(i + 1);
     }
     await load();
     expect(onReadBody.mock.calls.map((call) => call[2])).toEqual([0, 0, 0, 30]);
     expect(text()).toBe(whole);
-    await wait();
+    await advance();
     expect(step()).toBe('allow');
   });
 
@@ -277,7 +277,7 @@ describe('a request the block holds a part of', () => {
     expect(allow().textContent).toBe('Try again');
     await load();
     expect(onReadBody.mock.calls.map((call) => call[2])).toEqual([0, 0]);
-    await wait();
+    await advance();
     expect(step()).toBe('allow');
   });
 
@@ -287,7 +287,7 @@ describe('a request the block holds a part of', () => {
     await load();
     expect(onReadBody.mock.calls.map((call) => call[2])).toEqual([0, 30]);
     expect(text()).toBe(whole);
-    await wait();
+    await advance();
     expect(step()).toBe('allow');
   });
 
