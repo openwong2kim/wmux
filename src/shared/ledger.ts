@@ -403,9 +403,15 @@ export interface LedgerDispatch {
   root?: string;
   ancestors?: string[];
   depth?: number;
-  /** A nested task's write scope as stored (normalized, repo-relative),
-   *  written with the fields above. Stored only; not enforced here. */
+  /** The files the task agreed to touch (normalized, repo-relative), as given
+   *  at its start; never changed after. Main refuses to push a bot's task that
+   *  changed others (main/worktask/agreedFiles.ts). Absent = no list. */
   files?: string[];
+  /** The owner read `files` on a card before the task started: only a message
+   *  they allow on its own card adds to it. */
+  filesShown?: true;
+  /** What the bot added to `files` later, each time apart (epoch ms). */
+  filesAdded?: { files: string[]; at: number }[];
 }
 
 /** The bot fan-out preset of a research task: no repository, no worktree,

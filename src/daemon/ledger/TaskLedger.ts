@@ -86,6 +86,7 @@ import { A2A_REMOTE_MESSAGE_ID_RE, parseA2aRemoteProgress } from '../../shared/a
 import { SPAWN_BASE_NOTE_MAX } from '../../shared/a2aSpawn';
 import { MAX_FANOUT_DEPTH } from '../../shared/fanoutTaskCaps';
 import { FANOUT_SCOPE_ENTRY_MAX_CHARS, FANOUT_SCOPE_MAX_ENTRIES } from '../../shared/fanoutTaskGraph';
+import { allowedFilesOf } from '../../shared/agreedFiles';
 import type { CompletionEvidence } from '../../shared/types';
 
 export const LEDGER_FILENAME = 'task-ledger.jsonl';
@@ -338,11 +339,19 @@ function copyDispatch(d: LedgerDispatch): LedgerDispatch {
       ? { ancestors: [...d.ancestors] }
       : {}),
     ...(typeof d.depth === 'number' && Number.isInteger(d.depth) && d.depth >= 1 && d.depth <= 8 ? { depth: d.depth } : {}),
-    ...(Array.isArray(d.files) && d.files.length > 0 && d.files.length <= FANOUT_SCOPE_MAX_ENTRIES
-      && d.files.every((f) => typeof f === 'string' && f.length > 0 && f.length <= FANOUT_SCOPE_ENTRY_MAX_CHARS && !/\p{Cc}/u.test(f))
-      ? { files: [...d.files] }
-      : {}),
+    ...(isFileList(d.files) ? { files: [...d.files] } : {}),
+    ...(d.filesShown === true ? { filesShown: true as const } : {}),
+    ...((() => {
+      const added = Array.isArray(d.filesAdded) ? d.filesAdded.filter((a) => isFileList(a?.files) && Number.isFinite(a.at)).slice(0, FANOUT_SCOPE_MAX_ENTRIES) : [];
+      return added.length > 0 ? { filesAdded: added.map((a) => ({ files: [...a.files], at: a.at })) } : {};
+    })()),
   };
+}
+
+/** A task's list of files as main stores it. */
+function isFileList(v: unknown): v is string[] {
+  return Array.isArray(v) && v.length > 0 && v.length <= FANOUT_SCOPE_MAX_ENTRIES
+    && v.every((f) => typeof f === 'string' && f.length > 0 && f.length <= FANOUT_SCOPE_ENTRY_MAX_CHARS && !/\p{Cc}/u.test(f));
 }
 
 /** A workspace id as a nested task's lineage records it. */
@@ -652,7 +661,9 @@ export class TaskLedger {
         // gets the dispatch once; a recorded dispatch is never replaced,
         // except the reconciler's own (origin only) by the full one.
         if (input.dispatch && (!existing.dispatch || (existing.dispatch.reconciled === true && input.dispatch.reconciled !== true))) {
-          const entry: LedgerEntry = this.redact({ ...existing, dispatch: copyDispatch(input.dispatch) });
+          // What the bot added to its list meanwhile stays.
+          const added = existing.dispatch?.filesAdded;
+          const entry: LedgerEntry = this.redact({ ...existing, dispatch: copyDispatch({ ...input.dispatch, ...(added ? { filesAdded: added } : {}) }) });
           await this.append({ op: 'entry', entry });
           this.entries.set(entry.id, entry);
           return entry;
@@ -1075,6 +1086,26 @@ export class TaskLedger {
       await this.append({ op: 'entry', entry: updated });
       this.entries.set(id, updated);
       return true;
+    });
+  }
+
+  /** Files a bot lets its task change beside those agreed at the start
+   *  (LedgerDispatch.filesAdded), kept apart from them with the time. No
+   *  status change, no rev bump, no transition event. Resolves with why not,
+   *  or null once the row holds them. */
+  addFiles(id: string, files: readonly string[], at: number): Promise<string | null> {
+    return this.serialize(async () => {
+      const entry = this.entries.get(id);
+      if (!entry?.dispatch?.files) return 'the task was started with no list of files';
+      const had = allowedFilesOf(entry.dispatch);
+      const fresh = files.filter((f) => !had.includes(f));
+      if (fresh.length === 0) return null;
+      if (had.length + fresh.length > FANOUT_SCOPE_MAX_ENTRIES) return `a task's list holds at most ${FANOUT_SCOPE_MAX_ENTRIES} entries; name a folder instead`;
+      const dispatch = copyDispatch({ ...entry.dispatch, filesAdded: [...(entry.dispatch.filesAdded ?? []), { files: fresh, at }] });
+      const updated: LedgerEntry = this.redact({ ...entry, dispatch });
+      await this.append({ op: 'entry', entry: updated });
+      this.entries.set(id, updated);
+      return null;
     });
   }
 
