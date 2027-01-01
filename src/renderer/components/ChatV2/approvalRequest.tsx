@@ -148,7 +148,10 @@ export function textEndsAt(end: HTMLElement): boolean {
     range.setStart(node, last - 1);
     range.setEnd(node, last);
     const at = range.getBoundingClientRect();
-    return at.height > 0 && at.bottom <= end.getBoundingClientRect().top + 1;
+    // The rectangle is as high as the font, which can reach past its line: half of what it has more.
+    const line = parseFloat(getComputedStyle(node.parentElement ?? box).lineHeight) || at.height;
+    const over = Math.max(0, (at.height - line) / 2);
+    return at.height > 0 && at.bottom - over <= end.getBoundingClientRect().top + 1;
   }
   return true;
 }
@@ -303,7 +306,7 @@ export const RequestText = memo(function RequestText({ tool, text, commandChars,
         const ended = shown === value && shown.endsWith('\n');
         return (
           <Field key={name} name={name} kind={kind} label={label ?? <Marked text={known.size === 0 && /^[\w.-]+$/.test(name) ? name : JSON.stringify(name)} />}>
-            <Marked text={ended ? shown.slice(0, -1) : shown} breaks={!FILE_TOOLS.has(tool)} />
+            <Marked text={ended ? shown.slice(0, -1) : shown} breaks={typeof given === 'string' && !FILE_TOOLS.has(tool)} />
             {ended && <span data-hidden-char>{'\u21b5'}</span>}
           </Field>
         );

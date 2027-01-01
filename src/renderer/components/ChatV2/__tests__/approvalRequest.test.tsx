@@ -304,6 +304,11 @@ describe('what the card shows', () => {
     expect(host.querySelectorAll('[data-line-break]')).toHaveLength(1);
     // The same sign written in the text is no line end.
     expect(text()).toBe('# a\nls \u27e8U+21B5\u27e9');
+    // Of an input only a string has line ends of its own: a list is written over several lines for the eye.
+    const list = Array.from({ length: 30 }, (_, n) => `item ${n}`);
+    await show(asks(JSON.stringify({ list, body: 'a\nb' }, null, 2), { tool: 'mcp__x__y' }));
+    expect(q('[data-field="list"] [data-line-break]')).toBeNull();
+    expect(host.querySelectorAll('[data-line-break]')).toHaveLength(1);
     await show(asks(JSON.stringify({ content: 'a\nb \u21b5' }, null, 2), { tool: 'Write' }));
     expect(host.querySelectorAll('[data-line-break]')).toHaveLength(0);
   });

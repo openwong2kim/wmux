@@ -948,10 +948,11 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
 .wmux-chatv2-card[data-pinned] { flex: 0 1 auto; min-height: 88px; margin: 0; }
 /* With text left to read, room for its line and a few lines of the text: the composer gives way first. */
 .wmux-chatv2-card[data-pinned]:has(> .wmux-chatv2-card-read) { min-height: min(200px, calc(100cqh - 16px)); }
-/* Lower still, the buttons come first. */
+/* Lower still, the buttons come first; the line stays only for its link, without which a long request could not be read. */
 @container (max-height: 160px) {
   .wmux-chatv2-card[data-pinned] { min-height: min(88px, calc(100cqh - 16px)); padding: 8px 16px; }
-  .wmux-chatv2-card[data-pinned] > .wmux-chatv2-card-read { display: none; }
+  .wmux-chatv2-card[data-pinned] > .wmux-chatv2-card-read { margin-top: 4px; }
+  .wmux-chatv2-card[data-pinned] > .wmux-chatv2-card-read:not(:has([data-chatv2-read-all])), .wmux-chatv2-card[data-pinned] > .wmux-chatv2-card-read > [role="status"] { display: none; }
   .wmux-chatv2-card[data-pinned] > .wmux-chatv2-card-actions { margin-top: 6px; }
 }
 .wmux-chatv2-card-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
