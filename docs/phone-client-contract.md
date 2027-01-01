@@ -1390,7 +1390,7 @@ this holds when it is created:
   are on screen. The call's input may then hold nothing but `command`,
   `description`, `timeout`, `run_in_background` and `dangerouslyDisableSandbox`;
   the last one makes the record `risk: "critical"`, as the title does when it is
-  on screen. If the option row to press is off screen the dialog is not
+  on screen. With any other input the record can only be declined. If the option row to press is off screen the dialog is not
   active and the record is informational.
 
 There is no length limit any more: a command longer than the 200-character

@@ -158,22 +158,27 @@ import { deskPick, optionScope, ruleFromLabel, type DeskAnswer, type DeskDialogO
 
 /**
  * The inputs of a shell call that its dialog or its card show, or that change
- * nothing about what runs or where. A call with any other one binds only a
- * dialog whose title is on screen.
+ * nothing about what runs or where. A call with any other one is allowed from
+ * a phone only while its dialog's title is on screen.
  */
 const SHOWN_COMMAND_INPUTS: ReadonlySet<string> = new Set(['command', 'description', 'timeout', 'run_in_background', 'dangerouslyDisableSandbox']);
 
 /**
- * questionOnScreen, for the dialog that is up. A permission or plan dialog in
- * its place: `absent`, whatever rows its command or plan shows. `match` only
- * when the picker Claude draws at the grid's bottom asks the record's question
- * with its options; rows that read like it above anything else: `changed`.
+ * questionOnScreen, for the dialog that is up. `match` only when the picker
+ * Claude draws at the grid's bottom asks the record's question with its
+ * options. A permission or plan dialog there instead: `absent`, whatever rows
+ * its command or plan shows. Anything else under rows that read like the
+ * question: `changed`.
  */
 function questionProof(rows: readonly string[], record: ApprovalRequest): QuestionScreenProof {
   const shown = questionOnScreen(rows, record);
   if (shown === 'unprovable' || shown === 'absent') return shown;
-  if (parseTerminalPrompt(rows)?.active || parsePlanPrompt(rows)?.active) return 'absent';
+  // The picker first: a question may use a permission dialog's own words.
   const picker = parseAskPicker(rows);
+  if (!picker && (parseTerminalPrompt(rows)?.active || parsePlanPrompt(rows)?.active)) return 'absent';
+  // One of several questions whose tab bar a short pane scrolled off is not
+  // read as a picker. It can only be cancelled (`needs-v2`).
+  if (shown === 'match' && !picker && record.questionShape === 'multi-question' && askPickerOnScreen(rows)) return 'match';
   if (shown !== 'match' || picker?.view !== 'question') return 'changed';
   // The record's question may be cut for the card, and the pane may wrap it inside a word.
   const asked = (record.question ?? '').replace(/…$/, '').replace(/\s+/g, '');
@@ -1844,16 +1849,14 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     // The summary is capped for display; the binding takes the WHOLE command.
     // A call that asked to run outside the sandbox: only that one may bind a
     // dialog titled `(unsandboxed)` (dialogMatchesToolCall).
-    const unsandboxed = binding?.input['dangerouslyDisableSandbox'] === true;
+    const sandboxInput = binding?.input['dangerouslyDisableSandbox'];
+    const unsandboxed = sandboxInput === true;
     const call = binding && command && !binding.unbindable && webSearch !== null
       ? { name: binding.name, command, ...(description ? { description } : {}), ...(unsandboxed ? { unsandboxed: true as const } : {}) }
       : null;
     const topCut = !!parsed && !parsed.topRuleFound;
     const mark = read?.mark ?? this.deps.promptScreenMark?.(note.sessionId) ?? null;
-    // The title says where a command runs. With it off the screen, only a call
-    // whose every input is known says it instead.
-    const placeKnown = !topCut || Object.keys(binding?.input ?? {}).every((key) => SHOWN_COMMAND_INPUTS.has(key));
-    const bound = !!parsed && !!binding && !!call && placeKnown && (binding.id
+    const bound = !!parsed && !!binding && !!call && (binding.id
       // By the transcript's own call id. The hook's evidence, when there is
       // any, must name the same call. A dialog whose top scrolled off also
       // needs that evidence and the call to be provably the only one pending:
@@ -1878,7 +1881,10 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         && toolOfDialog(parsed) === binding.name
         && dialogMatchesToolCall(parsed, call, { topCut })
     );
-    const answer = bound ? terminalPromptAnswerability(parsed) : null;
+    // The title says where a command runs. With it off the screen, only a call
+    // whose every input is known says it instead; another one can be declined.
+    const placeKnown = !topCut || Object.keys(binding?.input ?? {}).every((key) => SHOWN_COMMAND_INPUTS.has(key));
+    const answer = bound && placeKnown ? terminalPromptAnswerability(parsed) : null;
     const answerable = !!answer?.answerable;
     // The bound call's own input is the source of the summary. A WebSearch
     // domain filter shows next to its query. Unbound, the card must show what
@@ -1898,7 +1904,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     // the terminal's "(unsandboxed)" title gives the person at the desk. With
     // that title off the screen, the call's own input says it.
     const risky = terminalPromptTextRisk(command, summary, parsed?.reason) || titleSaysUnsandboxed(parsed?.title)
-      || (topCut && unsandboxed);
+      || (topCut && sandboxInput !== undefined && sandboxInput !== false);
     // The hook's package line, only on a record whose card shows the call the
     // line was read from: an unbound dialog's summary is the screen's, which
     // may be another call's.
@@ -4069,7 +4075,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       source: 'detector',
     };
     const fresh = this.buildTerminalPrompt(note, live, this.bindingFor(record.sessionId, note));
-    return this.mutate<ApprovalRequest | null>(() => {
+    const replaced = await this.mutate<ApprovalRequest | null>(() => {
       // A stepwise answer owns the record from its first key: never replaced.
       if (record.state !== 'pending' || record.pressedAt !== undefined || record.step) return { result: null };
       keepAutoDenyAt(fresh, record);
@@ -4086,6 +4092,13 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         result: copyRequest(record),
       };
     });
+    // A read that missed some cells says nothing lasting about the dialog.
+    if (replaced && live.parsed.cut && !fresh.promptFingerprint) {
+      this.upgradeTerminalPromptLater(note, fresh.id).catch((err: unknown) => {
+        this.deps.log?.('warn', `[approvals] terminal prompt upgrade failed for ${record.sessionId}: ${String(err)}`);
+      });
+    }
+    return replaced;
   }
 
   // ── Internals ────────────────────────────────────────────────────────────

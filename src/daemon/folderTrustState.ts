@@ -5,9 +5,9 @@ import { geminiUsageLimitDialogOnScreen } from '../shared/usageLimit';
 import { AWAITING_RENDER_WINDOW_BYTES, liveGeometry, renderPaneScreen, type AwaitingFrame, type RenderablePane } from './AwaitingScreenVerifier';
 import { createSnapshotLane, generateTextSnapshotUnqueued, runSmallSnapshotJob } from './HeadlessSnapshot';
 import { UNKNOWN_CELL } from './sessionTextReplay';
-import { screenReplay, type CheckpointRing } from './screenCheckpoint';
+import { screenCheckpointBytes, screenReplay, type CheckpointRing } from './screenCheckpoint';
 import { refreshScreenCheckpoint, type CheckpointModesOf } from './guardedTailRead';
-import { noteScreenParse } from './screenReadCache';
+import { fencedRead, noteScreenParse } from './screenReadCache';
 import { joinWrappedRows } from './web/hostSearch';
 import { FOLDER_TRUST_DEFAULT_BUDGET_MS } from '../shared/folderTrustWording';
 import type { DaemonPipeServer } from './DaemonPipeServer';
@@ -462,10 +462,16 @@ export async function renderSeenPaneScreen(
   const session = live();
   const ring = session ? checkpointRing(session.ringBuffer) : null;
   if (!frame?.unknown || !session || !ring) return frame;
+  // Without a checkpoint that read is the same replay again.
+  if (screenCheckpointBytes(ring) === 0) return frame;
   // As renderPaneScreen: neither a clear nor a resize away and back moves the byte count.
   const generations = (): string => `${ring.clearGeneration}:${(ring as { geometryGeneration?: number }).geometryGeneration}`;
   const before = generations();
-  const seen = await renderScreenRead(live, ring, session, snapshot).catch(() => null);
+  const read = () => renderScreenRead(live, ring, session, snapshot).catch(() => null);
+  const fence = `${ring.totalBytesWritten}:${frame.cols}:${before}:${screenCheckpointBytes(ring)}`;
+  const seen = opts.reuse
+    ? await fencedRead(session, 'pane:seen', fence, read, (r) => (r && r !== 'oversized' && r.mark === ring.totalBytesWritten ? fence : null))
+    : await read();
   if (generations() !== before) return null;
   return seen === null || seen === 'oversized' ? frame : seen;
 }

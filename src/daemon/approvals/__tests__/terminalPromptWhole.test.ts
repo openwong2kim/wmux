@@ -2,7 +2,7 @@
 // the screen, with cells the ring no longer holds, and while an older question
 // of the same pane is still pending. Real screens (fixtures/claude-dialogs)
 // with made-up words in them.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,7 +17,7 @@ import { OutputModeTracker } from '../../util/outputModeTracker';
 import { parseAskPicker } from '../askPicker';
 import { questionOnScreen } from '../approvalKeystrokes';
 import { parsePlanPrompt, parseTerminalPrompt, terminalPromptAnswerability } from '../terminalPromptParse';
-import { DECISION_V2_WEB_ANSWER, TERMINAL_PROMPT_WEB_ANSWER } from '../types';
+import { DECISION_V2_WEB_ANSWER, TERMINAL_PROMPT_WEB_ANSWER, TERMINAL_PROMPT_WEB_DECLINE } from '../types';
 
 const DIR = path.join(__dirname, 'fixtures', 'claude-dialogs', '2.1.358');
 interface Run { cols: number; calls: Array<{ tool: string; input: Record<string, string> }>; frames: Array<{ screen: string[] }> }
@@ -35,17 +35,24 @@ function make(screen: { rows: readonly string[]; unknown?: readonly string[] }, 
   const h = {
     screen, pending, now: 1_800_000_000_000, writes: [] as string[],
     mark: { bytes: 1, keyInputRevision: 3, incarnation: 'inc-1' } as PromptScreenMark,
+    /** After a read, before what it is used for. */
+    onRead: (() => undefined) as () => void,
   };
   let next = 1;
   const registry = new ApprovalRegistry({
     wmuxDir: tmpDir,
     readScreenTail: async () => [...h.screen.rows],
     writeToSession: (_id, data) => { h.writes.push(data); return true; },
-    readPromptScreen: async () => ({ ...h.screen, cols: COLS, mark: { ...h.mark } }),
+    readPromptScreen: async () => {
+      const read = { ...h.screen, cols: COLS, mark: { ...h.mark } };
+      h.onRead();
+      return read;
+    },
     promptScreenMark: () => ({ ...h.mark }),
     pendingToolUse: () => h.pending,
     agentSessionId: () => 'session-1',
     promptReadDelay: async () => undefined,
+    schedule: (fn) => { void fn(); return () => undefined; },
     now: () => h.now,
     newId: () => `req-${next++}`,
   });
@@ -63,10 +70,12 @@ describe('a dialog whose title scrolled off', () => {
     const rest = ['', EDGE, '', ' This command requires approval', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ' ↑ 11 more lines', ' tab to amend · esc to cancel'].slice(1);
     return [...head, ...COMMAND.slice(-(40 - head.length - rest.length)).map((row) => ` │ ${row}`), ...rest];
   };
-  const record = async (rows: string[], extra: Record<string, unknown> = {}) => {
+  const asked = (rows: string[], extra: Record<string, unknown>) => {
     const input = { command: COMMAND.join('\n'), description: 'Count the steps', ...extra };
-    return ask(make({ rows }, { id: 'toolu_01', name: 'Bash', input, unanswered: 1 }), 'Bash', input);
+    const t = make({ rows }, { id: 'toolu_01', name: 'Bash', input, unanswered: 1 });
+    return { t, record: ask(t, 'Bash', input) };
   };
+  const record = (rows: string[], extra: Record<string, unknown> = {}) => asked(rows, extra).record;
 
   it('is offered for a call with the inputs its screen and its card can show', async () => {
     for (const extra of [{}, { timeout: 5_000, run_in_background: true }, { dangerouslyDisableSandbox: false }]) {
@@ -77,13 +86,20 @@ describe('a dialog whose title scrolled off', () => {
   });
 
   it('is marked critical when the call itself asks to run outside the sandbox', async () => {
-    const r = await record(tall(), { dangerouslyDisableSandbox: true });
-    expect(r.choices).toHaveLength(2);
-    expect(r.risk).toBe('critical');
+    for (const asks of [true, 'true']) {
+      const r = await record(tall(), { dangerouslyDisableSandbox: asks });
+      expect(r.choices).toHaveLength(2);
+      expect(r.risk).toBe('critical');
+    }
   });
 
-  it('stays informational for a call with an input nothing shows', async () => {
-    expect(await record(tall(), { somewhere: 'another place' })).not.toHaveProperty('choices');
+  it('can only be declined for a call with an input nothing shows', async () => {
+    const { t, record: created } = asked(tall(), { somewhere: 'another place' });
+    const { id, ...rest } = await created;
+    expect(rest).not.toHaveProperty('choices');
+    t.h.now += 3_000;
+    expect(await t.registry.resolve({ id, decision: 'deny', resolvedBy: 'phone', terminalPromptDecline: TERMINAL_PROMPT_WEB_DECLINE })).toMatchObject({ ok: true });
+    expect(t.h.writes).toEqual(['\x1b']);
   });
 
   it('stays informational while a title it does not know is still on screen', async () => {
@@ -151,6 +167,22 @@ describe('a dialog with cells the read could not see', () => {
     expect(t.h.writes).toEqual(['1']);
   });
 
+  it('keeps its answers when one read after a key misses some', async () => {
+    const t = make({ rows: ROWS });
+    const { id } = await ask(t, tool, input);
+    t.h.now += 3_000;
+    t.h.mark.keyInputRevision++;
+    t.h.screen = unseen('1. Yes', '');
+    t.h.onRead = () => { t.h.screen = { rows: ROWS }; };
+    t.registry.noteFenceInput('pty-a');
+    await vi.waitFor(() => {
+      const pending = t.registry.list().pending;
+      expect(pending).toHaveLength(1);
+      expect(pending[0]!.id).not.toBe(id);
+      expect(pending[0]!.choices).toHaveLength(2);
+    });
+  });
+
   it('holds for a plan too, on the record and at the answer', async () => {
     const r = run('plan-feedback-60x40');
     const rows = r.frames[0]!.screen;
@@ -190,6 +222,11 @@ describe('a dialog with cells the read could not see', () => {
     expect(seen.unknown === undefined).toBe(kept);
     expect(seen.mark).toBe(ring.totalBytesWritten);
     expect(seen.rows.slice(20)).toEqual(ROWS.slice(20).map((row) => row.trimEnd()));
+    // A reader that polls parses the same bytes once.
+    let parses = 0;
+    const counted: typeof generateTextSnapshot = (request) => { parses++; return generateTextSnapshot(request); };
+    for (let i = 0; i < 3; i++) await renderSeenPaneScreen(() => pane, counted, { reuse: true });
+    expect(parses).toBe(kept ? 2 : 1);
     expect((await ask(make({ rows: seen.rows, ...(seen.unknown ? { unknown: seen.unknown } : {}) }), tool, input)).choices?.length).toBe(choices);
   });
 
@@ -228,6 +265,27 @@ describe('an older question still pending under a permission dialog', () => {
     expect(await t.registry.resolve({ id, decision, ...(choiceKey ? { choiceKey } : {}), resolvedBy: 'phone' })).toMatchObject({ ok: false, reason: 'prompt-gone' });
     expect(t.h.writes).toEqual([]);
     expect(t.registry.list().pending).toEqual([]);
+  });
+
+  it('may use a permission dialog\'s own words in a narrow pane', async () => {
+    const choices = [{ key: '1', label: 'Yes' }, { key: '2', label: 'No' }];
+    const rows = ['────────────────────', '  Ask  Go on', '', '  Do you want to proceed?', '  ❯ 1. Yes', '    2. No', '    3. Type something else', '', '  esc to cancel'];
+    expect(parseTerminalPrompt(rows)?.active).toBe(true);
+    const t = make({ rows });
+    await t.registry.noteHookAwaitingInput({ sessionId: 'pty-a', agent: 'claude', attribution: 'exact', question: 'Do you want to proceed?', choices });
+    expect(await t.registry.resolve({ id: t.registry.list().pending[0]!.id, decision: 'approve', choiceKey: '1', resolvedBy: 'phone' })).toMatchObject({ ok: true });
+  });
+
+  it('can be cancelled when a short pane hides the tab bar of several', async () => {
+    const rows = ASKED.slice(ASKED.findIndex((row) => row.startsWith('Which size?')));
+    expect(parseAskPicker(rows)).toBeNull();
+    const t = make({ rows });
+    await t.registry.noteHookAwaitingInput({ sessionId: 'pty-a', agent: 'claude', attribution: 'exact', ...QUESTION, questionShape: 'multi-question' });
+    const { id } = t.registry.list().pending[0]!;
+    expect(await t.registry.resolve({ id, decision: 'approve', choiceKey: '1', resolvedBy: 'phone' })).toMatchObject({ ok: false, reason: 'needs-v2' });
+    expect(t.h.writes).toEqual([]);
+    expect(await t.registry.resolve({ id, decision: 'deny', resolvedBy: 'phone' })).toMatchObject({ ok: true });
+    expect(t.h.writes).toEqual(['\x1b']);
   });
 
   it.each([['approve', '1'], ['deny', undefined]] as const)('takes no %s over a dialog this version does not know, and stays', async (decision, choiceKey) => {
