@@ -44,6 +44,35 @@ describe('morningDue', () => {
   });
 });
 
+describe('the morning report when the time zone changes', () => {
+  const before = process.env.TZ;
+  afterEach(() => {
+    if (before === undefined) delete process.env.TZ;
+    else process.env.TZ = before;
+  });
+  it.each([
+    ['west after the report', 'Asia/Seoul', 'America/New_York', Date.UTC(2026, 9, 13, 1)],
+    ['west before the report', 'Asia/Seoul', 'America/New_York', Date.UTC(2026, 9, 12, 23)],
+    ['east after the report', 'America/New_York', 'Asia/Seoul', Date.UTC(2026, 9, 13, 20)],
+  ])('%s: each day has one', async (_what, from, to, moved) => {
+    process.env.TZ = from;
+    const file = path.join(dir, 'morning-schedule.json');
+    fs.writeFileSync(file, JSON.stringify({ version: 1, lastDay: '2026-10-12' }));
+    let now = new Date(2026, 9, 12, 12).getTime();
+    const days: string[] = [];
+    const s = new MorningSchedule({ file, settings: () => on, fire: async () => { days.push(localDay(now)); return { ok: true } as MorningFireResult; }, now: () => now });
+    for (; now < Date.UTC(2026, 9, 15, 14); now += 30 * 60_000) {
+      if (now === moved) process.env.TZ = to;
+      await s.tick();
+    }
+    expect(days).toEqual(['2026-10-13', '2026-10-14', '2026-10-15']);
+  });
+
+  it('a day far ahead, kept while the clock was wrong, holds nothing up', () => {
+    expect(morningDue(on, at(9), '2026-10-20')).toBe('2026-10-12');
+  });
+});
+
 describe('MorningSchedule', () => {
   it('a duplicate answer counts as fired only when the log holds today\'s report', async () => {
     const file = path.join(dir, 'factory', 'morning-schedule.json');
