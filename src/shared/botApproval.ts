@@ -60,7 +60,8 @@ export const BOT_APPROVAL_IPC = {
  *  main raises it from `skill_propose`, never from `approval_request`, and
  *  the owner's answer is the act (Approve loads the skill, Deny archives the
  *  proposal). `owner_profile` is a change a bot proposes to the owner's
- *  profile (shared/botMemory.ts, target `user`): main raises it from
+ *  profile or people (shared/botMemory.ts, targets `user` and `people`, the
+ *  latter named by the change's `store`): main raises it from
  *  `memory_update`, and Approve applies the change the card shows.
  *  `native_tool` is a Hermes bot's own tool asking for permission mid-turn
  *  (a command it flags as dangerous): main raises it from the agent's ACP

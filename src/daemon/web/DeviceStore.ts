@@ -5,7 +5,7 @@ import { scheduleTokenFileReHarden, secureWriteTokenFile } from '../../shared/se
 import { DeviceAuditLog, type DeviceActor } from './deviceAudit';
 import { normalizeDeviceKind, type DeviceKind } from '../../shared/web';
 import { DEVICE_GRANT_CREATE_WORKSPACE } from '../../shared/sshPcContract';
-import { UNUSED_HINT_DAYS, unusedEndsAt } from './unusedDevices';
+import { UNUSED_HINT_DAYS, localDate, unusedEndsAt, unusedWarningDue, warningHour } from './unusedDevices';
 
 /**
  * M3 — the per-device credential roster for `wmux web` (`devices.json`).
@@ -361,8 +361,11 @@ interface DeviceRecord {
   [DEVICE_GRANT_CREATE_WORKSPACE]?: true;
   /** Counted days since the last use (unusedDevices.ts). Absent is 0. */
   unusedDays?: number;
-  /** `unusedDays` when a warning push was tried. Cleared by any use. */
+  /** `unusedDays` when Apple accepted the first and the second warning push. Cleared by any use. */
   unusedWarnedAt?: number;
+  unusedWarnedAgainAt?: number;
+  /** `unusedDays` at the last counted day on which it got pushes. Cleared by any use. */
+  unusedPushAt?: number;
   /** Why `revokedAt` was set, when nobody asked for it. */
   endedBy?: 'unused';
 }
@@ -411,6 +414,11 @@ export interface DeviceStoreOptions {
   now?: () => number;
   /** Whether pushes are sent at all: a device that gets them is warned before it ends. */
   pushEnabled?: () => boolean;
+  /**
+   * Push a warning to a device that ends soon; `noteUnusedWarning` once Apple
+   * accepted it. Called once a day, by day, until then. Must not throw.
+   */
+  warnUnused?: (deviceId: string, unusedDays: number) => void;
 }
 
 export class DeviceStore {
@@ -424,6 +432,9 @@ export class DeviceStore {
   private readonly verified = new Map<string, VerifiedSecret>();
   private readonly lastSeenPersistedAt = new Map<string, number>();
   private readonly pushEnabled: () => boolean;
+  private readonly warnUnused: DeviceStoreOptions['warnUnused'];
+  /** The date on which a warning was last asked for, per device. */
+  private readonly warnAskedOn = new Map<string, string>();
   private unusedCountedDate: string | undefined;
   /** An `unusedDays` change (or an end) is in memory and not on disk yet. */
   private unusedUnpersisted = false;
@@ -467,6 +478,7 @@ export class DeviceStore {
     this.log = opts.log ?? ((): void => undefined);
     this.audit = new DeviceAuditLog(opts.wmuxDir, this.now, (level, msg) => this.log(level, msg));
     this.pushEnabled = opts.pushEnabled ?? ((): boolean => false);
+    this.warnUnused = opts.warnUnused;
     const state = loadDeviceState(this.filePath, this.log);
     for (const record of state.devices) {
       this.devices.set(record.deviceId, record);
@@ -1215,6 +1227,8 @@ export class DeviceStore {
     if (record.unusedDays === undefined && record.unusedWarnedAt === undefined) return false;
     delete record.unusedDays;
     delete record.unusedWarnedAt;
+    delete record.unusedWarnedAgainAt;
+    delete record.unusedPushAt;
     this.unusedUnpersisted = true;
     return true;
   }
@@ -1250,7 +1264,9 @@ export class DeviceStore {
       for (const record of active) {
         if (streaming.has(record.deviceId)) continue;
         record.unusedDays = (record.unusedDays ?? 0) + 1;
-        const endsAt = unusedEndsAt(record, this.getsPushes(record));
+        const getsPushes = this.getsPushes(record);
+        if (getsPushes) record.unusedPushAt = record.unusedDays;
+        const endsAt = unusedEndsAt(record, getsPushes);
         if (endsAt === null || record.unusedDays < endsAt) continue;
         record.revokedAt = at;
         record.endedBy = 'unused';
@@ -1260,6 +1276,7 @@ export class DeviceStore {
       }
       if (ended.length > 0) this.pruneRevoked();
     }
+    this.askForWarnings(active);
     if (!this.unusedUnpersisted) return [];
     const persisted = this.persist();
     for (const { deviceId, name } of ended) {
@@ -1276,16 +1293,34 @@ export class DeviceStore {
     return ended.map((d) => d.deviceId);
   }
 
+  private askForWarnings(active: readonly DeviceRecord[]): void {
+    const at = this.now();
+    if (!this.warnUnused || !warningHour(at)) return;
+    const today = localDate(at);
+    for (const record of active) {
+      if (record.revokedAt !== undefined || !this.getsPushes(record) || unusedWarningDue(record) === null) continue;
+      if (this.warnAskedOn.get(record.deviceId) === today) continue;
+      // Paired again, this phone registered under a newer record: the warning
+      // would tell someone who uses wmux daily that they do not. The Remote
+      // page shows the old record's end.
+      if (active.some((d) => d !== record && d.revokedAt === undefined && d.push?.apnsToken === record.push?.apnsToken
+        && d.push !== undefined && d.push.registeredAt >= (record.push?.registeredAt ?? 0))) continue;
+      this.warnAskedOn.set(record.deviceId, today);
+      this.warnUnused(record.deviceId, record.unusedDays ?? 0);
+    }
+  }
+
   /**
-   * A push warning this device of its end was tried: it may end 14 counted
-   * days from now. The first try counts, so a repeat does not put the end off.
-   * False when there is nothing to warn about, or the write failed.
+   * Apple accepted the warning push this device is due (`unusedWarningDue`);
+   * with none due, nothing changes. False when there is nothing to warn about,
+   * or the write failed.
    */
   noteUnusedWarning(deviceId: string): boolean {
     const record = this.devices.get(deviceId);
     if (!record || record.revokedAt !== undefined || !record.unusedDays) return false;
-    if (record.unusedWarnedAt === undefined) {
-      record.unusedWarnedAt = record.unusedDays;
+    const due = unusedWarningDue(record);
+    if (due !== null) {
+      record[due === 'first' ? 'unusedWarnedAt' : 'unusedWarnedAgainAt'] = record.unusedDays;
       this.unusedUnpersisted = true;
     }
     return !this.unusedUnpersisted || this.persist();
@@ -1603,11 +1638,15 @@ function coerceDevice(raw: unknown): DeviceRecord | null {
     if (o['endedBy'] === 'unused') record.endedBy = 'unused';
   }
   // A counter that cannot be read starts again at 0, and a warning that cannot
-  // be read was never tried: a damaged file ends nobody early.
+  // be read was never sent: a damaged file ends nobody early.
   const unusedDays = positiveInt(o['unusedDays']);
   if (unusedDays) record.unusedDays = unusedDays;
   const warnedAt = positiveInt(o['unusedWarnedAt']);
   if (unusedDays && warnedAt && warnedAt <= unusedDays) record.unusedWarnedAt = warnedAt;
+  const warnedAgainAt = positiveInt(o['unusedWarnedAgainAt']);
+  if (unusedDays && warnedAgainAt && warnedAgainAt <= unusedDays) record.unusedWarnedAgainAt = warnedAgainAt;
+  const pushAt = positiveInt(o['unusedPushAt']);
+  if (unusedDays && pushAt && pushAt <= unusedDays) record.unusedPushAt = pushAt;
   return record;
 }
 

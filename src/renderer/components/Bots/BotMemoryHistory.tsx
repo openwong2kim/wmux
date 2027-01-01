@@ -1,10 +1,10 @@
 // Adapted from stablyai/orca@0d01757c8 (src/renderer/src/components/settings/bots/BotMemoryHistory.tsx, src/shared/bots/bot-memory-history-copy.ts), MIT
 //
-// ─── A bot's notes history, and the owner's Undo of one change ─────────────
+// ─── One store's history, and the owner's Undo of one change ───────────────
 //
-// The dialog the Memory row's History opens (shared/botMemory.ts
+// The dialog the History of each list in the Memory row opens (shared/botMemory.ts
 // MemoryHistoryRowView, through `electronAPI.factory.memory.history` and
-// `.historyUndo`): the changes to the bot's notes in the last 30 days,
+// `.historyUndo`): the changes to that list in the last 30 days,
 // newest first under day labels, each one what changed, who and when, then
 // the notes it added and removed as words (no colour). The owner selects a
 // row, then the footer's secondary "Undo this change"; a row that cannot be
@@ -16,24 +16,25 @@ import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
 import { FOCUS_RING } from '../focusRing';
 import { getFactoryBotPort } from '../Room/factoryPorts';
-import type { MemoryHistoryResult, MemoryHistoryRowView, MemoryHistoryUndoRequest, MemoryHistoryUndoResult } from '../../../shared/botMemory';
+import { getLocale } from '../../i18n';
+import type { MemoryHistoryResult, MemoryHistoryRequest, MemoryHistoryRowView, MemoryHistoryUndoRequest, MemoryHistoryUndoResult, MemoryTarget } from '../../../shared/botMemory';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
 export interface BotMemoryHistoryPort {
   readonly available: boolean;
-  history(botId: string): Promise<MemoryHistoryResult>;
+  history(req: MemoryHistoryRequest): Promise<MemoryHistoryResult>;
   historyUndo(req: MemoryHistoryUndoRequest): Promise<MemoryHistoryUndoResult>;
 }
 
-const UNAVAILABLE = { ok: false as const, error: 'The notes history is not available in this build.' };
+const UNAVAILABLE = { ok: false as const, error: 'The history is not available in this build.' };
 
 function bridgePort(): BotMemoryHistoryPort {
   const api = (globalThis as { electronAPI?: { factory?: { memory?: Partial<BotMemoryHistoryPort> } } }).electronAPI;
   const b = api?.factory?.memory;
   return {
     available: !!b?.history && !!b.historyUndo,
-    history: (botId) => b?.history?.(botId) ?? Promise.resolve(UNAVAILABLE),
+    history: (req) => b?.history?.(req) ?? Promise.resolve(UNAVAILABLE),
     historyUndo: (req) => b?.historyUndo?.(req) ?? Promise.resolve(UNAVAILABLE),
   };
 }
@@ -57,11 +58,11 @@ export function dayLabel(t: T, at: number, now: Date): string {
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime();
   if (at >= today) return t('bots.memoryHistory.today');
   if (at >= yesterday) return t('bots.memoryHistory.yesterday');
-  return new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return new Date(at).toLocaleDateString(getLocale(), { month: 'short', day: 'numeric' });
 }
 
 function clock(at: number): string {
-  return new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return new Date(at).toLocaleTimeString(getLocale(), { hour: 'numeric', minute: '2-digit' });
 }
 
 /** What changed, in a few words. */
@@ -141,9 +142,9 @@ function byDay(t: T, rows: readonly MemoryHistoryRowView[], now: Date): Array<{ 
   return out;
 }
 
-/** The Notes history dialog for one bot, read when it opens and again on
+/** The History dialog of one list (`target`, named `list`), read when it opens and again on
  *  every bot event. */
-export function BotMemoryHistory({ botId, t, onClose, port: p = getBotMemoryHistoryPort() }: { botId: string; t: T; onClose: () => void; port?: BotMemoryHistoryPort }): ReactElement {
+export function BotMemoryHistory({ botId, target, list, t, onClose, port: p = getBotMemoryHistoryPort() }: { botId: string; target: MemoryTarget; list: string; t: T; onClose: () => void; port?: BotMemoryHistoryPort }): ReactElement {
   const doneRef = useRef<HTMLButtonElement>(null);
   const [rows, setRows] = useState<MemoryHistoryRowView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -151,13 +152,13 @@ export function BotMemoryHistory({ botId, t, onClose, port: p = getBotMemoryHist
   const [result, setResult] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const reload = useCallback(() => {
-    p.history(botId).then((r) => {
+    p.history({ botId, target }).then((r) => {
       if (r.ok) {
         setRows(r.rows);
         setError(null);
       } else setError(r.error);
     }, () => setError(t('bots.memoryHistory.failed')));
-  }, [p, botId, t]);
+  }, [p, botId, target, t]);
   useEffect(() => {
     reload();
     return getFactoryBotPort().subscribe(reload);
@@ -167,8 +168,8 @@ export function BotMemoryHistory({ botId, t, onClose, port: p = getBotMemoryHist
     if (!row?.undoable || busy) return;
     setBusy(true);
     setResult(null);
-    void p.historyUndo({ botId, id: row.id }).then((r) => {
-      setResult(r.ok ? t('bots.memoryHistory.undone') : r.error);
+    void p.historyUndo({ botId, target, id: row.id }).then((r) => {
+      setResult(t(r.ok ? 'bots.memoryHistory.undone' : r.why ? `bots.memoryHistory.why.${r.why}` : 'bots.memoryHistory.failed'));
       if (r.ok) setSelected(null);
       reload();
     }, () => setResult(t('bots.memoryHistory.failed'))).finally(() => setBusy(false));
@@ -176,7 +177,7 @@ export function BotMemoryHistory({ botId, t, onClose, port: p = getBotMemoryHist
   const now = new Date();
   return (
     <Dialog width={520} onClose={onClose} initialFocusRef={doneRef} data-testid="bot-memory-history">
-      <DialogHeader title={t('bots.memoryHistory.title')} description={t('bots.memoryHistory.subtitle')} />
+      <DialogHeader title={t('bots.memoryHistory.title')} description={t('bots.memoryHistory.subtitle', { list })} />
       <DialogBody>
         <div className="flex flex-col gap-3">
           {rows && rows.length === 0 && <p data-testid="bot-memory-history-empty" className="m-0 text-[13px] text-[var(--text-muted)]">{t('bots.memoryHistory.empty')}</p>}

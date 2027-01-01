@@ -327,6 +327,7 @@ import { refuseSignedOutAgent, SESSION_LOGIN_WAIT_MS } from './web/agentSignedOu
 import { AgentSetupDetector } from '../main/firstRun/AgentSetupDetector';
 import { serveTurnFailure } from './turnFailure/serveTurnFailure';
 import { buildTurnFailedPushPayload, turnFailedPushCollapseId } from './push/turnFailedPushPayload';
+import { sendUnusedWarning } from './push/unusedPushWarning';
 import { agentSlugToDisplay, isAgentSignal, isFreshSessionSource, isModelAnswerSignal, type AgentSignal } from '../shared/hooks/signal-types';
 import { checkNativeTranscriptPath } from './transcript/providers';
 import { keepOwnWslTranscriptPath, proveWslTranscriptPath, wslTranscriptSharePath } from './hooks/transcriptPathGuard';
@@ -347,7 +348,9 @@ import { CodexCwdBinder, codexLiveFor, describeCodexPane, readProcessStartMs, ty
 import { claudeLaunchedInBypass, commandLineBinding, paneRunsBypassClaude, settleStoppedBinding, withCaptureTsNotAhead, type AgentLaunchFact } from './transcript/agentCommandLineBinding';
 import { PushRelayState } from './push/PushRelayState';
 import { PushSender } from './push/PushSender';
-import { RelayTransport, relayFromEnv } from './push/RelayTransport';
+import { RelayTransport } from './push/RelayTransport';
+import { RelaySettings } from './push/RelaySettings';
+import { registerPushRelayRpc } from './push/pushRelayRpc';
 import { LiveActivityPusher, type LiveActivityCounts } from './push/LiveActivityPusher';
 import {
   approvalPushCollapseId,
@@ -699,6 +702,8 @@ let deviceStore: DeviceStore | null = null;
 // before it ends unused. True until main() has built the sender, so nothing
 // ends unwarned in the time before.
 let pushSenderEnabled: () => boolean = () => true;
+// Warns a phone that ends soon; set with the sender, like the one above.
+let warnUnusedPhone: (deviceId: string, unusedDays: number) => void = () => undefined;
 
 // Pane spawn/close for `wmux web`. Module-scoped for the same reason as the
 // servers above: it is built inside registerRpcHandlers (where the two RPC
@@ -895,7 +900,7 @@ function getGuestBotStore(): GuestBotStore {
 
 function getDeviceStore(): DeviceStore {
   if (!deviceStore) {
-    deviceStore = new DeviceStore({ wmuxDir, log: (level, msg) => log(level, msg), pushEnabled: () => pushSenderEnabled() });
+    deviceStore = new DeviceStore({ wmuxDir, log: (level, msg) => log(level, msg), pushEnabled: () => pushSenderEnabled(), warnUnused: (deviceId, days) => warnUnusedPhone(deviceId, days) });
   }
   return deviceStore;
 }
@@ -11230,15 +11235,16 @@ async function main(): Promise<void> {
   });
 
   // Push. Inert unless a relay is configured, which is the normal state until
-  // the relay is deployed — an unconfigured install must not log a failure per
-  // notification. `WMUX_PUSH=0` turns it off outright.
+  // a person enters their own — an unconfigured install must not log a failure
+  // per notification. `WMUX_PUSH=0` turns it off outright.
   //
   // Subscribed to the registry rather than called from the hook path: the
   // bridge runs on a 2s budget inside the agent's process and must never wait
   // on us, and `notify` is fire-and-forget by construction.
   const pushRelayState = new PushRelayState({ dir: getWmuxDir(), log: (level, msg) => log(level, msg) });
+  const relaySettings = new RelaySettings({ dir: getWmuxDir(), env: process.env, log: (level, msg) => log(level, msg) });
   const pushSender = new PushSender({
-    ...relayFromEnv(process.env),
+    relay: () => relaySettings.current(),
     state: pushRelayState,
     // Most approvals end without a push that says so. By the pane too: a record
     // replaced within its episode is pushed once, under the first one's id.
@@ -11249,6 +11255,12 @@ async function main(): Promise<void> {
     log: (level, msg) => log(level, msg),
   });
   pushSenderEnabled = () => pushSender.enabled;
+  warnUnusedPhone = (deviceId, days) => void sendUnusedWarning({
+    sender: pushSender,
+    note: (id) => getDeviceStore().noteUnusedWarning(id),
+    computer: () => os.hostname(),
+    log: (level, msg) => log(level, msg),
+  }, deviceId, days);
   // The phone-less path, alongside push rather than instead of it. Inert until
   // the operator puts a URL in `config.notifySinks`; `WMUX_NOTIFY_SINKS=0`
   // turns it off outright. Outbound only — no new listening surface.
@@ -11286,7 +11298,7 @@ async function main(): Promise<void> {
     send: (payload, opts) => {
       if (opts.requires !== BROWSER_HELP_PUSH_CAPABILITY || !opts.deviceIds) return pushSender.notify(payload, opts);
       const deviceIds = browserHelpPushRouter.narrowRelease(String(payload.browserHelpId), opts.deviceIds);
-      if (deviceIds.length > 0) pushSender.notify(payload, { ...opts, deviceIds, yields: true });
+      return deviceIds.length > 0 && pushSender.notify(payload, { ...opts, deviceIds, yields: true });
     },
     // Whether a held push went out or was evicted unsent decides whether its
     // record may later retract it. Only called on a release or an eviction,
@@ -11357,7 +11369,7 @@ async function main(): Promise<void> {
   // decrypt one. Inert on the same terms push is.
   liveActivityPusher = new LiveActivityPusher({
     transport: new RelayTransport({
-      ...relayFromEnv(process.env),
+      relay: () => relaySettings.current(),
       state: pushRelayState,
       log: (level, msg) => log(level, msg),
       tag: '[live-activity]',
@@ -11469,6 +11481,14 @@ async function main(): Promise<void> {
   };
   const pipeServer = new DaemonPipeServer(config.daemon.pipeName);
   applyAppHostAtBoot(pipeServer, wmuxDir, APP_SPAWNED);
+  registerPushRelayRpc({
+    onRpc: (method, handler) => pipeServer.onRpc(method, handler),
+    settings: relaySettings,
+    sender: pushSender,
+    phones: () => getDeviceStore().pushTargets().map(({ deviceId, name }) => ({ deviceId, name })),
+    // The lock screen missed what happened while there was no relay.
+    onChanged: () => liveActivityPusher?.onApprovalsChanged(),
+  });
   // N4 — main folds these into one notice per agent and account, and drops it
   // when any pane or run of that account is seen to work. Nothing about the
   // account beyond its folder is sent. A loss makes the login gate forget the

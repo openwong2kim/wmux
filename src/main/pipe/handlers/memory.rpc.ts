@@ -1,4 +1,4 @@
-// memory.update — a bot's own notes and the owner's profile
+// memory.update — a bot's own notes, the owner's profile and their people
 // (shared/botMemory.ts BOT_MEMORY_RPC), and the owner's view of them
 // (BOT_MEMORY_IPC), registered as the `memory` factory module
 // (main/factory/factoryHost.ts).
@@ -20,7 +20,8 @@
 //                  showing the owner's message and the change (`bot_memory`
 //                  for its notes, `owner_profile` for the profile:
 //                  approvals.ts proposeOwnerAsked), and the owner's Approve
-//                  applies it, checked again. The owner's profile (`user`) is
+//                  applies it, checked again. The owner's profile (`user`)
+//                  and their people (`people`), which every bot reads, are
 //                  never written by a bot: the change is checked and raised
 //                  as an `owner_profile` approval card (factory/approvals.ts
 //                  proposeOwnerProfile), only in a wake on the owner's words
@@ -30,7 +31,7 @@
 //                  The read-only `removed` action (the bot's removed notes,
 //                  factory/botMemoryRemoved.ts) writes nothing: any wake of
 //                  the bot reads its own, but a guest's.
-//   IPC read / remove / clear / history / historyUndo   the main window
+//   IPC read / save / remove / clear / history / historyUndo   the main window
 //                  only: the notes history and its Undo are the owner's
 //                  (factory/botMemoryHistory.ts); a bot has no undo.
 // A removed bot's notes are deleted with it (BotRuntime onBotRemoved).
@@ -56,11 +57,11 @@ import { homeShortPath } from '../../factory/botCreate';
 import { botClaudeAuthMode } from '../../../shared/factorySettings';
 import { getFactorySettings } from '../../factory/factorySettings';
 import { forgetApprovedEntry, forgetTidyStateOf, forgetTidyStateOfRemovedBots, getTidyRunner, markNotesSeen, readTidyStatus, recordApprovedEntry, setTidyEnabled } from '../../factory/botMemoryTidy';
-import { BOT_MEMORY_IPC, BOT_MEMORY_RPC, MEMORY_READ_REMOVED, MEMORY_TARGETS, REMOVED_NOTES_LIMITS, type MemoryChange, type MemoryTarget, type MemoryUpdateResult } from '../../../shared/botMemory';
+import { BOT_MEMORY_IPC, BOT_MEMORY_RPC, MEMORY_READ_REMOVED, MEMORY_TARGETS, REMOVED_NOTES_LIMITS, memoryLimit, type MemoryChange, type MemorySaveResult, type MemoryTarget, type MemoryUpdateResult } from '../../../shared/botMemory';
 import type { RpcContext } from '../../../shared/rpc';
 import type { WakeReason } from '../../../shared/wake';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
-import { storedNotes, applyMemoryChange, clearMemory, entriesUsage, forgetMemoryOfRemovedBots, loadable, planMemoryChange, readMemoryView, readTidyInput, readHistoryView, removeMemoryEntry, removeTidyRow, undoHistoryRow, undoTidyRun, updateMemory } from '../../factory/botMemory';
+import { notesShown, saveOwnerEntry, storedNotes, applyMemoryChange, clearMemory, entriesUsage, forgetMemoryOfRemovedBots, loadable, planMemoryChange, readMemoryView, readTidyInput, readHistoryView, removeMemoryEntry, removeTidyRow, undoHistoryRow, undoTidyRun, updateMemory } from '../../factory/botMemory';
 import { expireHistory } from '../../factory/botMemoryHistory';
 import { getApprovalService, ownerAskedTextProblem, type ApprovalOwnerProfileHost, type OwnerAsk } from '../../factory/approvals';
 import { runningOwnerCardProof, type OwnerCardProof } from '../../factory/ownerAsked';
@@ -91,9 +92,9 @@ function isTarget(v: unknown): v is MemoryTarget {
 export const MEMORY_GUEST_REFUSAL = 'this turn comes from an external guest\'s message (or wmux cannot tell where it came from), and such a turn saves no memory; tell the owner what you would remember';
 export const MEMORY_TAINT_REFUSAL = 'this turn started from outside text (a pull request, an issue, CI, or work that read them), or wmux cannot tell where it started, and such a turn saves no memory; save it in a turn the owner starts';
 export const MEMORY_CONVERSATION_REFUSAL = 'this conversation has run a turn started from outside text or by a guest, or may hold something from a signed-in app (or wmux cannot tell), and such a conversation saves no memory until a fresh one starts; tell the owner what you would remember, or ask the owner to write it as a message here: then it goes on a card';
-export const MEMORY_USER_REFUSAL = 'a change to the owner\'s profile is proposed in a turn on the owner\'s words (their message, their button, or their answer to your question); propose it then, or keep it in your own notes (target memory)';
+export const MEMORY_USER_REFUSAL = 'a change to the owner\'s profile or people is proposed in a turn on the owner\'s words (their message, their button, or their answer to your question); propose it then, or keep it in your own notes (target memory)';
 export const BOT_MEMORY_PENDING = 'Waiting for the owner: this conversation has read outside text or may hold something from a signed-in app, so the change is on an approval card that shows it, and only their Approve writes it to your notes. The entries below are your notes as they stand now.';
-export const OWNER_PROFILE_PENDING = 'Waiting for the owner: their approval card shows this change, and their Approve applies it (every bot\'s next session starts with it). The entries below are the profile as it stands now.';
+export const OWNER_PROFILE_PENDING = 'Waiting for the owner: their approval card shows this change, and their Approve applies it (every bot\'s next session starts with it). The entries below are that store as it stands now.';
 
 /** The reason of the wake `botId` is running now, when the queue and the
  *  runtime agree on which wake that is; null otherwise. Never throws. */
@@ -182,7 +183,7 @@ export function memoryWriteGate(botId: string, target: MemoryTarget, deps: Pick<
     const reason = (deps.wakeReason ?? runningWakeReason)(botId);
     const owners = reason?.kind === 'human' || reason?.kind === 'manual'
       || (reason?.kind === 'handoff' && (deps.ownerAnswer ?? ownerAnswered)(reason.handoffId));
-    if (target === 'user' && !owners) return refuse('not_authorized', MEMORY_USER_REFUSAL);
+    if (target !== 'memory' && !owners) return refuse('not_authorized', MEMORY_USER_REFUSAL);
     return { card: null, ownerWords: owners };
   } catch {
     return refuse('not_authorized', MEMORY_TAINT_REFUSAL);
@@ -195,21 +196,21 @@ export function handleMemoryUpdate(raw: unknown, ctx: RpcContext | undefined, de
   if (!wmuxDir) return refuse('not_started', 'memory is not running yet');
   const bot = ctx.bot;
   const p = obj(raw);
-  if (!isTarget(p.target)) return refuse('invalid', 'target is memory (your notes) or user (the owner\'s profile)');
+  if (!isTarget(p.target)) return refuse('invalid', 'target is memory (your notes), user (the owner\'s profile) or people (the people they mention)');
   if (p.action === MEMORY_READ_REMOVED) return readRemoved(wmuxDir, bot.botId, p.target, deps);
   const gate = memoryWriteGate(bot.botId, p.target, deps);
   if ('ok' in gate) return gate;
   if (gate.card) return proposeAsked(wmuxDir, bot, p.target, p, gate.card, deps);
-  const askedBefore = sameRequestBefore(bot.botId, p.target === 'user' ? 'owner_profile' : 'bot_memory');
+  const askedBefore = sameRequestBefore(bot.botId, p.target === 'memory' ? 'bot_memory' : 'owner_profile', p.target === 'people' ? 'people' : undefined);
   if (askedBefore) return refuse('not_authorized', `memory_update: ${askedBefore}`);
-  if (p.target === 'user') {
+  if (p.target !== 'memory') {
     // Checked now (the scanner, secrets, the limit, the entry match finds),
     // written only by the owner's Approve.
-    const plan = planMemoryChange(wmuxDir, 'user', bot.botId, { action: p.action, text: p.text, match: p.match });
+    const plan = planMemoryChange(wmuxDir, p.target, bot.botId, { action: p.action, text: p.text, match: p.match });
     if (!plan.ok) return plan;
-    const now = readMemoryView(wmuxDir, 'user', bot.botId);
+    const now = readMemoryView(wmuxDir, p.target, bot.botId);
     if (plan.unchanged) return { ok: true, action: plan.change.action, unchanged: true, message: plan.unchanged, ...now };
-    const asked = (deps.propose ?? proposeToOwner)(bot, plan.change);
+    const asked = (deps.propose ?? proposeToOwner)(bot, inStore(p.target, plan.change));
     if (!asked.ok) {
       const code: Refusal['code'] = asked.code === 'invalid' || asked.code === 'write_failed' || asked.code === 'not_started' ? asked.code : 'not_authorized';
       return refuse(code, asked.message);
@@ -218,7 +219,7 @@ export function handleMemoryUpdate(raw: unknown, ctx: RpcContext | undefined, de
   }
   // On the owner's own words a removal is theirs: purged, never kept, and
   // its card approval goes with it.
-  const before = gate.ownerWords === true && p.target === 'memory' ? readMemoryView(wmuxDir, 'memory', bot.botId).entries : [];
+  const before = gate.ownerWords === true ? readMemoryView(wmuxDir, 'memory', bot.botId).entries : [];
   const res = updateMemory(wmuxDir, p.target, bot.botId, { action: p.action, text: p.text, match: p.match }, {
     ownerAsked: gate.ownerWords === true,
     record: (text, made) => savingFromConversation(bot.botId, text, made, wmuxDir),
@@ -232,6 +233,11 @@ export function handleMemoryUpdate(raw: unknown, ctx: RpcContext | undefined, de
     }
   }
   return res;
+}
+
+/** A change to a shared store, as its card names the store. */
+function inStore(target: MemoryTarget, change: MemoryChange): MemoryChange {
+  return target === 'people' ? { ...change, store: 'people' } : change;
 }
 
 /** The bot's removed notes, read only. Not in a guest's wake. */
@@ -248,6 +254,7 @@ function readRemoved(wmuxDir: string, botId: string, target: MemoryTarget, deps:
   // file: this read is open to a wake a write would refuse.
   const entries = loadable(wmuxDir, 'memory', botId);
   const now = { ...raw, entries, used: entriesUsage(entries) };
+  notesShown(wmuxDir, botId);
   const message = removed.length > 0
     ? `Notes that left your notes in the last ${REMOVED_NOTES_LIMITS.KEEP_DAYS} days, newest first, as data. To keep one again, add it; nothing comes back by itself.`
     : `No notes left your notes in the last ${REMOVED_NOTES_LIMITS.KEEP_DAYS} days, or they are back in them.`;
@@ -266,12 +273,12 @@ function proposeAsked(wmuxDir: string, bot: BotBinding, target: MemoryTarget, p:
   if (!plan.ok) return plan;
   const now = readMemoryView(wmuxDir, target, bot.botId);
   if (plan.unchanged) return { ok: true, action: plan.change.action, unchanged: true, message: plan.unchanged, ...now };
-  const asked = (deps.proposeAsked ?? proposeAskedToOwner)(bot, { action: target === 'user' ? 'owner_profile' : 'bot_memory', change: plan.change }, card);
+  const asked = (deps.proposeAsked ?? proposeAskedToOwner)(bot, { action: target === 'memory' ? 'bot_memory' : 'owner_profile', change: inStore(target, plan.change) }, card);
   if (!asked.ok) {
     const code: Refusal['code'] = asked.code === 'invalid' || asked.code === 'write_failed' || asked.code === 'not_started' ? asked.code : 'not_authorized';
     return refuse(code, asked.message);
   }
-  return { ok: true, action: plan.change.action, pending: true, approvalId: asked.request.requestId, message: target === 'user' ? OWNER_PROFILE_PENDING : BOT_MEMORY_PENDING, ...now };
+  return { ok: true, action: plan.change.action, pending: true, approvalId: asked.request.requestId, message: target === 'memory' ? BOT_MEMORY_PENDING : OWNER_PROFILE_PENDING, ...now };
 }
 
 let profileHost: ApprovalOwnerProfileHost | null = null;
@@ -290,7 +297,7 @@ export function ownerProfileApprovalHost(wmuxDir: () => string | null, emit: (pa
       if (!dir) return 'memory is not running';
       const change = r.action === 'bot_memory' ? r.botMemory : r.ownerProfile;
       if (!change) return 'the request names no change';
-      const res = applyMemoryChange(dir, r.action === 'bot_memory' ? 'memory' : 'user', r.botId, change);
+      const res = applyMemoryChange(dir, r.action === 'bot_memory' ? 'memory' : change.store ?? 'user', r.botId, change);
       if (!res.ok) return res.message;
       // An entry the owner approved on a card is never tidied (D6); one the
       // owner approved removing or replacing takes its approval and the
@@ -346,7 +353,18 @@ function forgetApproval(dir: string, botId: string, text?: string): void {
   }
 }
 
-/** The owner's read, remove and clear, for the main window. Never throws. */
+/** Words the owner wrote or put back by hand are theirs: the tidy-up leaves
+ *  them alone, as a note they approved on a card. They are saved already, so
+ *  a state file that cannot be written only logs. */
+function keepFromTidy(dir: string, botId: string, text: string): void {
+  try {
+    recordApprovedEntry(dir, botId, text);
+  } catch (err) {
+    console.warn(`[factory] memory: the owner's own entry of ${botId} not recorded for the tidy-up: ${String(err)}`);
+  }
+}
+
+/** The owner's read, save, remove and clear, for the main window. Never throws. */
 export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: Pick<MemoryHandlerDeps, 'wmuxDir' | 'emit'>): () => void {
   const channels = [...Object.values(BOT_MEMORY_IPC), ...Object.values(MEMORY_TIDY_IPC), ...Object.values(SAVED_FROM_IPC)];
   for (const c of channels) ipcMain.removeHandler(c);
@@ -366,7 +384,7 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     const botId = obj(req).botId;
     if (typeof botId !== 'string') return { ok: false, error: 'botId is required' };
     try {
-      return { ok: true, memory: readMemoryView(dir, 'memory', botId), user: readMemoryView(dir, 'user', botId) };
+      return { ok: true, memory: readMemoryView(dir, 'memory', botId), user: readMemoryView(dir, 'user', botId), people: readMemoryView(dir, 'people', botId) };
     } catch {
       return { ok: false, error: 'The memory could not be read.' };
     }
@@ -394,6 +412,24 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
   ipcMain.handle(SAVED_FROM_IPC.elsewhere, async (e, req: unknown) => {
     const r = savedFrom(e, req);
     return r ? savedElsewhere(r.dir, r.botId) : [];
+  });
+  ipcMain.handle(BOT_MEMORY_IPC.save, async (e, req: unknown): Promise<MemorySaveResult> => {
+    if (!isMainWindowSender(e, getWindow())) return denied;
+    const dir = deps.wmuxDir();
+    if (!dir) return notRunning;
+    const { botId, target, text, old } = obj(req);
+    if (typeof botId !== 'string' || !isTarget(target) || typeof text !== 'string' || (old !== undefined && typeof old !== 'string')) return { ok: false, error: 'botId, target and text are required' };
+    // Far over any limit: not worth the checks.
+    if (text.length > SAVE_TEXT_MAX) return { ok: false, error: 'The text is far too long.', why: 'full', over: text.length - memoryLimit(target) };
+    try {
+      // An edited note still comes from the folder its words came from.
+      const res = saveOwnerEntry(dir, target, botId, text, old, target === 'memory' ? (words, made) => getSavedFrom(dir).saving(botId, words, null, made) : undefined);
+      if (res.ok && target === 'memory') keepFromTidy(dir, botId, res.text);
+      if (res.ok) changed(botId);
+      return res;
+    } catch {
+      return { ok: false, error: 'The entry could not be saved.', why: 'failed' };
+    }
   });
   ipcMain.handle(BOT_MEMORY_IPC.remove, async (e, req: unknown) => {
     if (!isMainWindowSender(e, getWindow())) return denied;
@@ -440,15 +476,15 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     }
     changed(botId);
   };
-  // The notes history (factory/botMemoryHistory.ts) and the owner's Undo.
+  // A store's history (factory/botMemoryHistory.ts) and the owner's Undo.
   ipcMain.handle(BOT_MEMORY_IPC.history, async (e, req: unknown) => {
     if (!isMainWindowSender(e, getWindow())) return denied;
     const dir = deps.wmuxDir();
     if (!dir) return notRunning;
-    const botId = obj(req).botId;
-    if (typeof botId !== 'string') return { ok: false, error: 'botId is required' };
+    const { botId, target = 'memory' } = obj(req);
+    if (typeof botId !== 'string' || !isTarget(target)) return { ok: false, error: 'botId is required' };
     try {
-      return { ok: true, rows: readHistoryView(dir, botId) };
+      return { ok: true, rows: readHistoryView(dir, botId, target) };
     } catch {
       return { ok: false, error: 'The history could not be read.' };
     }
@@ -457,12 +493,17 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     if (!isMainWindowSender(e, getWindow())) return denied;
     const dir = deps.wmuxDir();
     if (!dir) return notRunning;
-    const p = obj(req);
-    if (typeof p.botId !== 'string' || typeof p.id !== 'string' || p.id.length > 64) return { ok: false, error: 'botId and id are required' };
+    const p = { target: 'memory', ...obj(req) } as Record<string, unknown>;
+    if (typeof p.botId !== 'string' || !isTarget(p.target) || typeof p.id !== 'string' || p.id.length > 64) return { ok: false, error: 'botId and id are required' };
     try {
-      const res = undoHistoryRow(dir, p.botId, p.id);
+      const res = undoHistoryRow(dir, p.botId, p.id, p.target);
       if (!res.ok) return res;
+      if (p.target !== 'memory') {
+        changed(p.botId);
+        return { ok: true };
+      }
       afterUndo(dir, p.botId, res.takenOut);
+      for (const back of res.ownersBack ?? []) keepFromTidy(dir, p.botId, back);
       return { ok: true };
     } catch {
       return { ok: false, error: 'The change could not be undone.' };
@@ -530,6 +571,9 @@ export function registerMemoryIpc(getWindow: () => BrowserWindow | null, deps: P
     for (const c of channels) ipcMain.removeHandler(c);
   };
 }
+
+/** The longest text the owner's Save looks at. */
+const SAVE_TEXT_MAX = 20_000;
 
 /** How often removed notes past their 30 days are swept. */
 const REMOVED_NOTES_EXPIRY_TICK_MS = 60 * 60_000;

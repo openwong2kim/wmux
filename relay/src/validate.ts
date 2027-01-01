@@ -12,11 +12,11 @@
 export const MAX_BODY_BYTES = 8192;
 
 /**
- * Cap on the opaque ciphertext blob. Anything larger cannot fit in an APNs
- * payload anyway (4096 bytes total), so rejecting here turns a guaranteed
- * Apple-side 413 into a fast local 400.
+ * Cap on the opaque ciphertext blob: Apple takes 4096 bytes in all and the JSON
+ * that `forwardToApns` puts around the blob is 104, which leaves 3992. Anything
+ * larger is a certain refusal at Apple, so it is refused here instead.
  */
-export const MAX_CIPHERTEXT_CHARS = 4000;
+export const MAX_CIPHERTEXT_CHARS = 3992;
 
 /** APNs device tokens are 32 bytes of hex today; Apple reserves the right to grow them. */
 const DEVICE_TOKEN_PATTERN = /^[0-9a-fA-F]{64,200}$/;

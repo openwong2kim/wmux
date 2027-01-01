@@ -92,17 +92,17 @@ const JOINING_WORDS = new Set([
 ]);
 
 /** Words that make an entry a rule (protected) and must survive a merge. */
-const RULE_WORDS_RE = /\b(never|not|no|don'?t|do not|doesn'?t|cannot|can'?t|won'?t|must|always|only|avoid|stop)\b|금지|하지\s*마|않|안\s|말\s*것|반드시|항상|절대/i;
+export const RULE_WORDS_RE = /\b(never|not|no|don'?t|do not|doesn'?t|cannot|can'?t|won'?t|must|always|only|avoid|stop)\b|금지|하지\s*마|않|안\s|말\s*것|반드시|항상|절대/i;
 
 /** Tokens a merge must keep verbatim: numbers, paths, links, identifiers. */
 const EXACT_TOKEN_RE = /https?:\/\/\S+|[\w.-]*[/\\][\w./\\-]+|`[^`]+`|\b[\w-]*\d[\w.-]*\b|\b[a-z]+[A-Z][\w]*\b|\b[\w]+_[\w]+\b/g;
 
 /** The exact tokens of a text, a sentence's closing dot not counted. */
-function exactTokens(s: string): string[] {
+export function exactTokens(s: string): string[] {
   return (s.match(EXACT_TOKEN_RE) ?? []).map((t) => t.replace(/\.+$/, '')).filter(Boolean);
 }
 
-function words(s: string): string[] {
+export function words(s: string): string[] {
   return s.toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}'_-]+/gu) ?? [];
 }
 

@@ -612,11 +612,11 @@ function prName(repoKey: string, n: number): string {
   return isGitlabRepoKey(repoKey) ? `MR !${n}` : `PR #${n}`;
 }
 
-function subject(r: Pick<ApprovalRequest, 'action' | 'repoKey' | 'prNumber' | 'issueNumber' | 'skill' | 'act' | 'routine' | 'keyUse'>): string {
+function subject(r: Pick<ApprovalRequest, 'action' | 'ownerProfile' | 'repoKey' | 'prNumber' | 'issueNumber' | 'skill' | 'act' | 'routine' | 'keyUse'>): string {
   if (r.keyUse) return r.keyUse.keys.map((k) => k.name).join(', ');
   if (r.skill) return `${r.skill.name} ${r.skill.version}`;
   if (r.act?.kind === 'release') return `${r.repoKey} (${r.act.tagName})`;
-  if (r.action === 'owner_profile') return 'your profile';
+  if (r.action === 'owner_profile') return r.ownerProfile?.store === 'people' ? 'your people' : 'your profile';
   if (r.action === 'bot_memory') return 'your notes';
   if (r.routine) return `"${r.routine.title}"`;
   if (r.prNumber !== undefined) return prName(r.repoKey, r.prNumber);
@@ -649,11 +649,22 @@ const OWNER_PROFILE_TITLE: Readonly<Record<MemoryChange['action'], string>> = {
   remove: MEMORY_CARD_WORDS.profileRemove,
 };
 
+const PEOPLE_TITLE: Readonly<Record<MemoryChange['action'], string>> = {
+  add: MEMORY_CARD_WORDS.peopleAdd,
+  replace: MEMORY_CARD_WORDS.peopleReplace,
+  remove: MEMORY_CARD_WORDS.peopleRemove,
+};
+
 const BOT_MEMORY_TITLE: Readonly<Record<MemoryChange['action'], string>> = {
   add: MEMORY_CARD_WORDS.notesAdd,
   replace: MEMORY_CARD_WORDS.notesReplace,
   remove: MEMORY_CARD_WORDS.notesRemove,
 };
+
+/** Why a bot asks for a change every bot reads. */
+function profileReason(change: MemoryChange): string {
+  return change.store === 'people' ? 'Remember this about someone you mentioned, for every bot.' : 'Remember this about you, for every bot.';
+}
 
 function textBlock(text: string): string[] {
   const fence = fenceFor(text);
@@ -664,7 +675,7 @@ function textBlock(text: string): string[] {
  *  the exact entry (replace: as it reads, then as it would), each in a
  *  fence no backtick run in it can close. `shared` says who reads it (the
  *  bot's own notes: that bot). Pure. */
-export function ownerProfileCardLines(change: MemoryChange, shared: string = MEMORY_CARD_WORDS.profile): string[] {
+export function ownerProfileCardLines(change: MemoryChange, shared: string = change.store === 'people' ? MEMORY_CARD_WORDS.people : MEMORY_CARD_WORDS.profile): string[] {
   const block = textBlock;
   if (change.action === 'add') {
     return ['', `${MEMORY_CARD_WORDS.add} ${shared}`, '', ...block(change.text ?? '')];
@@ -1726,8 +1737,8 @@ export class ApprovalService {
     }
   }
 
-  /** A bot's change to the owner's profile (the memory module, from
-   *  `memory_update` target `user`): one `owner_profile` request whose card
+  /** A bot's change to the owner's profile or people (the memory module,
+   *  from `memory_update` target `user` or `people`): one `owner_profile` request whose card
    *  shows the exact change. The same change waiting already is that
    *  request; no rule ever approves one. */
   proposeOwnerProfile(bot: BotBinding, change: MemoryChange): { ok: true; request: ApprovalView; duplicate?: true } | Refusal {
@@ -1742,12 +1753,12 @@ export class ApprovalService {
       profile = null;
     }
     if (!profile || !profile.enabled || profile.workspaceId !== bot.workspaceId) return refuse('not_bot', 'this bot is not running in the factory');
-    const key = `owner_profile:${createHash('sha256').update(JSON.stringify([change.action, change.text ?? null, change.old ?? null])).digest('hex').slice(0, 32)}`;
+    const key = `owner_profile:${createHash('sha256').update(JSON.stringify([change.action, change.text ?? null, change.old ?? null, ...(change.store ? [change.store] : [])])).digest('hex').slice(0, 32)}`;
     const waiting = [...this.requests.values()].find((r) => r.botId === bot.botId && r.state === 'pending' && r.clientRequestId === key);
     if (waiting) return { ok: true, request: approvalView(waiting), duplicate: true };
     const open = [...this.requests.values()].filter((r) => r.botId === bot.botId && r.state === 'pending').length;
     if (open >= APPROVAL_LIMITS.PENDING_PER_BOT) return refuse('too_many', `${open} requests already wait for the owner`);
-    const reason = 'Remember this about you, for every bot.';
+    const reason = profileReason(change);
     const lines = ownerProfileCardLines(change);
     // Measured as the room stores it: the owner reads all of what they approve.
     if (redactStoredSecrets([askLine(profile, reason), ...lines].join('\n')).length > ROOM_LIMITS.CARD_BODY_MAX) {
@@ -1839,9 +1850,9 @@ export class ApprovalService {
     const { profile, wake } = holds;
     const payload = ask.action === 'routine' ? ask.routine : ask.action === 'skill' ? ask.skill : ask.change;
     const contentKey = createHash('sha256').update(JSON.stringify([ask.action, payload])).digest('hex').slice(0, 32);
-    // One per action and owner message, whichever wake runs on it, so
+    // One per action (and store) and owner message, whichever wake runs on it, so
     // outside text cannot fill the owner's inbox.
-    const clientRequestId = `${ask.action}:${proof.cardId}`;
+    const clientRequestId = `${ask.action === 'owner_profile' && ask.change.store ? ask.change.store : ask.action}:${proof.cardId}`;
     const prior = [...this.requests.values()].find((r) => r.botId === bot.botId && r.clientRequestId === clientRequestId);
     if (prior) {
       if (prior.state !== 'pending') return refuse('not_pending', `${tool}: the owner already answered this request (${prior.state}); do not ask again unless they say so`);
@@ -1854,7 +1865,7 @@ export class ApprovalService {
     const reason = ask.action === 'routine' ? 'Set up this routine you asked for.'
       : ask.action === 'skill' ? 'Learn this skill, as you asked.'
       : ask.action === 'bot_memory' ? 'Keep this in my notes, as you asked.'
-        : 'Remember this about you, for every bot.';
+        : profileReason(ask.change);
     const signedIn = !maybeSignedInNoted(bot.botId) ? null : conversationTainted(bot.botId) ? 'too' : 'only';
     const lines = [
       ...ownerAskedLines(proof.excerpt, signedIn),
@@ -2352,7 +2363,7 @@ export class ApprovalService {
     if (next.action === 'skill') {
       this.tellDecided(next, next.skill?.template ? `The owner approved the skill ${subject(next)} ${bundledFromWords(next.skill)}.` : next.skill?.imported ? `The owner approved the skill ${subject(next)} that came with ${importedFromWords(next.skill)}.` : `The owner approved your skill ${subject(next)}.`, 'It is listed in your wakes from now on; read it with skill_read.');
     } else if (next.action === 'owner_profile') {
-      this.tellDecided(next, 'The owner approved the change to their profile.', 'Every bot\'s next session starts with it.');
+      this.tellDecided(next, `The owner approved the change to their ${next.ownerProfile?.store === 'people' ? 'people' : 'profile'}.`, 'Every bot\'s next session starts with it.');
     } else if (next.action === 'bot_memory') {
       this.tellDecided(next, 'The owner approved the change to your notes.', 'Your next session starts with it.');
     } else if (next.action === 'routine') {
@@ -3059,7 +3070,7 @@ export class ApprovalService {
     const replyTo = wakeReplyTo(writer, wake, r.workspaceId, r.threadId);
     const what = worded ? worded.title : r.skill
       ? `${r.skill.update ? 'Update the skill' : 'Add the skill'} ${subject(r)}?`
-      : r.ownerProfile ? OWNER_PROFILE_TITLE[r.ownerProfile.action]
+      : r.ownerProfile ? (r.ownerProfile.store === 'people' ? PEOPLE_TITLE : OWNER_PROFILE_TITLE)[r.ownerProfile.action]
       : r.botMemory ? BOT_MEMORY_TITLE[r.botMemory.action]
       : r.routine ? 'Save this routine?'
       : r.nativeTool ? (r.nativeTool.edit ? 'Let Hermes make this edit?' : 'Let Hermes run this command?')

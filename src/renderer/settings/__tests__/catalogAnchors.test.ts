@@ -36,6 +36,7 @@ const SOURCES = [
   'BotSecretsSection.tsx',
   'BotConnectionsSection.tsx',
   'ClaudeAuthSection.tsx',
+  'PushRelaySection.tsx',
 ];
 
 function anchoredIds(): Set<string> {

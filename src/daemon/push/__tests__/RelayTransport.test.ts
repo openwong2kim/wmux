@@ -1,48 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RELAY_QUEUE_CAP, RELAY_YIELDING_CAP, RelayTransport, relayFromEnv } from '../RelayTransport';
+import { RELAY_QUEUE_CAP, RELAY_YIELDING_CAP, RelayTransport } from '../RelayTransport';
 
-describe('RelayTransport URL safety', () => {
+describe('RelayTransport enablement', () => {
   afterEach(() => vi.unstubAllEnvs());
-  it('refuses unsafe URLs before any secret-bearing fetch or retry', async () => {
-    for (const relayUrl of [
-      'http://relay.example', 'ftp://localhost', 'not a URL',
-      'http://localhost.example', 'http://127.0.0.1.example',
-      'http://[::ffff:192.0.2.1]',
-    ]) {
-      const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
-      const sleep = vi.fn(async () => undefined);
-      const transport = new RelayTransport({ relayUrl, relaySecret: 'secret', fetchImpl, sleep });
-      expect(transport.enabled).toBe(false);
-      expect(await transport.post('/push', {})).toBeNull();
-      expect(fetchImpl).not.toHaveBeenCalled();
-      expect(sleep).not.toHaveBeenCalled();
-    }
-  });
-
-  it('warns once about unsafe configuration without exposing the URL or secret', async () => {
-    const log = vi.fn();
-    const transport = new RelayTransport({ relayUrl: 'http://relay.example/private?token=hidden', relaySecret: 'sensitive-secret', log });
-    await transport.post('/push', {});
-    await transport.post('/push', {});
-    expect(log).toHaveBeenCalledExactlyOnceWith('warn', '[push] relay disabled: URL must use HTTPS or HTTP loopback');
-    expect(JSON.stringify(log.mock.calls)).not.toMatch(/relay\.example|hidden|sensitive-secret/);
-  });
-
-  it('★ the environment names a relay only with both variables', () => {
-    const url = 'https://relay.example';
-    expect(relayFromEnv({ WMUX_PUSH_RELAY_URL: url, WMUX_PUSH_RELAY_SECRET: 's' })).toEqual({ relayUrl: url, relaySecret: 's' });
-    for (const env of [{}, { WMUX_PUSH_RELAY_URL: url }, { WMUX_PUSH_RELAY_URL: url, WMUX_PUSH_RELAY_SECRET: '' }, { WMUX_PUSH_RELAY_SECRET: 's' }]) {
-      expect(relayFromEnv(env)).toEqual({});
-    }
-  });
-
   it('does not fetch or retry without a URL or with the push kill switch', async () => {
     for (const disabled of ['no-url', 'kill-switch']) {
       vi.stubEnv('WMUX_PUSH', disabled === 'kill-switch' ? '0' : '1');
       const fetchImpl = vi.fn();
       const sleep = vi.fn();
       const log = vi.fn();
-      const transport = new RelayTransport({ relayUrl: disabled === 'no-url' ? undefined : 'https://relay.example', relaySecret: 'secret', fetchImpl, sleep, log });
+      const transport = new RelayTransport({ relay: () => (disabled === 'no-url' ? null : { relayUrl: 'https://relay.example', relaySecret: 'secret' }), fetchImpl, sleep, log });
       expect(transport.enabled).toBe(false);
       expect(await transport.post('/push', {})).toBeNull();
       expect(fetchImpl).not.toHaveBeenCalled();
@@ -51,15 +18,38 @@ describe('RelayTransport URL safety', () => {
     }
   });
 
-  it('allows HTTPS and HTTP loopback while retaining manual redirects', async () => {
+  it('sends the secret as a bearer and follows no redirect', async () => {
     for (const relayUrl of ['https://relay.example', 'http://localhost:8080', 'http://127.0.0.1:8080', 'http://[::1]:8080']) {
       const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
-      const transport = new RelayTransport({ relayUrl, relaySecret: 'secret', fetchImpl });
+      const transport = new RelayTransport({ relay: () => ({ relayUrl, relaySecret: 'secret' }), fetchImpl });
       expect(transport.enabled).toBe(true);
       expect(await transport.post('/push', {})).toBe(200);
       expect(fetchImpl).toHaveBeenCalledWith(`${relayUrl}/push`, expect.objectContaining({
         redirect: 'manual', headers: expect.objectContaining({ authorization: 'Bearer secret' }),
       }));
+    }
+  });
+
+  it('★ sends the secret only to the address it came with, whatever changes meanwhile', async () => {
+    const a = { relayUrl: 'https://a.example', relaySecret: 'secret-a' };
+    const b = { relayUrl: 'https://b.example', relaySecret: 'secret-b' };
+    for (const next of [b, null, { ...a, relaySecret: 'secret-a2' }]) {
+      let relay: typeof a | null = a;
+      const sent: string[] = [];
+      const transport = new RelayTransport({
+        relay: () => relay,
+        sleep: async () => { relay = next; },
+        fetchImpl: (async (url: string, init: RequestInit) => {
+          sent.push(`${url} ${(init.headers as Record<string, string>).authorization}`);
+          return new Response('', { status: 503 });
+        }) as unknown as typeof fetch,
+      });
+      await transport.post('/push', {});
+      // No second try: it would go to a relay that is no longer the one set.
+      expect(sent).toEqual(['https://a.example/push Bearer secret-a']);
+      expect(transport.enabled).toBe(next !== null);
+      await transport.post('/push', {});
+      expect(sent[1]).toBe(next ? `${next.relayUrl}/push Bearer ${next.relaySecret}` : undefined);
     }
   });
 });
@@ -73,7 +63,7 @@ describe('RelayTransport refusal detail', () => {
     const log = vi.fn();
     let i = 0;
     const fetchImpl = vi.fn(async () => replies[Math.min(i++, replies.length - 1)]);
-    const transport = new RelayTransport({ relayUrl: 'https://relay.example', relaySecret: 'secret', fetchImpl, sleep: async () => undefined, log });
+    const transport = new RelayTransport({ relay: () => ({ relayUrl: 'https://relay.example', relaySecret: 'secret' }), fetchImpl, sleep: async () => undefined, log });
     const warns = () => log.mock.calls.filter(([level]) => level === 'warn').map(([, m]) => m as string);
     return { transport, warns };
   }
@@ -161,7 +151,7 @@ describe('RelayTransport refusal detail', () => {
 
 describe('RelayTransport queue', () => {
   it('★ a yielding entry never evicts another, and holds at most its own cap', async () => {
-    const transport = new RelayTransport({ relayUrl: 'https://relay.example', relaySecret: 'secret', tag: '[push]', noun: 'notification' });
+    const transport = new RelayTransport({ relay: () => ({ relayUrl: 'https://relay.example', relaySecret: 'secret' }), tag: '[push]', noun: 'notification' });
     const ran: string[] = [];
     let unblock: () => void = () => undefined;
     // The first entry is in flight and holds the queue.

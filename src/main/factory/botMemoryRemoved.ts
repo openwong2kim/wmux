@@ -7,12 +7,17 @@
 //   - a tidy-up op (a merge's originals, a removed duplicate), or
 //   - the bot's own memory_update remove or replace (the text it replaced),
 // recorded by main itself from a write it made, so only text the notes held
-// is ever in it, never anything a caller sends. The notes only ever hold
+// is ever in it, never anything a caller sends; or
+//   - the owner's own edit of an entry, or in a shared store a replacement they
+//     approved on a card (`by` owner): the words it replaced, for the owner's Undo in the
+//     history. No bot ever reads those, and the shared stores' records
+//     (`owner`, `people`) hold nothing else.
+// The notes only ever hold
 // text a clean turn saved or the owner approved on a card, so this record
 // holds nothing else either.
 //
 // The owner's choices are never recorded and always win:
-//   - the owner's Remove, a removal or replacement they approved on a card,
+//   - the owner's Remove, a removal (in the notes also a replacement) they approved on a card,
 //     and one the bot makes in a wake on the owner's own words, purge the
 //     record of that text and of every note that became it
 //     (`into`, followed through chains of merges); `into` holds a hash of
@@ -31,14 +36,23 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { BOT_ID_RE } from '../../shared/bot';
-import { REMOVED_NOTES_LIMITS, type RemovedNote } from '../../shared/botMemory';
+import { REMOVED_NOTES_LIMITS, type MemoryTarget, type RemovedNote } from '../../shared/botMemory';
 import { assertNotLiveWmuxPath } from '../../shared/constants';
 import { secretValueKind } from '../../shared/secretGuard';
 import { memoryTextThreat } from './memoryGuard';
 import { redactStoredSecrets } from './secretRedaction';
 
 export const REMOVED_NOTES_SUFFIX = '.removed.json';
+
+/** Whose record a file is, here and in the history: a bot's id for its
+ *  notes, or the shared store's own name. The modules' `botId` is this. */
+const KEY_RE = /^(?:bot-[0-9a-f]{8}|owner|people)$/;
+export function isMemoryKey(key: string): boolean {
+  return KEY_RE.test(key);
+}
+export function memoryKey(target: MemoryTarget, botId: string): string {
+  return target === 'user' ? 'owner' : target === 'people' ? 'people' : botId;
+}
 
 /** A note's identity in `into` links: never its text. Pure. */
 export function noteHash(text: string): string {
@@ -54,7 +68,7 @@ function recordBytes(notes: readonly StoredNote[]): number {
  *  that kept a removed duplicate, the bot's replacement). */
 export interface StoredNote {
   at: number;
-  by: 'tidy' | 'bot';
+  by: 'tidy' | 'bot' | 'owner';
   text: string;
   into?: string[];
 }
@@ -67,18 +81,18 @@ interface RemovedFile {
 /** A note leaving the notes, as a write records it. */
 export interface LeavingNote {
   text: string;
-  by: 'tidy' | 'bot';
+  by: 'tidy' | 'bot' | 'owner';
   into?: string;
 }
 
 /** The record's file, or null for a bot id that is not one. */
 export function removedNotesFile(wmuxDir: string, botId: string): string | null {
-  return BOT_ID_RE.test(botId) ? path.join(wmuxDir, 'factory', 'bot-memory', `${botId}${REMOVED_NOTES_SUFFIX}`) : null;
+  return isMemoryKey(botId) ? path.join(wmuxDir, 'factory', 'bot-memory', `${botId}${REMOVED_NOTES_SUFFIX}`) : null;
 }
 
 function isStoredNote(v: unknown): v is StoredNote {
   const n = v as StoredNote | null;
-  return !!n && typeof n === 'object' && Number.isSafeInteger(n.at) && (n.by === 'tidy' || n.by === 'bot') && typeof n.text === 'string'
+  return !!n && typeof n === 'object' && Number.isSafeInteger(n.at) && (n.by === 'tidy' || n.by === 'bot' || n.by === 'owner') && typeof n.text === 'string'
     && (n.into === undefined || (Array.isArray(n.into) && n.into.every((t) => typeof t === 'string')));
 }
 
@@ -163,7 +177,8 @@ function writeRecord(file: string, notes: readonly StoredNote[]): void {
 /** Record notes that just left the bot's notes. A text already recorded
  *  keeps its record, moved to now, with the new `into` added. A note whose
  *  `into` would overflow INTO_MAX, or that alone would take more than a
- *  quarter of MAX_BYTES, is dropped rather than trimmed: a lost link could
+ *  quarter of MAX_BYTES (the words of an owner's edit, which their Undo
+ *  needs: half, room for the longest note in any script), is dropped rather than trimmed: a lost link could
  *  keep it past the owner's removal of what it became. An unreadable record
  *  is left as it is, and nothing is recorded. */
 export function recordRemovedNotes(wmuxDir: string, botId: string, leaving: readonly LeavingNote[], now: number): void {
@@ -179,7 +194,7 @@ export function recordRemovedNotes(wmuxDir: string, botId: string, leaving: read
     const was = at >= 0 ? notes.splice(at, 1)[0] : null;
     const into = [...new Set([...(was?.into ?? []), ...(n.into !== undefined && n.into !== n.text ? [noteHash(n.into)] : [])])];
     const note: StoredNote = { at: now, by: n.by, text: n.text, ...(into.length > 0 ? { into } : {}) };
-    if (into.length > REMOVED_NOTES_LIMITS.INTO_MAX || recordBytes([note]) > REMOVED_NOTES_LIMITS.MAX_BYTES / 4) {
+    if (into.length > REMOVED_NOTES_LIMITS.INTO_MAX || recordBytes([note]) > REMOVED_NOTES_LIMITS.MAX_BYTES / (n.by === 'owner' ? 2 : 4)) {
       dropped.add(n.text);
       continue;
     }
@@ -279,8 +294,9 @@ export function removedTexts(wmuxDir: string, botId: string): string[] {
   return cur?.kind === 'ok' ? cur.notes.map((n) => n.text) : [];
 }
 
-/** What the bot reads: newest first, within the caps, without a note its
- *  notes hold again (`present`), each checked as a session load checks a
+/** What the bot reads: newest first, within the caps, without the words an
+ *  owner's edit replaced and without a note its notes hold again
+ *  (`present`), each checked as a session load checks a
  *  note (an instruction or a key drops it; stored secret values masked),
  *  at most READ_NOTES notes and READ_CHARS characters. */
 export function readRemovedNotes(wmuxDir: string, botId: string, now: number, present: readonly string[]): RemovedNote[] {
@@ -292,7 +308,7 @@ export function readRemovedNotes(wmuxDir: string, botId: string, now: number, pr
   const out: RemovedNote[] = [];
   let chars = 0;
   for (const n of capRemovedNotes(cur.notes, now).reverse()) {
-    if (have.has(n.text) || memoryTextThreat(n.text) || n.text.split('\n').some((l) => secretValueKind(l) !== null)) continue;
+    if (n.by === 'owner' || have.has(n.text) || memoryTextThreat(n.text) || n.text.split('\n').some((l) => secretValueKind(l) !== null)) continue;
     const text = redactStoredSecrets(n.text);
     if (out.length >= REMOVED_NOTES_LIMITS.READ_NOTES) break;
     // A note too long for what is left is skipped, not the end of the read.

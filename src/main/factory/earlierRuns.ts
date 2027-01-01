@@ -98,11 +98,11 @@ export function sameFanoutBefore(botId: string, request: string): string | null 
 
 /** The running wake is a message sent again, and an earlier one on it put
  *  such a request to the owner: why it is not made again. */
-export function sameRequestBefore(botId: string, action: ApprovalAction): string | null {
+export function sameRequestBefore(botId: string, action: ApprovalAction, store?: 'people'): string | null {
   const item = currentWakeItem(botId);
   if (!sentAgain(item) || item.reason.kind !== 'human') return null;
   const wakes = earlierWakes(getWakeQueue()?.list?.({ botId }) ?? [], item);
   const long = action === 'skill' ? getSkillReviews()?.askedIn(botId, wakes).map((x) => ({ requestId: x.id, action, state: x.state })) ?? [] : [];
-  const r = [...getApprovalService()?.askedIn(botId, wakes, humanCardIdOfRun(item.reason.runId)) ?? [], ...long].find((x) => x.action === action && x.state !== 'expired');
+  const r = [...getApprovalService()?.askedIn(botId, wakes, humanCardIdOfRun(item.reason.runId)).filter((x) => x.ownerProfile?.store === store) ?? [], ...long].find((x) => x.action === action && x.state !== 'expired');
   return r ? `one such request was made for this message before (${r.requestId}, ${r.state}); if this is another one, ask the owner to send it as a new message` : null;
 }

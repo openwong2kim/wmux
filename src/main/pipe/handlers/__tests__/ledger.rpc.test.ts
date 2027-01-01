@@ -119,6 +119,8 @@ describe('ledger.update', () => {
     };
     try {
       expect(await marksAfter({ taskId: 'wtask-plain', status: 'cancelled', expectedRev: 2 })).toEqual([true, false]);
+      // The row says which bot made the write (fanoutCallerNotify.ts reads it).
+      expect(ledger.get('wtask-plain')?.updatedBy).toEqual({ kind: 'brain', workspaceId: 'ws-brain', botId: 'bot-0000000a' });
       // Started from a conversation that read connected folders: noted.
       setConversationMarkSaver(async () => undefined);
       await ledger.register({ id: 'wtask-docs', taskWorkspaceId: 'ws-wtask-docs', ownerWorkspaceId: 'ws-brain', title: 'd', dispatch: { origin: { kind: 'bot', botId: 'bot-0000000a' }, readFolders: ['/docs'] } });

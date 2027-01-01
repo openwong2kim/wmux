@@ -8,7 +8,8 @@ import type { PushPayload } from '../../shared/push/pushEnvelope';
 export interface PushTableRouterDeps {
   /** Is presence holding this payload back? */
   suppress: (payload: PushPayload) => boolean;
-  send: (payload: PushPayload, opts: { collapseId: string; requires: string }) => void;
+  /** Answers false when push is off: nothing went out. */
+  send: (payload: PushPayload, opts: { collapseId: string; requires: string }) => unknown;
   park: (key: string, payload: PushPayload, collapseId: string, requires: string) => void;
   forget: (key: string) => void;
   log?: (level: 'info' | 'warn', message: string) => void;
@@ -62,8 +63,8 @@ export class PushTableRouter<Row> {
         deps.park(kind.parkPrefix + id, payload, collapseId, kind.requires);
         this.rows.set(id, 'parked');
       } else {
-        deps.send(payload, { collapseId, requires: kind.requires });
-        this.rows.set(id, 'sent');
+        const out = deps.send(payload, { collapseId, requires: kind.requires });
+        this.rows.set(id, out === false ? 'dropped' : 'sent');
       }
     }
   }

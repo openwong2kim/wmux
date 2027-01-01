@@ -1,4 +1,5 @@
 import { PANE_TREE_RPC } from './paneTreeUsage';
+import { PUSH_RELAY_RPC } from './pushRelay';
 
 /**
  * The refusal the daemon gives an app-only call (see `isAppOnlyDaemonMethod`)
@@ -50,10 +51,16 @@ export const PANE_TREE_ACTION_METHODS: ReadonlySet<string> = new Set(Object.valu
 export const AGENT_AUTH_METHODS: ReadonlySet<string> = new Set(['daemon.agentAuth.signedIn', 'daemon.agentAuth.setContinue', 'daemon.agentAuth.list']);
 
 /**
+ * The person's own push relay. `save` carries its secret, and whoever sets the
+ * address decides where notifications go.
+ */
+export const PUSH_RELAY_METHODS: ReadonlySet<string> = new Set(Object.values(PUSH_RELAY_RPC));
+
+/**
  * Daemon methods the daemon answers only on the app's own connection: A2A
  * tasks, channels, principals and remote links, fan-out task missions and the
  * pane delivery lock, which act for whichever workspace or pane the call
- * names, a device's grant, the history search, pausing or stopping a pane's tree, and an account's sign-in. The exceptions are listed in DaemonPipeServer:
+ * names, a device's grant, the history search, pausing or stopping a pane's tree, an account's sign-in, and the push relay. The exceptions are listed in DaemonPipeServer:
  * the channel calls a pane's own tools make, and the pairing calls of
  * `wmux remote` on a host the app does not use.
  */
@@ -65,7 +72,8 @@ export function isAppOnlyDaemonMethod(method: string): boolean {
     DEVICE_GRANT_METHODS.has(method) ||
     HISTORY_SEARCH_METHODS.has(method) ||
     PANE_TREE_ACTION_METHODS.has(method) ||
-    AGENT_AUTH_METHODS.has(method)
+    AGENT_AUTH_METHODS.has(method) ||
+    PUSH_RELAY_METHODS.has(method)
   );
 }
 

@@ -65,10 +65,13 @@ interface ModuleEntry { name: string; register: FactoryRpcModule; }
 const modules: ModuleEntry[] = [];
 
 /** Add a factory module (call at import time from the module's own file).
- *  Throws on a duplicate name. */
-export function registerFactoryRpcModule(name: string, register: FactoryRpcModule): void {
+ *  Throws on a duplicate name. Modules start in the order they are added,
+ *  which is the order main's files happen to be imported in; `first`: this
+ *  one starts before all others, wherever it is imported. */
+export function registerFactoryRpcModule(name: string, register: FactoryRpcModule, opts: { first?: true } = {}): void {
   if (modules.some((m) => m.name === name)) throw new Error(`factory module ${name} is registered twice`);
-  modules.push({ name, register });
+  if (opts.first) modules.unshift({ name, register });
+  else modules.push({ name, register });
 }
 
 export function registeredFactoryModules(): readonly string[] {

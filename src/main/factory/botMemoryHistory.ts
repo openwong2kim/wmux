@@ -3,7 +3,8 @@
 // ─── A bot's notes history ──────────────────────────────────────────────────
 //
 // `<wmuxDir>/factory/bot-memory/<botId>.history.json` (main-owned, 0600),
-// beside the notes: one row per change main wrote to a bot's notes, who made
+// beside the notes, and `owner.history.json` and `people.history.json` for the
+// two shared stores: one row per change main wrote to a bot's notes, who made
 // it, and the notes it added and removed. A row names notes by hash only
 // (noteHash, as the removed notes' links do), never by text:
 //   - a note's text is read back from the notes as they are, or from the
@@ -12,7 +13,10 @@
 //   - what the owner removes is not even named: their Remove keeps a count
 //     only, and purges its hash, and the hash of every note linked to it,
 //     from every row (purgeOwnerRemoval); their Clear and the bot's deletion
-//     delete the file.
+//     delete the file;
+//   - what the owner adds or edits by hand, and in a shared store a replacement
+//     they approved on a card, is a row like the bot's own: both sides named, and undone like
+//     one.
 // Rows are kept HISTORY_LIMITS.KEEP_MS, as long as a removed note is, so a
 // row is never offered for Undo past the text it would put back.
 //
@@ -28,10 +32,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { BOT_ID_RE } from '../../shared/bot';
 import { HISTORY_LIMITS, type MemoryHistoryBlock, type MemoryHistoryKind } from '../../shared/botMemory';
 import { assertNotLiveWmuxPath } from '../../shared/constants';
-import { deleteRemovedNotes, dropRemovedTexts, linkedTexts, noteHash, readRemovedRecord } from './botMemoryRemoved';
+import { deleteRemovedNotes, dropRemovedTexts, isMemoryKey, linkedTexts, noteHash, readRemovedRecord } from './botMemoryRemoved';
 
 export const HISTORY_SUFFIX = '.history.json';
 
@@ -74,7 +77,7 @@ export interface HistoryChange {
 
 /** The file of a bot's history, or null for a bot id that is not one. */
 export function historyFile(wmuxDir: string, botId: string): string | null {
-  return BOT_ID_RE.test(botId) ? path.join(wmuxDir, 'factory', 'bot-memory', `${botId}${HISTORY_SUFFIX}`) : null;
+  return isMemoryKey(botId) ? path.join(wmuxDir, 'factory', 'bot-memory', `${botId}${HISTORY_SUFFIX}`) : null;
 }
 
 const hashes = (v: unknown): v is string[] => Array.isArray(v) && v.every((h) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h));
@@ -318,7 +321,7 @@ export function scrubRows(rows: readonly HistoryRow[], gone: ReadonlySet<string>
  *  written, is deleted whole; that may throw, and then nothing is removed
  *  yet. */
 export function purgeOwnerRemoval(wmuxDir: string, botId: string, texts: readonly string[], present: readonly string[], now: number): void {
-  if (texts.length === 0 || !BOT_ID_RE.test(botId)) return;
+  if (texts.length === 0 || !isMemoryKey(botId)) return;
   // Links are followed over every note on disk, one past its days
   // included: it may be the only link left to a note that must go.
   const rec = readRemovedRecord(wmuxDir, botId, now, { raw: true });
@@ -391,7 +394,7 @@ export function planUndo(
   const at = rows.findIndex((r) => r.id === id);
   if (at < 0) return { ok: false, why: 'not_found' };
   const row = rows[at];
-  if (row.by.kind === 'owner') return { ok: false, why: 'owner' };
+  if (row.by.kind === 'owner' && row.added.length + row.removed.length === 0) return { ok: false, why: 'owner' };
   if (row.capped) return { ok: false, why: 'too_many' };
   if (row.addedCount || row.removedCount) return { ok: false, why: 'purged' };
   const later = new Set(rows.slice(at + 1).flatMap((r) => [...r.added, ...r.removed]));

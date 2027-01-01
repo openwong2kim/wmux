@@ -3512,8 +3512,8 @@ version bump.
   authenticated route that resolves a pending hand-off card by its id alone,
   with two answers, Hand off and Cancel. Edit stays desktop-only until a
   contract for a phone text field exists.
-- **The relay is not deployed.** Until `WMUX_PUSH_RELAY_URL` and
-  `WMUX_PUSH_RELAY_SECRET` are set on a daemon, push is inert by design — not an
+- **The relay is not deployed.** Until a relay is entered in the app, or
+  `WMUX_PUSH_RELAY_URL` and `WMUX_PUSH_RELAY_SECRET` are set on a daemon, push is inert by design — not an
   error, just nothing sent.
 
 ---
@@ -6781,8 +6781,21 @@ A device that nobody uses for 90 days ends by itself: the same end as a revoke
 - **Days are counted, not read from the calendar.** A date counts once this
   computer has served for 30 minutes on it. Days when it is off or asleep count
   nothing. Every use starts the count again.
-- **A device that gets pushes** ends no earlier than 14 counted days after a
-  push warning was tried. A daemon that sends no such warning never ends it.
+- **No device ends without a warning that a person could see**, on the phone or
+  on the computer's Remote page, 14 counted days before its end:
+  - A device that gets no pushes is shown on the Remote page for its last 14
+    days.
+  - A device that gets pushes is sent one 14 counted days before its end, and a
+    second one 7 days before it: ordinary pushes of `kind: "unused_warning"`
+    with a title and a body, and nothing to answer. They go out between 9 and 21
+    o'clock by the computer. One that Apple does not accept is sent again the
+    next day. The device ends 14 counted days after the first accepted one. An
+    accepted push can still go unseen: a phone that is off for the next 5 minutes
+    does not show it. The Remote page shows the device from then on in any case.
+    A phone that was paired again is not warned about its older pairing.
+  - When none was accepted by day 90, or the device stopped getting pushes
+    before one was, the Remote page shows it from then on, and it ends 14
+    counted days later. A push accepted after that does not move the end.
 
 ### Responses
 

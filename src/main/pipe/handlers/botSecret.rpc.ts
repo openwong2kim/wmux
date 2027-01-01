@@ -907,4 +907,4 @@ export function createSecretModule(
 registerFactoryRpcModule('secrets', (router, deps) => {
   registerSecretHandlers(router, { store: getSecretStore, writer: getRoomWriter, ports: resolveRoomPorts });
   return createSecretModule(deps);
-});
+}, { first: true });

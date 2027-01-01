@@ -188,6 +188,7 @@ import type {
   WebTailscaleOpenResult,
   WebTailscaleOpenTarget,
 } from '../shared/web';
+import type { PushRelayChange, PushRelayStatus, PushTestAnswer } from '../shared/pushRelay';
 import { PC_RAIL_IPC } from '../shared/pcRail';
 import type {
   PcRailApprovalsRequest,
@@ -1976,8 +1977,8 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_SKILL_IPC.libraryKeep, req) as Promise<import('../shared/botSkill').SkillKeepResult>,
       libraryRemove: (id: string) => ipcRenderer.invoke(BOT_SKILL_IPC.libraryRemove, { id }) as Promise<import('../shared/botSkill').SkillLibraryResult>,
     },
-    // A bot's notes and the owner's profile (renderer/components/Bots/
-    // BotMemory.tsx): read, and the owner's Remove and Clear; changes arrive
+    // A bot's notes, the owner's profile and people (renderer/components/Bots/
+    // BotMemory.tsx): read, and the owner's Save, Remove and Clear; changes arrive
     // as BOT_EVENT {type:'memory-changed'}.
     // Which connected folders a bot's saved words come from (shared/botSavedFrom.ts).
     savedFrom: {
@@ -1987,12 +1988,14 @@ const electronAPI = {
     } satisfies SavedFromBridge as SavedFromBridge,
     memory: {
       read: (botId: string) => ipcRenderer.invoke(BOT_MEMORY_IPC.read, { botId }) as Promise<import('../shared/botMemory').MemoryReadResult>,
+      save: (req: import('../shared/botMemory').MemorySaveRequest) =>
+        ipcRenderer.invoke(BOT_MEMORY_IPC.save, req) as Promise<import('../shared/botMemory').MemorySaveResult>,
       remove: (req: import('../shared/botMemory').MemoryRemoveRequest) =>
         ipcRenderer.invoke(BOT_MEMORY_IPC.remove, req) as Promise<import('../shared/botMemory').MemorySimpleResult>,
       clear: (req: import('../shared/botMemory').MemoryClearRequest) =>
         ipcRenderer.invoke(BOT_MEMORY_IPC.clear, req) as Promise<import('../shared/botMemory').MemorySimpleResult>,
-      // The notes history, and the owner's Undo of one change of it.
-      history: (botId: string) => ipcRenderer.invoke(BOT_MEMORY_IPC.history, { botId }) as Promise<import('../shared/botMemory').MemoryHistoryResult>,
+      // A store's history, and the owner's Undo of one change of it.
+      history: (req: import('../shared/botMemory').MemoryHistoryRequest) => ipcRenderer.invoke(BOT_MEMORY_IPC.history, req) as Promise<import('../shared/botMemory').MemoryHistoryResult>,
       historyUndo: (req: import('../shared/botMemory').MemoryHistoryUndoRequest) =>
         ipcRenderer.invoke(BOT_MEMORY_IPC.historyUndo, req) as Promise<import('../shared/botMemory').MemoryHistoryUndoResult>,
       // The nightly tidy-up of a bot's notes (shared/botMemoryTidy.ts).
@@ -3211,6 +3214,16 @@ document.addEventListener('DOMContentLoaded', () => {
     ipcRenderer.invoke(IPC.WEB_DEVICE_REVOKE, { deviceId }) as Promise<WebDeviceRevokeResult>,
   deviceSetInput: (deviceId: string, allowInput: boolean) =>
     ipcRenderer.invoke(IPC.WEB_DEVICE_SET_INPUT, { deviceId, allowInput }) as Promise<WebDeviceSetInputResult>,
+};
+
+// The push relay of one's own (Settings › Remote & phone). The secret goes out with `save` only.
+(electronAPI as Record<string, unknown>).pushRelay = {
+  status: () => ipcRenderer.invoke(IPC.PUSH_RELAY_STATUS) as Promise<PushRelayStatus | 'older-daemon'>,
+  save: (relayUrl: string, relaySecret?: string) =>
+    ipcRenderer.invoke(IPC.PUSH_RELAY_SAVE, { relayUrl, relaySecret }) as Promise<PushRelayChange>,
+  setOn: (on: boolean) => ipcRenderer.invoke(IPC.PUSH_RELAY_SET_ON, { on }) as Promise<PushRelayChange>,
+  remove: () => ipcRenderer.invoke(IPC.PUSH_RELAY_REMOVE) as Promise<PushRelayChange>,
+  test: () => ipcRenderer.invoke(IPC.PUSH_RELAY_TEST) as Promise<PushTestAnswer>,
 };
 
 // Remote workspace attach — registered remote wmux web hosts + the per-pane
