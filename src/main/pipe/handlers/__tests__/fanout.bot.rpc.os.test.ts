@@ -39,6 +39,8 @@ import type { HeldWakeKind, WakeReason } from '../../../../shared/wake';
 import { WakeTaint } from '../../../factory/wakeTaint';
 import type { BotGroup } from '../../../../shared/botGroup';
 import { setFactoryRoomPorts } from '../../../factory/roomWriter';
+import { BOT_FANOUT_PRESETS, composeBotWorkerPrompt } from '../../../worktask/botFanoutPresets';
+import { FANOUT_PROMPT_MAX_BYTES } from '../../../../shared/workTask';
 import { BotWorkItemStore, botAdd, linkStartedTask, ownerStatus, taskItemRefusal } from '../../../factory/botWorkItems';
 import { WORK_ITEM_LIMITS, type WorkItemStatus } from '../../../../shared/botWorkItem';
 import { HeldFanouts, heldFanoutFingerprint, setHeldFanouts } from '../../../factory/heldFanouts';
@@ -367,7 +369,7 @@ describe('task.fanout.start — bot origin', () => {
       expect(first).toMatchObject({ code: 'FAILED_PRECONDITION', message: expect.stringContaining('End the turn') });
       expect(r.start).not.toHaveBeenCalled();
       // The card has the text as the worker reads it.
-      expect(q.cards[0].tasks).toEqual([{ title: 'publish', text: 'npm publish\n\nwith tag beta', files: ['package.json'] }]);
+      expect(q.cards[0].tasks).toEqual([{ title: 'publish', text: expect.stringMatching(/^npm publish\n\nwith tag beta\n\n## Done means\n/), files: ['package.json'] }]);
       expect(q.allow()).toMatchObject({ ok: true, held: true });
       expect(q.held).toMatchObject([{ botId: BOT_ID, args: { titles: ['publish'], secret_names: ['NPM_TOKEN'] } }]);
       // Other arguments are a new question.
@@ -479,6 +481,18 @@ describe('task.fanout.start — bot origin', () => {
       expect(r.start).not.toHaveBeenCalled();
     });
 
+    it('shows a task\'s done_means on the card, as its worker reads it; another one is a new question', async () => {
+      const q = asking();
+      const r = rig('lead');
+      errorOf(await r.call(ask({ doneMeans: ['The package is on the registry'] }), botCtx('lead')));
+      expect(q.cards[0].tasks[0].text).toMatch(/^npm publish[^]*- The package is on the registry/);
+      expect(q.allow()).toMatchObject({ ok: true });
+      expect(q.held).toMatchObject([{ args: { done_means: ['The package is on the registry'] } }]);
+      errorOf(await r.call(ask({ doneMeans: ['Something else'] }), botCtx('lead')));
+      expect(q.cards).toHaveLength(2);
+      expect(await r.call(ask({ doneMeans: ['The package is on the registry'] }), botCtx('lead'))).toMatchObject({ ok: true });
+    });
+
     it('takes a work item, which is not on the card: it changes nothing the worker gets, and the yes holds with or without it', async () => {
       const q = asking();
       const r = rig('lead');
@@ -501,6 +515,146 @@ describe('task.fanout.start — bot origin', () => {
       expect(errorOf(await r.call(ask(), botCtx('lead'))).message).toContain('not possible here');
       expect(q.cards).toEqual([]);
       expect(r.start).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when a code task counts as done', () => {
+    const two: FanoutPreset[] = [{ name: 'repro', items: [{ agent: 'claude' }, { agent: 'claude' }], worktree: true }];
+    const go = (over: Record<string, unknown> = {}) => ({ idempotencyKey: 'wake:w-1:1', titles: ['fix it'], prompt: 'fix', preset: 'repro', doneMeans: null, ...over });
+    const reqOf = (r: Rig, n = 0) => r.start.mock.calls[n][0] as FanOutRequest;
+
+    it('a bot that gave none is told what to send, and nothing is booked; the same key then starts with it', async () => {
+      const r = rig('lead');
+      const refused = errorOf(await r.call(go(), botCtx('lead')));
+      expect(refused.code).toBe('INVALID_ARGUMENT');
+      expect(refused.message).toContain('preset "repro" says when it counts as done. Nothing was started. Send the same call again, with the same idempotency_key, and done_means, an array of 1');
+      expect(r.port.seen.size + r.port.full.length).toBe(0);
+      expect(await r.call(go({ doneMeans: ['It saves\nThe gate passes'] }), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect(reqOf(r).criteria).toEqual([['It saves', 'The gate passes']]);
+      expect(reqOf(r).taskPrompts![0]).toContain('- It saves\n- The gate passes\n\nIn your ledger summary, after the link');
+    });
+
+    it('each task gets its own, and the approval shows what each worker reads', async () => {
+      const r = rig('lead', {}, { presets: two });
+      expect(errorOf(await r.call(go({ titles: ['a', 'b'], doneMeans: ['one'] }), botCtx('lead'))).message).toContain('done_means has 1 entries but there are 2 titles');
+      expect(await r.call(go({ titles: ['a', 'b'], taskPrompts: ['do a', 'do b'], doneMeans: ['a holds', 'b holds'] }), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      const [a, b] = reqOf(r).taskPrompts!;
+      expect(a).toMatch(/^do a[^]*- a holds/);
+      expect(b).toMatch(/^do b[^]*- b holds/);
+      expect(a).not.toContain('b holds');
+      const asked = vi.mocked(sendToRenderer).mock.calls.find((c) => c[1] === 'fanout.requestApproval')![2] as { promptPreview: string };
+      expect(asked.promptPreview).toContain('- b holds');
+    });
+
+    it('a session whose tool does not list it, and a workflow step, get the preset\'s own lines', async () => {
+      const r = rig('lead');
+      expect(await r.call(go({ doneMeans: undefined }), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect(reqOf(r).criteria).toEqual([BOT_FANOUT_PRESETS.repro.criteria]);
+      expect(reqOf(r).taskPrompts![0]).toContain('## Done means');
+      const m = rig('maintainer', {}, { builtinPresets: true });
+      const binding = { id: 'wf-' + 'a'.repeat(24), step: 0, repoKey: 'o/r', tainted: false, onStartFailed: vi.fn() };
+      expect(await getWorkflowFanout()!({ idempotencyKey: 'wake:w-1:1', titles: ['step'], prompt: 'implement', preset: 'default' }, botCtx('maintainer'), binding)).toMatchObject({ ok: true });
+      await m.flush();
+      expect(reqOf(m).criteria).toEqual([BOT_FANOUT_PRESETS.default.criteria]);
+    });
+
+    it('a bot\'s cancel starts nothing', async () => {
+      const r = rig('lead');
+      const res = errorOf(await r.call(go({ doneMeans: ['It saves'], cancelPending: true }), botCtx('lead')));
+      expect(res).toEqual({ code: 'NOT_FOUND', message: 'no task of this fan-out is waiting on its dependencies' });
+      await r.flush();
+      expect(r.start).not.toHaveBeenCalled();
+    });
+
+    it('verify and research are not asked for one, record none, and refuse one', async () => {
+      const r = rig('lead', {}, { builtinPresets: true });
+      for (const [n, over] of [{ preset: 'research' }, { preset: 'verify', checkout: { sha: SHA } }].entries()) {
+        expect(errorOf(await r.call(go({ idempotencyKey: `wake:w-1:${n + 1}`, ...over, doneMeans: ['x'] }), botCtx('lead'))).message).toContain('takes no done_means');
+        expect(await r.call(go({ idempotencyKey: `wake:w-1:${n + 1}`, ...over }), botCtx('lead'))).toMatchObject({ ok: true });
+        await r.flush();
+        expect(reqOf(r, n)).not.toHaveProperty('criteria');
+      }
+      expect(errorOf(await r.call(go(), { origin: 'local', commanderWorkspace: 'ws-bot' })).message).toContain('doneMeans only from a factory bot');
+    });
+
+    it('in other words is the same work still, not a second start; the same key answers with the first start whatever it says', async () => {
+      const args = { titles: ['fix it'], prompt: 'fix' };
+      expect(heldFanoutFingerprint({ ...args, done_means: ['a'] })).toBe(heldFanoutFingerprint(args));
+      const r = rig('lead');
+      expect(await r.call(go({ doneMeans: ['a'] }), botCtx('lead'))).toMatchObject({ status: 'accepted' });
+      await r.flush();
+      for (const doneMeans of [['b'], null, undefined]) expect((await r.call(go({ doneMeans }), botCtx('lead'))).status).toBe('completed');
+      expect(r.start).toHaveBeenCalledTimes(1);
+      // Work a message sent again already started is said to run, not asked about.
+      const first = heldFanoutFingerprint({ ...args, preset: 'repro', done_means: ['a'] });
+      r.port.fanoutBefore = (_b, request) => (request === first ? 'you started exactly this' : null);
+      for (const doneMeans of [null, ['in other words']]) expect(errorOf(await r.call(go({ idempotencyKey: 'wake:w-1:2', doneMeans }), botCtx('lead'))).message).toContain('you started exactly this');
+    });
+
+    it('the owner\'s window keeps the bot\'s own lines, not the preset\'s', async () => {
+      const kept: string[] = [];
+      setTaskAsks({ keep: (_id: string, words: string) => { kept.push(words); } } as unknown as TaskAsks);
+      try {
+        const r = rig('lead');
+        r.start.mockImplementation(async (req: FanOutRequest): Promise<FanOutResult> => { req.mayLaunch?.({ index: 0, taskId: 't' }); return { ok: true, tasks: [{ index: 0, title: 'fix it', ok: true, taskId: 't', workspaceId: 'ws' }] }; });
+        await r.call(go({ doneMeans: ['It saves'] }), botCtx('lead'));
+        await r.call(go({ idempotencyKey: 'wake:w-1:2', prompt: 'other', doneMeans: undefined }), botCtx('lead'));
+        await r.flush();
+        expect(kept).toEqual(['fix\n\nDone means:\n- It saves', 'other']);
+      } finally {
+        setTaskAsks(null);
+      }
+    });
+
+    it('a request is held with it; one held before it existed starts as it was kept, and only that one', async () => {
+      const r = rig('lead');
+      r.setOpen({ bot: 99, factory: 99 });
+      expect(errorOf(await r.call(go({ doneMeans: ['It saves'] }), botCtx('lead'))).code).toBe('RESOURCE_EXHAUSTED');
+      expect(r.port.full[0].request!.args.done_means).toEqual(['It saves']);
+      expect(errorOf(await r.call(go(), botCtx('lead'))).message).toContain('done_means');
+      expect(r.port.full).toHaveLength(1);
+      r.setOpen({ bot: 0, factory: 0 });
+      const queue = new WakeQueue(wakeQueuePath(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'wp2-held-done-'))));
+      queue.load();
+      setWakeQueue(queue);
+      try {
+        const args = { titles: ['fix it'], prompt: 'fix', preset: 'repro' };
+        const woken = (heldId: string, over: object) => {
+          const w = queue.enqueue({ botId: BOT_ID, workspaceId: 'ws-bot', priority: 1, threadId: 'general', reason: { kind: 'held_fanout', heldId, heldAt: 1, titles: args.titles, fingerprint: heldFanoutFingerprint(args), tainted: false, ...over } })!;
+          queue.start(w.id);
+          r.setWake(w.id);
+          return w;
+        };
+        // One that had it is asked for it again, its arguments kept or not.
+        for (const [heldId, over] of [['held-a', { args: { ...args, done_means: ['It saves'] } }], ['held-b', { doneMeans: true }]] as const) {
+          const w = woken(heldId, over);
+          expect(errorOf(await r.call(go({ idempotencyKey: `wake:${w.id}:1` }), botCtx('lead'))).message).toContain('done_means');
+          queue.finish(w.id);
+        }
+        const wake = woken('held-d', { args });
+        const key = (n: number) => ({ idempotencyKey: `wake:${wake.id}:${n}` });
+        expect(errorOf(await r.call(go({ ...key(1), prompt: 'something else' }), botCtx('lead'))).message).toContain('done_means');
+        expect(await r.call(go(key(1)), botCtx('lead'))).toMatchObject({ ok: true });
+        await r.flush();
+        expect(reqOf(r).criteria).toEqual([BOT_FANOUT_PRESETS.repro.criteria]);
+      } finally {
+        setWakeQueue(null);
+        await queue.flush();
+      }
+    });
+
+    it('a prompt with no room for its done_means is refused; with the preset\'s own lines it starts as before', async () => {
+      const r = rig('lead', {}, { builtinPresets: true });
+      const room = FANOUT_PROMPT_MAX_BYTES - Buffer.byteLength(composeBotWorkerPrompt('repro', 'x', undefined, 'o/r'), 'utf8');
+      const prompt = 'x'.repeat(room - 20);
+      expect(errorOf(await r.call(go({ prompt, doneMeans: ['It saves'] }), botCtx('lead'))).message).toContain('and its done_means exceeds');
+      expect(await r.call(go({ prompt, doneMeans: undefined }), botCtx('lead'))).toMatchObject({ ok: true });
+      await r.flush();
+      expect(reqOf(r).taskPrompts).toEqual(['']);
+      expect(reqOf(r).criteria).toEqual([BOT_FANOUT_PRESETS.repro.criteria]);
     });
   });
 

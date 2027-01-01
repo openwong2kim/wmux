@@ -228,12 +228,6 @@ const gitForcePush = flagsOnLine(/git\s+push\s+/gi, (line) => {
   return (from) => force >= from || startsAt(line, from, /-f\b/iy);
 });
 
-/** `git\s+clean\s+.*-f\b` */
-const gitCleanForce = flagsOnLine(/git\s+clean\s+/gi, (line) => {
-  const force = lastIndexOf(line, /-f\b/gi);
-  return (from) => force >= from;
-});
-
 /** `\brm\s+(?:.*-r.*-f|-f.*-r|-rf|-fr)\s+` */
 const rmRecursiveForce = flagsOnLine(/\brm\s+/gi, (line) => {
   const force = lastIndexOf(line, /-f(?=\s)/gi);
@@ -245,14 +239,44 @@ const rmRecursiveForce = flagsOnLine(/\brm\s+/gi, (line) => {
     || (recursive >= from + 2 && startsAt(line, from, /-f/iy));
 });
 
+// ─── An argument of the same simple command ──────────────────────────────────
+// `git push a; tail -f log` pushes without force, so these rows stop where the
+// command does.
+
+/** Where a simple command ends. The `&` of `2>&1` and `&>file` ends none. */
+const COMMAND_END = /[;|\n\r\u2028\u2029]|(?<!>)&(?!>)/;
+
+/** A rule for `command` with `argument` anywhere after it in the same command, and no `unless` there. One look at each part, from its first `command` on. */
+function argumentOf(command: RegExp, argument: RegExp, unless?: RegExp): (text: string) => boolean {
+  return (text) => command.test(text) && text.split(COMMAND_END).some((part) => {
+    const at = command.exec(part);
+    if (at === null) return false;
+    const args = part.slice(at.index + at[0].length);
+    return argument.test(args) && !unless?.test(args);
+  });
+}
+
+/** `-f` in any group of short flags (`-fdx`, `-xfd`) or `--force`; a dry run deletes nothing. What follows an `e` in a group is its value. */
+const gitCleanForce = argumentOf(/git\s+clean(?=\s)/i, /\s(?:-[a-dg-z]*f|--force\b)/i, /\s(?:-[a-df-mo-z]*n|--dry-run\b)/i);
+const gitPushShortForce = argumentOf(/git\s+push(?=\s)/i, /\s-f\b/i);
+/** Any device but those that keep nothing or are not one (`/dev/null`, `/dev/shm/…`). */
+const ddToDevice = argumentOf(/\bdd(?=\s)/i, /\sof=["']?\/dev\/(?!(?:null|zero|full|stdout|stderr|tty|fd|shm)\b)/i);
+
 export const CRITICAL_PATTERNS: CriticalPattern[] = [
   { test: gitForcePush,                                 riskLevel: 'critical', label: 'git push --force' },
+  { test: gitPushShortForce,                            riskLevel: 'critical', label: 'git push -f' },
+  // Case-sensitive: `-d` deletes merged branches only.
+  { regex: /\bgit\s+branch\s+-D\b/,                     riskLevel: 'critical', label: 'git branch -D' },
   { regex: /git\s+reset\s+--hard\b/i,                   riskLevel: 'critical', label: 'git reset --hard' },
   { test: gitCleanForce,                                riskLevel: 'critical', label: 'git clean -f' },
   { test: rmRecursiveForce,                             riskLevel: 'critical', label: 'rm -rf' },
   { test: (t, sh) => someCommand(t, sh, cmdRecursiveDelete(RD_VERBS)),  riskLevel: 'critical', label: 'rmdir /S' },
   { test: (t, sh) => someCommand(t, sh, cmdRecursiveDelete(DEL_VERBS)), riskLevel: 'critical', label: 'del /S' },
   { test: (t, sh) => someCommand(t, sh, psTreeDelete),                  riskLevel: 'critical', label: 'Remove-Item -Recurse' },
+  { regex: /\bmkfs(?:\.[\w-]+)?\s+["']?(?:--?\w|[/$])/i, riskLevel: 'critical', label: 'mkfs' },
+  { test: ddToDevice,                                   riskLevel: 'critical', label: 'dd to a device' },
+  // Not the arrow of a listing (`root -> /dev/sda1`).
+  { regex: /(?<![-=])>\|?\s*["']?\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|r?disk)/i, riskLevel: 'critical', label: 'write to a raw disk' },
   { regex: /\bDROP\s+(?:TABLE|DATABASE|SCHEMA)\b/i,     riskLevel: 'critical', label: 'DROP TABLE/DATABASE' },
   { regex: /\bDELETE\s+FROM\b/i,                        riskLevel: 'review',   label: 'DELETE FROM' },
   { regex: /\bTRUNCATE\s+TABLE\b/i,                     riskLevel: 'critical', label: 'TRUNCATE TABLE' },

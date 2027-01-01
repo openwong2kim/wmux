@@ -1,5 +1,6 @@
 import type { HarnessEvent, StampedHarnessEvent } from '../../../shared/chatv2/harnessEvents';
 import {
+  CHATV2_APPROVAL_REQUEST_BYTES,
   CHATV2_BATCH_MS,
   CHATV2_MAX_EVENT_BYTES,
   CHATV2_MAX_EVENTS_PER_PUSH,
@@ -133,6 +134,9 @@ export function boundEvent(event: HarnessEvent): HarnessEvent[] {
             : {}),
         };
       }
+      // `bytes` still tells the fold that there is more.
+      const request = bounded.request as { text: string } | undefined;
+      if (request) bounded.request = { ...request, text: truncateUtf8(request.text, CHATV2_APPROVAL_REQUEST_BYTES) };
       return [bounded as HarnessEvent];
     }
     case 'plan':

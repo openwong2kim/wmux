@@ -151,17 +151,23 @@ describe('fanout_start: checkout (verifier bots)', () => {
   });
 });
 
-describe('fanout_start: work_item (bots only)', () => {
-  it('is listed on a bot surface alone, and goes on the wire as workItem', async () => {
+describe('fanout_start on a bot surface', () => {
+  it('lists work_item and done_means, on a bot surface alone; a done_means left out goes on the wire as null', async () => {
     expect(shapes.get('fanout_start')).not.toHaveProperty('work_item');
+    expect(shapes.get('fanout_start')).not.toHaveProperty('done_means');
     const bot = new Map<string, { shape: Record<string, unknown>; handler: ToolHandler }>();
-    registerFanOutTools({ tool: (name: string, _d: string, shape: Record<string, unknown>, handler: ToolHandler) => { bot.set(name, { shape, handler }); } } as never, { bot: true });
-    expect(bot.get('fanout_start')!.shape).toHaveProperty('work_item');
+    registerFanOutTools({ registerTool: (name: string, c: { inputSchema: { shape: Record<string, unknown> } }, handler: ToolHandler) => { bot.set(name, { shape: c.inputSchema.shape, handler }); } } as never, { bot: true });
+    expect(Object.keys(bot.get('fanout_start')!.shape).sort()).toEqual([
+      'checkout', 'connectors', 'done_means', 'files', 'idempotency_key', 'preset', 'prompt', 'secret_names', 'task_prompts', 'thread_id', 'titles', 'work_item',
+    ]);
     mockSendRpc.mockResolvedValue({ ok: true, status: 'accepted' });
     await bot.get('fanout_start')!.handler({ idempotency_key: 'k', titles: ['a'], work_item: 3 });
-    expect(mockSendRpc).toHaveBeenLastCalledWith('task.fanout.start', { idempotencyKey: 'k', titles: ['a'], workItem: 3 });
-    await bot.get('fanout_start')!.handler({ idempotency_key: 'k', titles: ['a'] });
-    expect(mockSendRpc).toHaveBeenLastCalledWith('task.fanout.start', { idempotencyKey: 'k', titles: ['a'] });
+    expect(mockSendRpc).toHaveBeenLastCalledWith('task.fanout.start', { idempotencyKey: 'k', titles: ['a'], doneMeans: null, workItem: 3 });
+    await bot.get('fanout_start')!.handler({ idempotency_key: 'k', titles: ['a'], done_means: ['it saves'] });
+    expect(mockSendRpc).toHaveBeenLastCalledWith('task.fanout.start', { idempotencyKey: 'k', titles: ['a'], doneMeans: ['it saves'] });
+    // A pane's call never carries the field.
+    await fanoutStart({ idempotency_key: 'k', titles: ['a'] });
+    expect(mockSendRpc.mock.lastCall![1]).not.toHaveProperty('doneMeans');
   });
 });
 

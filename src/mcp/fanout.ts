@@ -56,7 +56,8 @@ export interface FanOutToolDeps {
   /** List `pc` and `root` (tasks on another PC). Only a pane caller may use
    *  them, so a bot or commander surface does not list them. */
   remotePc?: boolean;
-  /** A bot's surface: lists `work_item`, which main takes from a bot alone. */
+  /** A bot's surface: lists `work_item` and `done_means`, which main takes
+   *  from a bot alone, and not the arguments main refuses from one. */
   bot?: boolean;
 }
 
@@ -164,7 +165,16 @@ const FANOUT_REMOTE_SHAPE = {
 /** fanout_start's work item (bots only). No description: the bots' tool list
  *  has a byte budget, and their role prompt says what it is (roles/common.ts);
  *  main checks the number. */
-const FANOUT_BOT_SHAPE = { work_item: z.number().optional() };
+const FANOUT_BOT_SHAPE = {
+  work_item: z.number().optional(),
+  done_means: z.array(z.string()).optional().describe('Presets default, repro, maintain: one text per title, each line one thing that must be true for that task to count as done.'),
+};
+/** Main refuses these from a bot (or has nothing to do for them), so its list
+ *  leaves them out. One sent all the same still goes to main, whose refusal
+ *  says why: the bot's schema passes unlisted arguments on. */
+const BOT_UNLISTED = ['roles', 'agents', 'depends_on', 'cancel_pending'] as const;
+
+type FanOutStartArgs = z.infer<z.ZodObject<typeof FANOUT_START_SHAPE>>;
 
 /** Register the fan-out tool on the given MCP server. */
 /** The accept's `warnings`, defensively: an unknown shape yields none. */
@@ -180,8 +190,7 @@ export function registerFanOutTools(server: McpServer, deps: FanOutToolDeps): vo
   // fan-out with the last-registered connection's identity.
   const resolveSenderPtyId = deps.getSenderPtyId ?? (() => '');
 
-  server.tool(
-    'fanout_start',
+  const description =
     `Fan out one job into N parallel tasks (max ${FANOUT_MAX_TASKS}), each with its own git worktree on a fresh wtask/ branch, its own workspace with an agent pane launched on the prompt, and its own mission channel. ` +
       // Deliberately NOT naming channel_mission_list here: that tool is outside
       // the commander surface, so pointing a brain at it names a tool its
@@ -190,81 +199,90 @@ export function registerFanOutTools(server: McpServer, deps: FanOutToolDeps): vo
       'Returns { status: "accepted", ownerWorkspaceId } immediately. ownerWorkspaceId (and its deprecated alias workspaceId) is YOUR workspace, never a task\'s — never close it; each task\'s own workspaceId is in the completed poll\'s result.tasks[]. Poll with the SAME idempotency_key, or watch your channel list for the mission channels. ' +
       'No approval prompt unless the user turned it on, or the caller is itself a task and no live cap is set (unanswered: denied/timeout). A task fans out again only while the user\'s fan-out depth allows its level: its tasks branch from its checkout, and it takes their work with task_adopt instead of them pushing. A live or hourly cap the user set refuses it. ' +
       'Repository and owner come from your verified identity: fan-out runs in YOUR repository and is refused without it. A preset may skip the worktree (each task gets its own folder). ' +
-      'An accept or completed poll may carry `warnings` (also as WARNING lines): it ran, but its reports may not reach you or the tasks did not start from a fresh origin commit — act on it.',
-    { ...FANOUT_START_SHAPE, ...(deps.remotePc ? FANOUT_REMOTE_SHAPE : {}), ...(deps.bot ? FANOUT_BOT_SHAPE : {}) },
-    async ({ idempotency_key, titles, prompt, task_prompts, roles, preset, agents, files, depends_on, cancel_pending, checkout, secret_names, connectors, thread_id, ...rest }) => {
-      const params: Record<string, unknown> = {
-        idempotencyKey: idempotency_key,
-        titles,
-      };
-      if (prompt !== undefined) params['prompt'] = prompt;
-      if (task_prompts !== undefined) params['taskPrompts'] = task_prompts;
-      if (roles !== undefined) params['roles'] = roles;
-      if (preset !== undefined) params['preset'] = preset;
-      if (agents !== undefined) params['agents'] = agents;
-      if (files !== undefined) params['files'] = files;
-      if (depends_on !== undefined) params['dependsOn'] = depends_on;
-      if (cancel_pending === true) params['cancelPending'] = true;
-      if (checkout !== undefined) {
-        params['checkout'] = { sha: checkout.sha, ...(checkout.fetch_ref !== undefined ? { fetchRef: checkout.fetch_ref } : {}) };
-      }
-      if (secret_names !== undefined) params['secretNames'] = secret_names;
-      if (connectors !== undefined) params['connectors'] = connectors;
-      if (thread_id !== undefined) params['threadId'] = thread_id;
-      const { pc, root, work_item } = rest as { pc?: string; root?: string; work_item?: number };
-      if (work_item !== undefined) params['workItem'] = work_item;
-      if (pc !== undefined) params['pc'] = pc;
-      if (root !== undefined) params['root'] = root;
-      // The verified ptyId is the whole identity basis for this call — the
-      // handler resolves it to the owning workspace and refuses without it.
-      // Resolve identity FIRST: the walk that produces that ptyId is a side
-      // effect of the workspace lookup, so reading the getter cold (this tool
-      // called first on a fresh server) yields '' and the call is refused.
-      // The resolved workspace id is discarded on purpose — the handler
-      // derives the owner from the ptyId and rejects a caller-stated one.
-      if (deps.resolveWorkspaceId) {
-        try {
-          await deps.resolveWorkspaceId();
-        } catch {
-          // Unresolvable identity is the handler's refusal to make, with its
-          // own message. Fall through with whatever the getter has.
-        }
-      }
-      const pty = resolveSenderPtyId();
-      if (pty) params['senderPtyId'] = pty;
-
+      'An accept or completed poll may carry `warnings` (also as WARNING lines): it ran, but its reports may not reach you or the tasks did not start from a fresh origin commit — act on it.';
+  const start = async ({ idempotency_key, titles, prompt, task_prompts, roles, preset, agents, files, depends_on, cancel_pending, checkout, secret_names, connectors, thread_id, ...rest }: FanOutStartArgs) => {
+    const params: Record<string, unknown> = {
+      idempotencyKey: idempotency_key,
+      titles,
+    };
+    if (prompt !== undefined) params['prompt'] = prompt;
+    if (task_prompts !== undefined) params['taskPrompts'] = task_prompts;
+    if (roles !== undefined) params['roles'] = roles;
+    if (preset !== undefined) params['preset'] = preset;
+    if (agents !== undefined) params['agents'] = agents;
+    if (files !== undefined) params['files'] = files;
+    if (depends_on !== undefined) params['dependsOn'] = depends_on;
+    // Unlisted for a bot, so not checked by the schema: anything but a plain
+    // no is a cancel, never dropped into a start.
+    if (cancel_pending !== undefined && cancel_pending !== false) params['cancelPending'] = true;
+    if (checkout !== undefined) {
+      params['checkout'] = { sha: checkout.sha, ...(checkout.fetch_ref !== undefined ? { fetchRef: checkout.fetch_ref } : {}) };
+    }
+    if (secret_names !== undefined) params['secretNames'] = secret_names;
+    if (connectors !== undefined) params['connectors'] = connectors;
+    if (thread_id !== undefined) params['threadId'] = thread_id;
+    const { pc, root, work_item, done_means } = rest as { pc?: string; root?: string; work_item?: number; done_means?: string[] };
+    // null, not left out: main then knows this tool has it, and asks for it.
+    if (deps.bot) params['doneMeans'] = done_means ?? null;
+    if (work_item !== undefined) params['workItem'] = work_item;
+    if (pc !== undefined) params['pc'] = pc;
+    if (root !== undefined) params['root'] = root;
+    // The verified ptyId is the whole identity basis for this call — the
+    // handler resolves it to the owning workspace and refuses without it.
+    // Resolve identity FIRST: the walk that produces that ptyId is a side
+    // effect of the workspace lookup, so reading the getter cold (this tool
+    // called first on a fresh server) yields '' and the call is refused.
+    // The resolved workspace id is discarded on purpose — the handler
+    // derives the owner from the ptyId and rejects a caller-stated one.
+    if (deps.resolveWorkspaceId) {
       try {
-        const result = (await sendRpc('task.fanout.start' as RpcMethod, params)) as
-          | { ok: true; [k: string]: unknown }
-          | { ok: false; error: { code: string; message: string } }
-          | undefined;
-        // `ok: false` covers both a rejected request and a terminal outcome
-        // (denied / expired); both are things the caller must stop polling on,
-        // and `isError` is how it learns that. But the ENVELOPE goes back
-        // whole: collapsing it to `Error [code]: message` discarded `status`,
-        // `reason` and `idempotencyKey`, so an unattended caller could not tell
-        // "the user declined" from "the 30s prompt expired with nobody at the
-        // keyboard" from "this key already ran and its result aged out" — which
-        // is half of what the async contract exists to report.
-        // A warning is not a refusal — the fan-out IS running — but it names a
-        // condition that will break the loop it started (an unanswered decision
-        // on the owner workspace holds every worker report). A JSON key is
-        // skippable; a first line is not, so it is surfaced as its own content
-        // block ahead of the untouched envelope.
-        const warnings = readWarnings(result);
-        return {
-          content: [
-            ...warnings.map((w) => ({ type: 'text' as const, text: `WARNING: ${w}` })),
-            { type: 'text' as const, text: JSON.stringify(result ?? {}, null, 2) },
-          ],
-          ...(result && result.ok === false ? { isError: true as const } : {}),
-        };
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        return { content: [{ type: 'text' as const, text: `Error: ${message}` }], isError: true };
+        await deps.resolveWorkspaceId();
+      } catch {
+        // Unresolvable identity is the handler's refusal to make, with its
+        // own message. Fall through with whatever the getter has.
       }
-    },
-  );
+    }
+    const pty = resolveSenderPtyId();
+    if (pty) params['senderPtyId'] = pty;
+
+    try {
+      const result = (await sendRpc('task.fanout.start' as RpcMethod, params)) as
+        | { ok: true; [k: string]: unknown }
+        | { ok: false; error: { code: string; message: string } }
+        | undefined;
+      // `ok: false` covers both a rejected request and a terminal outcome
+      // (denied / expired); both are things the caller must stop polling on,
+      // and `isError` is how it learns that. But the ENVELOPE goes back
+      // whole: collapsing it to `Error [code]: message` discarded `status`,
+      // `reason` and `idempotencyKey`, so an unattended caller could not tell
+      // "the user declined" from "the 30s prompt expired with nobody at the
+      // keyboard" from "this key already ran and its result aged out" — which
+      // is half of what the async contract exists to report.
+      // A warning is not a refusal — the fan-out IS running — but it names a
+      // condition that will break the loop it started (an unanswered decision
+      // on the owner workspace holds every worker report). A JSON key is
+      // skippable; a first line is not, so it is surfaced as its own content
+      // block ahead of the untouched envelope.
+      const warnings = readWarnings(result);
+      return {
+        content: [
+          ...warnings.map((w) => ({ type: 'text' as const, text: `WARNING: ${w}` })),
+          { type: 'text' as const, text: JSON.stringify(result ?? {}, null, 2) },
+        ],
+        ...(result && result.ok === false ? { isError: true as const } : {}),
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return { content: [{ type: 'text' as const, text: `Error: ${message}` }], isError: true };
+    }
+  };
+  if (deps.bot) {
+    const shape: Partial<typeof FANOUT_START_SHAPE> & typeof FANOUT_BOT_SHAPE = { ...FANOUT_START_SHAPE, ...FANOUT_BOT_SHAPE };
+    for (const name of BOT_UNLISTED) delete shape[name];
+    server.registerTool('fanout_start', { description, inputSchema: z.looseObject(shape) }, (args) => start(args as FanOutStartArgs));
+  } else {
+    server.tool('fanout_start', description, deps.remotePc ? { ...FANOUT_START_SHAPE, ...FANOUT_REMOTE_SHAPE } : FANOUT_START_SHAPE, start);
+  }
 
   // Bringing back a task another PC ran: only where tasks on another PC can be started (a pane caller).
   if (!deps.remotePc) return;

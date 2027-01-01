@@ -35,7 +35,10 @@
                       "docs: add a note"
                     ],
                     "prompt": "Add one Markdown note to the repository.",
-                    "preset": "default"
+                    "preset": "default",
+                    "done_means": [
+                      "The task's file is committed"
+                    ]
                   }
                 }
               ]

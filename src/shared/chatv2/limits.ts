@@ -20,6 +20,10 @@ export const CHATV2_BLOCK_TEXT_BYTES = 32 * 1024;
 export const CHATV2_TOOL_DETAIL_BYTES = 8 * 1024;
 /** A tool preview's `output`. Overflow → `bodies` field `output`. */
 export const CHATV2_PREVIEW_OUTPUT_BYTES = 4 * 1024;
+/** A waiting approval's `request.text`. Overflow → `bodies` field `request`. */
+export const CHATV2_APPROVAL_REQUEST_BYTES = 8 * 1024;
+/** The longest whole request a person is asked about; a longer one is declined. What a view reads of one body. */
+export const CHATV2_APPROVAL_REQUEST_MAX_BYTES = 2 * 1024 * 1024;
 /** Subagent steps kept on a parent tool block (oldest dropped), and each step's caps (truncated, no body). */
 export const CHATV2_AGENT_STEPS_MAX = 40;
 export const CHATV2_AGENT_STEP_TEXT_BYTES = 512;

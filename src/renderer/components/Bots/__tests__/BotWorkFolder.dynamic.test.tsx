@@ -13,7 +13,6 @@ import { BotWorkFolder, KEPT_PAGE, putDrop, type BotWorkFolderPort } from '../Bo
 
 const BOT = 'bot-0000000a';
 const t = (key: string, vars?: Record<string, string | number>) => (vars ? `${key} ${Object.values(vars).join(' ')}` : key);
-const Row = ({ label, children }: { label: string; children: React.ReactNode }) => <div data-row={label}>{children}</div>;
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
@@ -41,28 +40,28 @@ function fakePort(view: Partial<Extract<BotWorkFolderView, { ok: true }>> = {}, 
 
 describe('BotWorkFolder', () => {
   it('shows nothing for a bot that keeps no files', async () => {
-    await act(async () => root.render(<BotWorkFolder botId={BOT} name="Desk" t={t} Row={Row} port={fakePort({ available: false })} />));
+    await act(async () => root.render(<BotWorkFolder botId={BOT} name="Desk" t={t} port={fakePort({ available: false })} />));
     expect(host.innerHTML).toBe('');
   });
 
   it('shows the path, or that there is none yet, and opens it', async () => {
     const port = fakePort();
-    await act(async () => root.render(<BotWorkFolder botId={BOT} name="Desk" t={t} Row={Row} port={port} />));
+    await act(async () => root.render(<BotWorkFolder botId={BOT} name="Desk" t={t} port={port} />));
     expect($('[data-bot-work-folder]')?.textContent).toContain('/h/wmux/bots/Desk');
     expect($('[data-bot-kept-files]')).toBeNull();
     await act(async () => $('[data-testid="bot-work-folder-open"]')!.click());
     expect(port.open).toHaveBeenCalledWith(BOT);
-    await act(async () => root.render(<BotWorkFolder key="none" botId={BOT} name="Desk" t={t} Row={Row} port={fakePort({ path: null })} />));
+    await act(async () => root.render(<BotWorkFolder key="none" botId={BOT} name="Desk" t={t} port={fakePort({ path: null })} />));
     expect($('[data-bot-work-folder]')?.textContent).toContain('bots.folder.none');
     // Where it will be, when main can say.
-    await act(async () => root.render(<BotWorkFolder key="next" botId={BOT} name="Desk" t={t} Row={Row} port={fakePort({ path: null }, { preview: async (n) => ({ ok: true, path: `~/wmux/bots/${n}` }) })} />));
+    await act(async () => root.render(<BotWorkFolder key="next" botId={BOT} name="Desk" t={t} port={fakePort({ path: null }, { preview: async (n) => ({ ok: true, path: `~/wmux/bots/${n}` }) })} />));
     expect($('[data-bot-work-folder]')?.textContent).toContain('~/wmux/bots/Desk');
   });
 
   it('says that the folder could not be read, and tries again', async () => {
     const read = vi.fn<BotWorkFolderPort['read']>(async () => ({ ok: true, available: true, path: '/h/wmux/bots/Desk', kept: [] }));
     read.mockRejectedValueOnce(new Error('EACCES')).mockResolvedValueOnce({ ok: false, error: 'no' });
-    await act(async () => root.render(<BotWorkFolder botId={BOT} name="Desk" t={t} Row={Row} port={fakePort({}, { read })} />));
+    await act(async () => root.render(<BotWorkFolder botId={BOT} name="Desk" t={t} port={fakePort({}, { read })} />));
     for (let i = 0; i < 2; i++) {
       expect($('[role="alert"]')?.textContent).toBe('bots.folder.unread');
       await act(async () => $('[data-testid="bot-work-folder-retry"]')!.click());
@@ -73,7 +72,7 @@ describe('BotWorkFolder', () => {
   it('lists kept versions a page at a time and puts one back; a refusal is said', async () => {
     const kept = Array.from({ length: KEPT_PAGE + 2 }, (_, i) => ({ id: `k${i}`, path: `f${i}.md`, size: 1, at: Date.now() }));
     const port = fakePort({ kept });
-    await act(async () => root.render(<BotWorkFolder botId={BOT} name="Desk" t={t} Row={Row} port={port} />));
+    await act(async () => root.render(<BotWorkFolder botId={BOT} name="Desk" t={t} port={port} />));
     expect(host.querySelectorAll('[data-bot-kept-file]')).toHaveLength(KEPT_PAGE);
     await act(async () => $('[data-testid="bot-kept-more"]')!.click());
     expect(host.querySelectorAll('[data-bot-kept-file]')).toHaveLength(KEPT_PAGE + 2);

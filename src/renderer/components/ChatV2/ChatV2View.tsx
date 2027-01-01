@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { useT } from '../../hooks/useT';
+import { getLocale } from '../../i18n';
 import { CHATV2_AGENT_CAPS, type ChatV2Agent, type ChatV2RunMode } from '../../../shared/chatv2/ipc';
 import { Composer, dequeueMessage, enqueueMessage, moveDraft, QueuedMessages, requeueToDraft, restoreToDraft, setDelivering, useDeliveringId, useDraft, useQueuedMessages } from './Composer';
 import { clientMessageId } from './controller';
@@ -143,7 +144,8 @@ export default function ChatV2View({ paneId, active, onTerminal, cwd }: {
   const shownKeys = useRef(new Set<string>());
 
   const rowCache = useRef<RowCache>(new WeakMap());
-  const rows = useMemo(() => (view ? transcriptRows(view.session, rowCache.current) : []), [view]);
+  const locale = getLocale();
+  const rows = useMemo(() => (view ? transcriptRows(view.session, rowCache.current) : []), [view, locale]);
   const knownKeys = useRef<Set<string> | null>(null);
   const entered = useRef(new Set<string>());
   const knownFor = useRef<string | undefined>(undefined);
@@ -391,8 +393,9 @@ export default function ChatV2View({ paneId, active, onTerminal, cwd }: {
   }
 
   const binding = view.binding;
-  // The oldest approval that waits is pinned over the composer (one at a time).
-  const pendingApproval = view.session.blocks.find((block) => block.approval && !block.approval.decided);
+  // The oldest approval that waits is pinned at the composer (one at a time).
+  const waitingApprovals = view.session.blocks.filter((block) => block.approval && !block.approval.decided);
+  const pendingApproval = waitingApprovals[0];
   const handedOff = binding.status === 'handed-off';
   // Handed off because a terminal agent in another pane took the conversation.
   const continuedIn = handedOff ? binding.continuedIn : undefined;
@@ -443,7 +446,6 @@ export default function ChatV2View({ paneId, active, onTerminal, cwd }: {
           </button>
         )}
         {error}
-        {pendingApproval && !handedOff && <PinnedApproval key={pendingApproval.approval!.requestId} block={pendingApproval} cwd={view.session.cwd} active={active} onAnswer={actions.answer} />}
         {handedOff ? (
           <div className="wmux-chatv2-notice wmux-chatv2-handed-off">
             <span>{continuedIn ? t(continuedInPane ? 'chat.continuedInPane' : 'chat.continuedInTerminal') : S.handedOff}</span>
@@ -459,6 +461,7 @@ export default function ChatV2View({ paneId, active, onTerminal, cwd }: {
         ) : (
           <>
           <QueuedMessages draftKey={draftKey} deliveringId={deliveringId} queuedLabel={t('chat.queued')} />
+          {pendingApproval && <PinnedApproval key={pendingApproval.approval!.requestId} block={pendingApproval} cwd={view.session.cwd} active={active} waiting={waitingApprovals.length} onAnswer={actions.answer} />}
           <Composer
             key={`${binding.chatSessionId}:${draftRev}`}
             paneId={paneId}

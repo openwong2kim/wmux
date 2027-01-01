@@ -2,8 +2,9 @@
 //
 // ─── Look around (shared/botLookAround.ts): its settings and suggestions ───
 //
-//   BotLookAroundRows  Bot settings › Work: the switch, how often, weekdays
-//                      only, what to look for, the last look, Look now.
+//   BotLookAroundRow   Bot settings › What it can do: the switch, and behind
+//                      Details, once it is on, how often, weekdays only, what
+//                      to look for, the last look and Look now.
 //   BotSuggestionChips above the bot's composer: what its looks suggested, a
 //                      chip each that drafts it into the message box, unsent.
 //   BotSuggestionsPanel  See all, in the panel beside the chat: why, link,
@@ -22,6 +23,7 @@ import Button from '../ui/Button';
 import { FOCUS_RING } from '../focusRing';
 import { IconWarning, IconX } from '../icons';
 import { RoundButton } from './BotsParts';
+import { SettingField, SettingRow } from './BotSettingsRow';
 import {
   LOOK_EVERY,
   LOOK_LIMITS,
@@ -130,40 +132,43 @@ export function useLookAround(botId: string | null, port: LookAroundPort = getLo
  *  messages by the same rule, lookPending.ts). Pure. */
 export const draftStillSuggested = sharesDraftWords;
 
-/** Bot settings › Work's Look around block (inside the page's 140px rows). */
-export function BotLookAroundRows({ botId, view, t, onChange, onLookNow, Row }: {
+/** Bot settings' Look around row. `error`: the last refusal. */
+export function BotLookAroundRow({ botId, view, error, t, onChange, onLookNow }: {
   botId: string;
   view: LookView;
+  error: string | null;
   t: T;
   onChange: (next: LookSettings) => void;
   onLookNow: () => void;
-  Row: (p: { label: string; htmlFor?: string; hint?: React.ReactNode; children: React.ReactNode; testId?: string }) => ReactElement;
 }): ReactElement {
   const s = view.settings;
   const off = view.unavailable !== null;
+  const every = `bot-look-every-${botId}`;
+  const focus = `bot-look-focus-${botId}`;
   return (
-    <>
-      <Row label={t('bots.look.label')} testId="look" hint={off ? t(`bots.look.unavailable.${view.unavailable}`) : t('bots.look.hint')}>
-        <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 text-[var(--text-main)]">{t('bots.look.switch')}</span>
-          {/* A bot that can no longer look can still be switched off. */}
-          <Switch checked={s.on} disabled={off && !s.on} aria-label={t('bots.look.switch')} data-testid="bot-look-switch" onCheckedChange={(on) => onChange({ ...s, on })} />
-        </div>
-      </Row>
+    <SettingRow
+      id="look"
+      name={t('bots.look.switch')}
+      line={off ? t(`bots.look.unavailable.${view.unavailable}`) : s.on ? `${t(`bots.look.everyOption.${s.every}`)} · ${t('bots.look.line')}` : t('bots.look.line')}
+      // A bot that can no longer look can still be switched off.
+      control={<Switch checked={s.on} disabled={off && !s.on} aria-label={t('bots.look.switch')} data-testid="bot-look-switch" onCheckedChange={(on) => onChange({ ...s, on })} />}
+      under={error && <p role="alert" data-bot-look-error className="text-[var(--accent-red)]">{error}</p>}
+    >
+      {!off && <p>{t('bots.look.hint')}</p>}
       {s.on && !off && (
         <>
-          <Row label={t('bots.look.every')} htmlFor={`bot-look-every-${botId}`} hint={t('bots.look.everyHint')}>
-            <Select id={`bot-look-every-${botId}`} data-testid="bot-look-every" value={s.every} onChange={(e) => onChange({ ...s, every: e.target.value as LookEvery })}>
+          <SettingField label={t('bots.look.every')} htmlFor={every} hint={t('bots.look.everyHint')}>
+            <Select id={every} data-testid="bot-look-every" value={s.every} onChange={(e) => onChange({ ...s, every: e.target.value as LookEvery })}>
               {LOOK_EVERY.map((k) => <option key={k} value={k}>{t(`bots.look.everyOption.${k}`)}</option>)}
             </Select>
-            <label className="mt-1.5 flex items-center gap-2 text-[12px] text-[var(--text-main)]">
+            <label className="flex items-center gap-2">
               <Checkbox checked={s.weekdaysOnly} data-testid="bot-look-weekdays" onCheckedChange={(v) => onChange({ ...s, weekdaysOnly: v })} />
               {t('bots.look.weekdays')}
             </label>
-          </Row>
-          <Row label={t('bots.look.focus')} htmlFor={`bot-look-focus-${botId}`} hint={t('bots.look.focusHint')}>
+          </SettingField>
+          <SettingField label={t('bots.look.focus')} htmlFor={focus} hint={t('bots.look.focusHint')}>
             <TextArea
-              id={`bot-look-focus-${botId}`}
+              id={focus}
               data-testid="bot-look-focus"
               rows={2}
               maxLength={LOOK_LIMITS.FOCUS_MAX}
@@ -171,10 +176,10 @@ export function BotLookAroundRows({ botId, view, t, onChange, onLookNow, Row }: 
               placeholder={t('bots.look.focusPlaceholder')}
               onBlur={(e) => { if (e.target.value !== (s.focus ?? '')) onChange({ ...s, focus: e.target.value }); }}
             />
-          </Row>
-          <Row label={t('bots.look.last')} testId="look-last">
+          </SettingField>
+          <SettingField label={t('bots.look.last')}>
             <div className="flex items-center gap-3">
-              <p data-bot-look-last className="m-0 min-w-0 flex-1 text-[12px] text-[var(--text-sub)]">
+              <p data-bot-look-last className="min-w-0 flex-1">
                 {view.running
                   ? t('bots.look.looking')
                   : view.lastRun
@@ -184,10 +189,10 @@ export function BotLookAroundRows({ botId, view, t, onChange, onLookNow, Row }: 
               </p>
               <Button size="sm" variant="secondary" data-testid="bot-look-now" disabled={view.running} onClick={onLookNow}>{t(view.running ? 'bots.look.lookingButton' : 'bots.look.now')}</Button>
             </div>
-          </Row>
+          </SettingField>
         </>
       )}
-    </>
+    </SettingRow>
   );
 }
 

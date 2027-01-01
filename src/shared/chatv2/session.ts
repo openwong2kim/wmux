@@ -173,6 +173,38 @@ export type TurnMetrics = {
   cacheHitPercent?: number;
 };
 
+/**
+ * Why an approval's `text` may not be all that runs. `loading`: the agent has
+ * not sent the change yet. `missing`: the request lacks a part it should have.
+ * `unknown-field`: it has a field this version does not know (written into the
+ * text where it can be). `may-carry-permissions`: the agent does not say
+ * whether the call also gets extra permissions or runs outside its sandbox.
+ * `too-long`: the content of a deleted file is left out, and the text gives
+ * its size instead.
+ */
+export type ApprovalIncomplete = "loading" | "missing" | "unknown-field" | "may-carry-permissions" | "too-long";
+
+/** What an approval asks, written out by the daemon from the agent's input. */
+export type ApprovalRequest = {
+  /** The tool's fixed name (`Bash`, `Shell`, `mcp__…`), never the agent's words. */
+  tool: string;
+  /**
+   * The whole request. On a block it is cut to CHATV2_APPROVAL_REQUEST_BYTES
+   * (`overflow.request`); `bodies` serves the rest while the request waits.
+   */
+  text: string;
+  /** False: `text` may not be all of it, even when it was not cut; `incomplete` says why. */
+  complete: boolean;
+  /** Never empty; present exactly when `complete` is false. */
+  incomplete?: ApprovalIncomplete[];
+  /** The call asks to run outside the agent's sandbox. */
+  unsandboxed?: true;
+  /** UTF-8 size of the whole text, whatever is left of it here. */
+  bytes: number;
+  /** Names this text, its flags and this card (hex sha256); `answer` gives it back. */
+  digest: string;
+};
+
 /** How a turn ended; set on the user block that opened it. */
 export type TurnOutcome = "completed" | "interrupted" | "failed" | "usage-limited";
 
@@ -218,13 +250,15 @@ export type Block = {
     /** Stamp of the `approval.requested` event; answerable from `requestedAt + CHATV2_ANSWER_ARM_MS`. */
     requestedAt: number;
     decided?: "allow" | "deny" | "cancelled";
+    /** What it asks; only while it waits. Absent from an older daemon. */
+    request?: ApprovalRequest;
   };
   /**
    * Fields a byte cap cut (limits.ts). The full value is served by `bodies`
    * for this block id: `text` (the block text), `detail` (tool detail),
-   * `output` (tool preview output).
+   * `output` (tool preview output), `request` (what a waiting approval asks).
    */
-  overflow?: { text?: true; detail?: true; output?: true };
+  overflow?: { text?: true; detail?: true; output?: true; request?: true };
   /** Inner activity of a delegated run. Present on Agent/Task tool blocks. */
   agentRun?: AgentRunMeta;
   taskList?: TaskListMeta;

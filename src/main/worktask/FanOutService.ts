@@ -436,6 +436,9 @@ export interface FanOutRequest {
   onDeferredLaunch?: (task: FanOutTaskResult, info: { remaining: number; outputBatchDir?: string }) => void;
   /** The fan-out preset the caller named, recorded on each task's ledger row. */
   preset?: string;
+  /** A bot's code tasks: when each counts as done, one list per title
+   *  (factory/doneMeans.ts). Recorded on each task's ledger row. */
+  criteria?: string[][];
   /**
    * Check every task out DETACHED at this commit instead of branching from
    * origin's default branch (the verify preset: a worker gates a PR head
@@ -1027,6 +1030,7 @@ export class FanOutService {
       ...(req.customAgents ? { customAgents: req.customAgents } : {}),
       ...(req.branches?.[k] ? { branch: req.branches[k] } : {}),
       ...(req.preset ? { preset: req.preset } : {}),
+      ...(req.criteria?.[k]?.length ? { criteria: req.criteria[k] } : {}),
       ...(req.checkout ? { checkout: { sha: req.checkout.sha } } : {}),
       ...(req.threadId ? { threadId: req.threadId } : {}),
       ...(req.handoffId ? { handoffId: req.handoffId } : {}),
@@ -1543,6 +1547,8 @@ export class FanOutService {
     onLaunchFailed?: (task: FanOutTaskResult) => void;
     /** See FanOutRequest.preset. */
     preset?: string;
+    /** This task's FanOutRequest.criteria. */
+    criteria?: string[];
     /** See FanOutRequest.checkout: the worktree is detached at this commit. */
     checkout?: { sha: string };
     /** See FanOutRequest.threadId. */
@@ -2236,7 +2242,7 @@ export class FanOutService {
                 ...(ctx.workflow ? { workflow: ctx.workflow } : {}),
                 ...(connectors.length > 0 ? { connectors: connectors.map((c) => c.name) } : {}),
                 ...(gatewayConnectors.length > 0 ? { gatewayConnectors } : {}),
-                ...(ctx.preset === 'research' ? { criteria: [...DEFAULT_RESEARCH_CRITERIA] } : {}),
+                ...(ctx.preset === 'research' ? { criteria: [...DEFAULT_RESEARCH_CRITERIA] } : ctx.criteria ? { criteria: ctx.criteria } : {}),
                 ...(nestedTree?.root ? { root: nestedTree.root } : {}),
                 ...(nestedTree?.ancestors?.length ? { ancestors: nestedTree.ancestors } : {}),
                 ...(rowDepth ? { depth: rowDepth } : {}),

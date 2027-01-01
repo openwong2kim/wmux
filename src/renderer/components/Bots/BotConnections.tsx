@@ -17,6 +17,7 @@ import type { ConnectorView } from '../../../shared/botConnector';
 import { ConnectionDialog } from '../Settings/ConnectionDialog';
 import { BotReachConfirm, tickNeedsConfirm } from './BotReachConfirm';
 import { InlineConfirm } from './InlineConfirm';
+import { SettingRow } from './BotSettingsRow';
 import { botEngineGatesTools } from '../../../shared/bot';
 import type { BotAppReads } from '../../../shared/botActivity';
 import type { BotRoutine } from '../../../shared/botRoutine';
@@ -80,7 +81,7 @@ function ReadsLine({ routines, last, t }: { routines: readonly BotRoutine[]; las
 }
 
 export function BotConnections({ row, t, port = getBotConnectorPort() }: { row: FactoryBotRow; t: T; port?: BotConnectorPort }): React.ReactElement | null {
-  const { connectors } = useBotConnectors(port);
+  const { connectors, loaded } = useBotConnectors(port);
   const bots = useFactoryBots(null);
   const [adding, setAdding] = useState(false);
   // The tick waiting on the reach confirm, by connection id: the confirm
@@ -169,57 +170,59 @@ export function BotConnections({ row, t, port = getBotConnectorPort() }: { row: 
     else setRefused(res.message ?? t('botReach.refused'));
   };
   return (
-    <div className="flex flex-col gap-2 text-[12px]" data-bots-profile-connections>
-      <p className="text-[var(--text-muted)]">{t('botsPage.profile.connectionsEmpty')}</p>
-      <ul className="flex flex-col gap-1.5">
-        {list.map(({ c, source, on }) => (
-          <li key={c.id} data-bot-connection={c.name} className="flex flex-col gap-0.5">
-            <div className="flex items-center gap-2">
-              <Checkbox
-                checked={on}
-                aria-label={t('botsPage.profile.connectionOnForBot', { name: c.name })}
-                data-testid={`bot-connection-on-${c.name}`}
-                onCheckedChange={(v) => tick(c, source, v)}
-              />
-              <span className={`min-w-0 flex-1 truncate ${on ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)]'}`}>
-                {c.name}
-                {c.purpose && <span className="text-[var(--text-muted)]">{` · ${c.purpose}`}</span>}
-                {source === 'all' && <span className="text-[var(--text-muted)]">{` · ${t('botsPage.profile.connectionAllBots')}`}</span>}
-              </span>
-            </div>
-            {on && appOf(c) && reads.has(c.id) && <div className="pl-6"><ReadsLine routines={readBy(c).filter(comesBack)} last={reads.get(c.id)} t={t} /></div>}
-            {on && taking?.id === c.id && (
-              <InlineConfirm
-                testId="bot-connection-off"
-                tone="primary"
-                busy={taking.busy === true}
-                text={[taking.refused, loses(c) ?? t('botsPage.profile.readsOffUnknown', { app: c.name })].filter(Boolean).join(' ')}
-                confirmLabel={t('botsPage.profile.readsOffConfirm')}
-                cancelLabel={t('common.cancel')}
-                onCancel={() => setTaking(null)}
-                onConfirm={() => void take(c, source)}
-              />
-            )}
-          </li>
-        ))}
-      </ul>
-      <div>
-        <Button size="sm" variant="secondary" data-testid="bot-connection-add" onClick={() => setAdding(true)}>{t('settings.factory.connections.add')}</Button>
+    <SettingRow id="apps" name={t('botsPage.settings.apps')} value={loaded ? list.filter((x) => x.on).map((x) => x.c.name).join(', ') || t('botsPage.settings.none') : undefined}>
+      <div className="flex flex-col gap-3 text-[12px]" data-bots-profile-connections>
+        <p className="text-[var(--text-muted)]">{t('botsPage.profile.connectionsEmpty')}</p>
+        <ul className="flex flex-col gap-1.5">
+          {list.map(({ c, source, on }) => (
+            <li key={c.id} data-bot-connection={c.name} className="flex flex-col gap-0.5">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  checked={on}
+                  aria-label={t('botsPage.profile.connectionOnForBot', { name: c.name })}
+                  data-testid={`bot-connection-on-${c.name}`}
+                  onCheckedChange={(v) => tick(c, source, v)}
+                />
+                <span className={`min-w-0 flex-1 truncate ${on ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)]'}`}>
+                  {c.name}
+                  {c.purpose && <span className="text-[var(--text-muted)]">{` · ${c.purpose}`}</span>}
+                  {source === 'all' && <span className="text-[var(--text-muted)]">{` · ${t('botsPage.profile.connectionAllBots')}`}</span>}
+                </span>
+              </div>
+              {on && appOf(c) && reads.has(c.id) && <div className="pl-6"><ReadsLine routines={readBy(c).filter(comesBack)} last={reads.get(c.id)} t={t} /></div>}
+              {on && taking?.id === c.id && (
+                <InlineConfirm
+                  testId="bot-connection-off"
+                  tone="primary"
+                  busy={taking.busy === true}
+                  text={[taking.refused, loses(c) ?? t('botsPage.profile.readsOffUnknown', { app: c.name })].filter(Boolean).join(' ')}
+                  confirmLabel={t('botsPage.profile.readsOffConfirm')}
+                  cancelLabel={t('common.cancel')}
+                  onCancel={() => setTaking(null)}
+                  onConfirm={() => void take(c, source)}
+                />
+              )}
+            </li>
+          ))}
+        </ul>
+        <div>
+          <Button size="sm" variant="secondary" data-testid="bot-connection-add" onClick={() => setAdding(true)}>{t('settings.factory.connections.add')}</Button>
+        </div>
+        {adding && <ConnectionDialog t={t} bots={bots} presetBotId={botId} onClose={() => setAdding(false)} port={port} />}
+        {current && (
+          <BotReachConfirm
+            t={t}
+            connector={current}
+            connectionName={current.name}
+            botName={row.bot.name}
+            refused={refused}
+            onCancel={() => ask(null)}
+            onConfirm={() => void confirm()}
+            onEdit={() => { setEditingId(current.id); ask(null); }}
+          />
+        )}
+        {edited && <ConnectionDialog t={t} bots={bots} editing={edited} onClose={() => setEditingId(null)} port={port} />}
       </div>
-      {adding && <ConnectionDialog t={t} bots={bots} presetBotId={botId} onClose={() => setAdding(false)} port={port} />}
-      {current && (
-        <BotReachConfirm
-          t={t}
-          connector={current}
-          connectionName={current.name}
-          botName={row.bot.name}
-          refused={refused}
-          onCancel={() => ask(null)}
-          onConfirm={() => void confirm()}
-          onEdit={() => { setEditingId(current.id); ask(null); }}
-        />
-      )}
-      {edited && <ConnectionDialog t={t} bots={bots} editing={edited} onClose={() => setEditingId(null)} port={port} />}
-    </div>
+    </SettingRow>
   );
 }

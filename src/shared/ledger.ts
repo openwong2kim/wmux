@@ -366,10 +366,11 @@ export interface LedgerDispatch {
   gatewayConnectors?: string[];
   /** A bot's browser task: what it browses with. Written by main at dispatch. */
   browser?: LedgerDispatchBrowser;
-  /** Completion criteria for a research task, set only by main at dispatch
-   *  (never by a worker): what the worker's evidence should show. A task's
-   *  no-changes skip is known only after its run, so such a task has none;
-   *  its evidence is graded the same way (TaskLedger.update). */
+  /** When a bot's task counts as done, set only by main at dispatch (never by
+   *  a worker). A research task: what its evidence should show. A code task:
+   *  the bot's done_means, or its preset's own lines (factory/doneMeans.ts);
+   *  its worker's report answers them, and nothing is graded by them. Absent
+   *  on a verify task and on code tasks from before they had any. */
   criteria?: string[];
   /** Written by the WorkTask reconciler for a task it mirrored with no row,
    *  from the task's lineage stamp: only `origin` is known. The fan-out's own
