@@ -3,17 +3,20 @@
 // › Bots row editor held is on it and saves through the same call (one
 // bot.update patch, then setAvatar, then the commands switch) with one Save;
 // a My Hermes bot's page leaves out what does not apply and says what it can
-// really do; and leaving with unsaved changes asks first.
+// really do; leaving with unsaved changes asks first; every row opens; and
+// what the owner must know (costs, limits, what leaves this computer, what
+// cannot be undone, who else may ask) shows without opening one.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useStore } from '../../../stores';
 import { en } from '../../../i18n/locales/en';
-import { DEFAULT_BOT_BUDGETS, myHermesEngine, type BotProfile } from '../../../../shared/bot';
+import { DEFAULT_BOT_BUDGETS, myHermesEngine, type BotProfile, type BotStatus } from '../../../../shared/bot';
 import type { BotCommandReadResult } from '../../../../shared/botCommand';
 import type { FactoryBotRow } from '../../Room/factoryPorts';
 import { setBotCommandPort, type BotCommandPort } from '../BotCommands';
-import { BotSettingsPage, botSettingsSections, type BotSettingsPort } from '../BotSettingsPage';
+import { BotSettingsPage, type BotSettingsPort } from '../BotSettingsPage';
+import { SettingRow } from '../BotSettingsRow';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -58,6 +61,11 @@ afterEach(() => {
 
 const q = <E extends Element = HTMLElement>(sel: string) => host.querySelector(sel) as E | null;
 
+const toggle = (id: string) => q<HTMLButtonElement>(`[data-row-toggle="${id}"]`)!;
+const isOpen = (id: string) => toggle(id).getAttribute('aria-expanded') === 'true';
+const value = (id: string) => q(`[data-bot-settings-row="${id}"] [data-row-value]`)?.textContent;
+const rows = () => [...host.querySelectorAll<HTMLElement>('[data-bot-settings-row]')].map((r) => r.dataset.botSettingsRow);
+
 async function type(sel: string, value: string): Promise<void> {
   const el = q<HTMLInputElement | HTMLTextAreaElement>(sel)!;
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -75,7 +83,7 @@ async function choose(sel: string, value: string): Promise<void> {
   });
 }
 
-async function mount(r: FactoryBotRow, port: BotSettingsPort, extra: { onBack?: () => void; onDirtyChange?: (d: boolean) => void } = {}): Promise<void> {
+async function mount(r: FactoryBotRow, port: BotSettingsPort, extra: { onBack?: () => void; onDirtyChange?: (d: boolean) => void; openAt?: { section?: 'memory' | 'workers'; nonce: number }; readOnly?: boolean } = {}): Promise<void> {
   await act(async () => root.render(
     <BotSettingsPage
       row={r}
@@ -87,6 +95,8 @@ async function mount(r: FactoryBotRow, port: BotSettingsPort, extra: { onBack?: 
       onBack={extra.onBack ?? (() => undefined)}
       onDirtyChange={extra.onDirtyChange ?? (() => undefined)}
       leaveAsk={null}
+      openAt={extra.openAt}
+      readOnly={extra.readOnly}
       pickFolder={async () => '/src/app-2'}
     />,
   ));
@@ -121,28 +131,28 @@ describe('BotSettingsPage', () => {
     };
     await mount(row(), port);
 
-    // The sections, in the nav and on the page.
-    expect([...host.querySelectorAll('[data-bot-settings-nav]')].map((b) => b.textContent)).toEqual(
-      ['Basics', 'Engine', 'Work', 'Limits', 'Connections', 'Memory & skills', 'What it can do', 'Stop or remove'],
-    );
+    expect([...host.querySelectorAll('h3')].map((b) => b.textContent)).toEqual(['What it can do', 'Connections', 'Memory and routines', 'Basics', 'More']);
     // Read-only facts: workspace, engine, what wakes it in words.
     expect(q('[data-bot-settings-workspace]')?.textContent).toBe('App');
     expect(q('[data-bots-profile-engine]')).not.toBeNull();
     expect(q('[data-bot-settings-wakes]')?.textContent).toBe('Your messages and other bots\' handoffs · pull requests in its repository · CI results');
-    // The status strip: state, today's turns and the one Pause.
+    // On top: state and today's turns.
     expect(q('[data-bots-profile-state]')?.textContent).toBe('On · Idle');
-    expect(q('.wmux-bot-settings-strip')?.textContent).toContain(`Today: ${DEFAULT_BOT_BUDGETS.lead.maxTurnsPerDay - 190} of ${DEFAULT_BOT_BUDGETS.lead.maxTurnsPerDay} turns`);
+    expect(q('.wmux-bot-settings-who')?.textContent).toContain(`Today: ${DEFAULT_BOT_BUDGETS.lead.maxTurnsPerDay - 190} of ${DEFAULT_BOT_BUDGETS.lead.maxTurnsPerDay} turns`);
     expect(q('[data-bots-today-line="workerTime"]')).not.toBeNull();
-    // Stop or remove.
     expect(q('[data-testid="bots-new-conversation"]')).not.toBeNull();
     expect(q('[data-testid="bots-stop-bot"]')).not.toBeNull();
     expect(q('[data-testid="bots-delete-bot"]')).not.toBeNull();
 
     const save = () => q<HTMLButtonElement>('[data-testid="bot-settings-save"]')!;
     expect(save().disabled).toBe(true);
-    expect(q('[data-bot-settings-foot]')?.textContent).toContain('Changes apply from the bot\'s next turn.');
+    // The footer shows once there is something to save.
+    const foot = () => q('[data-bot-settings-foot]')!;
+    expect(foot().hidden).toBe(true);
 
     await type('[data-testid="bot-settings-name"]', 'Builder');
+    expect(foot().hidden).toBe(false);
+    expect(foot().textContent).toContain('Changes apply from the bot\'s next turn.');
     await act(async () => q<HTMLButtonElement>('[data-testid="factory-picture-choose"]')!.click());
     await type('[data-testid="bots-profile-job-input"]', 'Fix bugs.');
     await act(async () => q<HTMLButtonElement>('[data-testid="bots-profile-repo-change"]')!.click());
@@ -162,6 +172,11 @@ describe('BotSettingsPage', () => {
     expect(commands.setEnabled).not.toHaveBeenCalled();
     expect(save().disabled).toBe(false);
 
+    // A closed row says what is typed, not what is saved.
+    expect(value('limits')).toBe('50 turns a day');
+    expect(value('workers')).toBe('Codex');
+
+    save().focus();
     await act(async () => save().click());
     expect(update).toHaveBeenCalledTimes(1);
     expect(update).toHaveBeenCalledWith(ID, {
@@ -176,6 +191,9 @@ describe('BotSettingsPage', () => {
     expect(setAvatar).toHaveBeenCalledWith(ID, PNG);
     expect(commands.setEnabled).toHaveBeenCalledWith({ botId: ID, enabled: false });
     expect(save().disabled).toBe(true);
+    // The focus it held stays on the page when the footer goes.
+    expect(foot().hidden).toBe(true);
+    expect(document.activeElement).toBe(q('[data-bots-profile]'));
   });
 
   it('a Hermes bot has words for its web use, and one from before one button for marking it, confirmed in place', async () => {
@@ -207,6 +225,9 @@ describe('BotSettingsPage', () => {
     await act(async () => q<HTMLButtonElement>('[data-testid="bot-settings-save"]')!.click());
     expect(update).not.toHaveBeenCalled();
     expect(q('[data-bot-settings-foot] [role="alert"]')?.textContent).toMatch(/is not a model id/);
+    // The refused field is shown, whatever row it stands in.
+    expect(isOpen('engine')).toBe(true);
+    expect(document.activeElement).toBe(toggle('engine'));
     await type('[data-testid="bots-profile-brain"] input[role="combobox"]', 'haiku');
     await type('[data-testid="bot-settings-perDay"]', '10');
     await act(async () => q<HTMLButtonElement>('[data-testid="bot-settings-save"]')!.click());
@@ -237,15 +258,13 @@ describe('BotSettingsPage', () => {
     expect(update).toHaveBeenCalledWith(ID, { enabled: true });
   });
 
-  it('the status strip reads as one state, and Pause is only in the strip', async () => {
+  it('the top reads as one state, with the one Pause or Resume', async () => {
     const r = row();
     await mount(r, { update: vi.fn(async () => ({ ok: true })), act: vi.fn(async () => ({ ok: true })) });
     expect(host.querySelectorAll('[data-testid="bots-pause-bot"]')).toHaveLength(1);
-    expect(q('[data-bot-settings-section="remove"] [data-testid="bots-pause-bot"]')).toBeNull();
-    expect(q('[data-bot-settings-nav="remove"]')?.textContent).toBe('Stop or remove');
     await mount(row({ parked: { reason: 'human', at: 1 } }), { act: vi.fn(async () => ({ ok: true })) });
     expect(q('[data-bots-profile-state]')?.textContent).toBe('Paused by you');
-    expect(q('.wmux-bot-settings-strip')?.textContent).not.toMatch(/On ·|Parked/);
+    expect(q('.wmux-bot-settings-who')?.textContent).not.toMatch(/On ·|Parked/);
     expect(q('[data-testid="bots-resume-bot"]')).not.toBeNull();
     await mount(row({ parked: { reason: 'error', at: 1 } }), { act: vi.fn(async () => ({ ok: true })) });
     expect(q('[data-bots-profile-state]')?.textContent).toBe('Parked');
@@ -254,28 +273,35 @@ describe('BotSettingsPage', () => {
     expect(q('[data-bots-profile-state]')?.textContent).toBe('Off');
   });
 
-  it('a My Hermes bot leaves out Work and Connections and lists only what it can really do', async () => {
+  it('a My Hermes bot leaves out workers, connections and routines and lists only what it can really do', async () => {
     const mine = row({ engine: myHermesEngine(), template: 'custom', job: undefined });
-    expect(botSettingsSections(mine)).toEqual(['basics', 'engine', 'limits', 'memory', 'canDo', 'remove']);
     await mount(mine, { update: vi.fn(async () => ({ ok: true })), workerAgents: vi.fn(async () => []) });
-    expect(q('[data-bot-settings-section="work"]')).toBeNull();
-    expect(q('[data-bot-settings-section="connections"]')).toBeNull();
+    expect(rows()).toEqual(['all', 'repo', 'name', 'job', 'engine', 'limits', 'handed', 'workspace']);
     expect(q('[data-testid="bots-profile-workers-engine"]')).toBeNull();
-    expect(q('[data-bot-settings-nav="work"]')).toBeNull();
     // Its engine's readiness stays in Engine; its model is its Hermes's.
-    expect(q('[data-bot-settings-section="engine"] [data-bots-profile-engine]')).not.toBeNull();
+    expect(q('[data-bot-settings-row="engine"] [data-bots-profile-engine]')).not.toBeNull();
     expect(q('[data-testid="bots-profile-brain-value"]')?.textContent).toBe(en['botsPage.models.myHermesModel']);
     const canDo = [...host.querySelectorAll('[data-can-do]')].map((el) => el.textContent);
     expect(canDo).toEqual([en['botsPage.canDo.myHermesTalk'], en['botsPage.canDo.myHermesTools']]);
     expect(canDo).not.toContain(en['botsPage.canDo.fanout']);
     expect(q('[data-cannot-do]')?.textContent).toBe(en['botsPage.canDo.myHermesCannot']);
-    // It can still be handed panes: their row sits under What it can do.
-    expect(q('[data-bot-settings-section="canDo"] [data-bot-settings-row="handed"]')).not.toBeNull();
+    // It can still be handed panes.
+    expect(q('[data-bot-handed-none]')).not.toBeNull();
     // No worker figures anywhere: it starts no wmux workers.
-    expect(q('.wmux-bot-settings-strip')?.textContent).not.toMatch(/Worker/);
+    expect(q('.wmux-bot-settings-who')?.textContent).not.toMatch(/Worker/);
     expect(q('[data-bots-today-line="workerTime"]')).toBeNull();
     expect(q('[data-bots-today-line="workers"]')).toBeNull();
     expect(q('[data-testid="bot-settings-workers"]')).toBeNull();
+  });
+
+  it('an engine error stands on top with its Fix, which is off while the bots are', async () => {
+    const r = row({ parked: { reason: 'error', at: 1 } });
+    r.status = { ...r.status!, presence: 'parked', lastError: { message: 'x', at: 1, code: 'not_installed' } } as BotStatus;
+    const fix = () => q<HTMLButtonElement>('[data-bots-engine-error-fix]')!;
+    await mount(r, { update: vi.fn(async () => ({ ok: true })), act: vi.fn(async () => ({ ok: true })) });
+    expect([fix().disabled, fix().closest('[hidden]')]).toEqual([false, null]);
+    await mount(r, {}, { readOnly: true });
+    expect(fix().disabled).toBe(true);
   });
 
   it('the bots off: nothing edits, Delete bot stays', async () => {
@@ -286,6 +312,100 @@ describe('BotSettingsPage', () => {
     expect(q<HTMLFieldSetElement>('fieldset')!.disabled).toBe(true);
     expect(q('[data-bot-settings-foot]')).toBeNull();
     expect(q<HTMLButtonElement>('[data-testid="bots-delete-bot"]')!.disabled).toBe(false);
+  });
+});
+
+describe('its rows', () => {
+  const update = async () => ({ ok: true });
+
+  it('every row opens and closes by its own button, also while the bots are off, and only its fields are locked', async () => {
+    setBotCommandPort(commandPort(true));
+    await mount(row(), { update, workerAgents: async () => [], remove: update }, { readOnly: true });
+    await act(async () => q<HTMLButtonElement>('[data-bot-settings-advanced]')!.click());
+    const toggles = [...host.querySelectorAll<HTMLButtonElement>('[data-row-toggle]')];
+    expect(toggles.map((b) => b.dataset.rowToggle)).toEqual(['web', 'askers', 'all', 'repo', 'name', 'job', 'engine', 'limits', 'workers', 'wakes', 'command-history']);
+    for (const b of toggles) {
+      const body = document.getElementById(b.getAttribute('aria-controls')!)!;
+      expect([body.hidden, b.getAttribute('aria-expanded'), b.matches(':disabled')], b.dataset.rowToggle).toEqual([true, 'false', false]);
+      await act(async () => b.click());
+      expect([body.hidden, b.getAttribute('aria-expanded')], b.dataset.rowToggle).toEqual([false, 'true']);
+      expect([...body.querySelectorAll('input, select, textarea, [role="switch"]')].every((f) => f.matches(':disabled')), b.dataset.rowToggle).toBe(true);
+      await act(async () => b.click());
+      expect(body.hidden, b.dataset.rowToggle).toBe(true);
+    }
+  });
+
+  it('what the owner must know shows without opening a row', async () => {
+    setBotCommandPort(commandPort(true));
+    const r = row({ web: true });
+    r.status = { ...r.status!, usage: { turnsHour: null, turnsDay: 10, workerHoursDay: 0, workersRunning: 0, costUsdDay: 0.5, costUsdTotal: 2.25 } as BotStatus['usage'] };
+    await mount(r, { update, remove: update });
+    const shows = (id: string) => {
+      const line = q(`[data-bot-settings-row="${id}"] [data-row-line]`);
+      expect(line?.closest('[hidden]') ?? null, id).toBeNull();
+      return line?.textContent;
+    };
+    // What leaves this computer, on whose cost, and the limit.
+    expect(shows('web')).toBe('Searches leave this computer. Up to 100 a day, on your Claude plan or API key.');
+    expect(shows('commands')).toBe('Only in its work folder, with no network, in turns you start.');
+    // This bot's triggers ask for no trusted author: anyone wakes it.
+    expect(shows('askers')).toMatch(/^Anyone who opens an issue or pull request/);
+    expect(shows('limits')).toBe('Used today: 10 · ≈ $0.50 at API prices');
+    // What Stop does more than the Pause on top.
+    expect(q('[data-stop-line]')?.textContent).toBe('Ends its turn and its workers now. Pause lets them finish.');
+    // What cannot be undone stands beside its button.
+    expect(q('[data-bots-delete-bot]')?.parentElement?.textContent).toContain('This cannot be undone.');
+  });
+
+  it('a row with nothing to open has no button for it', async () => {
+    const none: boolean = Date.now() < 0;
+    await act(async () => root.render(<SettingRow id="x" name="Look around" line="Only a bot on Claude can.">{none && <p>a</p>}{none && <p>b</p>}</SettingRow>));
+    expect(q('[data-row-toggle]')).toBeNull();
+    expect(q('[data-row-body]')).toBeNull();
+  });
+
+  it('says who may ask it, by its mode', async () => {
+    const gated = [{ kind: 'pr.opened', filter: { authorTrusted: true } }] as BotProfile['triggers'];
+    const line = () => q('[data-bot-settings-row="askers"] [data-row-line]')?.textContent;
+    const g = (identity: string, repoKey = 'github.com/acme/app') => ({ identity, repoKey, at: 1 });
+    await mount(row({ triggers: gated }), { update });
+    expect(line()).toBe('You, trusted authors (…) and people you listed (0). Your other bots can hand it work.');
+    // A grant for another repository matches nothing.
+    await mount(row({ askers: { mode: 'these', people: [g('github.com/bob'), g('github.com/eve', 'github.com/acme/old')] } }), { update });
+    expect(line()).toBe('You and people you listed (1). Your other bots can hand it work.');
+    await mount(row({ askers: { mode: 'only-me' } }), { update });
+    expect(line()).toBe('On its repository, only you. Your other bots can hand it work.');
+    await mount(row({ repo: undefined }), { update });
+    expect(line()).toBe('You, and your other bots can hand it work.');
+  });
+
+  it('a link to a row under Advanced opens both and focuses it, once', async () => {
+    await mount(row(), { update, workerAgents: async () => [] }, { openAt: { section: 'workers', nonce: 7 } });
+    expect(isOpen('workers')).toBe(true);
+    expect(toggle('workers').closest('[hidden]')).toBeNull();
+    expect(document.activeElement).toBe(toggle('workers'));
+    await act(async () => toggle('workers').click());
+    expect(isOpen('workers')).toBe(false);
+  });
+
+  it('a link to the memory opens it when it is read', async () => {
+    let answer: (v: unknown) => void = () => undefined;
+    const store = (target: string) => ({ target, entries: target === 'memory' ? ['likes tea'] : [], used: 9, limit: 2200 });
+    vi.stubGlobal('electronAPI', { factory: { memory: { read: () => new Promise((done) => { answer = done; }), remove: vi.fn(), clear: vi.fn() } } });
+    vi.resetModules();
+    try {
+      const fresh = await import('../BotSettingsPage');
+      await act(async () => root.render(
+        <fresh.BotSettingsPage row={row()} workers={[]} workspaceName="App" t={t} port={{ update }} stopPort={{}} openAt={{ section: 'memory', nonce: 1 }} onBack={() => undefined} onDirtyChange={() => undefined} leaveAsk={null} />,
+      ));
+      expect(q('[data-bot-settings-row="memory"]')).toBeNull();
+      await act(async () => answer({ ok: true, memory: store('memory'), user: store('user') }));
+      expect(isOpen('memory')).toBe(true);
+      expect(value('memory')).toBe('1');
+      expect(document.activeElement).toBe(toggle('memory'));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

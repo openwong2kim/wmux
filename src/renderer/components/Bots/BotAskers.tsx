@@ -16,6 +16,7 @@ import { useState } from 'react';
 import type { BotProfile } from '../../../shared/bot';
 import { botEngineGatesTools, isOwnHermesEngine } from '../../../shared/bot';
 import type { BotAskerMode, BotAskers as BotAskersValue } from '../../../shared/botAskers';
+import { wakesOnUntrustedAuthors } from '../../../shared/botPackage';
 import { normalizeRepoKey } from '../../../shared/repoKey';
 import type { HandleState } from '../../../shared/githubMention';
 import Button from '../ui/Button';
@@ -33,6 +34,16 @@ export function askersEngineLimit(bot: Pick<BotProfile, 'engine' | 'name'>, t: T
   if (isOwnHermesEngine(bot.engine)) return t('botsPage.askers.engineHermes', { bot: bot.name });
   if (!botEngineGatesTools(bot.engine)) return t('botsPage.askers.engineNoGate', { bot: bot.name });
   return null;
+}
+
+/** Who may give the bot work, in one line. Without a trusted author's mark on
+ *  its triggers the default mode wakes it for anyone (shared/botPackage.ts). */
+export function askersLine(bot: BotProfile, value: BotAskersValue, trusted: readonly string[] | null, t: T): string {
+  const repo = normalizeRepoKey(bot.repo?.repoKey);
+  if (!repo) return t('botsPage.askers.line.noRepo');
+  if (value.mode === 'everyone-trusted' && wakesOnUntrustedAuthors(bot.triggers)) return t('botsPage.askers.line.anyone');
+  const people = activeGrants(value).filter((g) => g.repoKey === repo).length;
+  return t(`botsPage.askers.line.${value.mode}`, { authors: trusted?.length ?? '…', people });
 }
 
 export function BotAskers({ bot, value, onChange, trusted, t, handle, now = Date.now }: {

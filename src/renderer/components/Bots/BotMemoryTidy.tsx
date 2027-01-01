@@ -4,8 +4,8 @@
 //
 // The tidy-up (shared/botMemoryTidy.ts) merges a bot's repeated notes and
 // drops duplicates at night, applied first and reviewed after. Two views:
-//   MemoryUpkeep   the Memory & skills row: the switch, when it last tidied
-//                  (with Review), and Tidy now.
+//   MemoryUpkeep   its settings row: the switch, and behind Details when it
+//                  last tidied (with Review) and Tidy now.
 //   TidyReview     a dialog of the last run, each change shown whole, before
 //                  and after; Undo puts it back, Done closes. Focus starts on
 //                  Done, so Undo is never one key away.
@@ -15,6 +15,7 @@ import type { ReactElement } from 'react';
 import Dialog, { DialogBody, DialogFooter, DialogHeader } from '../ui/Dialog';
 import Button from '../ui/Button';
 import Switch from '../ui/Switch';
+import { SettingRow } from './BotSettingsRow';
 import { getFactoryBotPort } from '../Room/factoryPorts';
 import type { TidyReadResult, TidyRow, TidySetEnabledRequest, TidySimpleResult, TidyStatus, TidyUndoRequest, TidyUndoResult } from '../../../shared/botMemoryTidy';
 
@@ -79,7 +80,7 @@ function clock(at: number): string {
   return new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
-/** The Memory & skills row. */
+/** The Memory and routines row. */
 export function MemoryUpkeep({ botId, t, port: p = getBotMemoryTidyPort() }: { botId: string; t: T; port?: BotMemoryTidyPort }): ReactElement | null {
   const { status } = useTidyStatus(botId, p);
   // The run the review opened on, kept while it is open: an Undo (or a new
@@ -96,10 +97,12 @@ export function MemoryUpkeep({ botId, t, port: p = getBotMemoryTidyPort() }: { b
   };
   const running = status.running || tidying;
   return (
-    <div className="flex items-baseline gap-3 py-1 text-[12px]" data-bots-profile-memory-upkeep>
-      <span className="w-[112px] shrink-0 text-[var(--text-muted)]">{t('bots.memoryTidy.label')}</span>
-      <div className="min-w-0 flex-1 space-y-1">
-        <label className="flex items-center gap-2 text-[var(--text-main)]">
+    <>
+      <SettingRow
+        id="memory-tidy"
+        name={t('bots.memoryTidy.switch')}
+        line={t(status.autoOff ? 'bots.memoryTidy.autoOff' : 'bots.memoryTidy.line')}
+        control={(
           <Switch
             checked={status.enabled}
             aria-label={t('bots.memoryTidy.switch')}
@@ -107,9 +110,10 @@ export function MemoryUpkeep({ botId, t, port: p = getBotMemoryTidyPort() }: { b
             disabled={saving}
             onCheckedChange={(v) => act(() => p.setEnabled({ botId, enabled: v }), setSaving)}
           />
-          <span>{t('bots.memoryTidy.switch')}</span>
-        </label>
-        <p className="m-0 text-[11px] text-[var(--text-muted)]">{status.autoOff ? t('bots.memoryTidy.autoOff') : t('bots.memoryTidy.hint')}</p>
+        )}
+        under={error && <p role="alert">{error}</p>}
+      >
+        <p>{t('bots.memoryTidy.hint')}</p>
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
           {status.row && (
             <>
@@ -122,10 +126,9 @@ export function MemoryUpkeep({ botId, t, port: p = getBotMemoryTidyPort() }: { b
             {running ? t('bots.memoryTidy.running') : t('bots.memoryTidy.now')}
           </Button>
         </div>
-        {error && <p role="alert" className="m-0 text-[11px] text-[var(--text-sub)]">{error}</p>}
-      </div>
+      </SettingRow>
       {reviewRow && <TidyReview botId={botId} row={reviewRow} t={t} port={p} onClose={() => setReviewRow(null)} />}
-    </div>
+    </>
   );
 }
 
