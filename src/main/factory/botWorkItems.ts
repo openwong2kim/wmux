@@ -298,28 +298,28 @@ export function itemOfTask(file: WorkItemsFile | null, taskId: string): WorkItem
   return file?.items.find((i) => isOpenWorkItemStatus(i.status) && i.links.some((l) => l.kind === 'task' && l.id === taskId)) ?? null;
 }
 
-/** Main asked the owner about a stopped task (gateStop.ts): its item waits for
- *  them on that question. Whether an item was moved. */
-export async function waitOnStopQuestion(store: BotWorkItemStore, botId: string, taskId: string, askId: string): Promise<boolean> {
+/** Main asked the owner about a stopped task (gateStop.ts): its item, if it has
+ *  one, waits for them on that question. Link and status are one write, so an
+ *  item with the link is left as it is. Throws when nothing could be written. */
+export async function waitOnStopQuestion(store: BotWorkItemStore, botId: string, taskId: string, askId: string): Promise<void> {
   const r = await store.mutate(botId, 'system', (file, now): { ok: boolean } => {
     const item = itemOfTask(file, taskId);
     if (!item) return { ok: false };
-    if (!item.links.some((l) => l.kind === 'ask' && l.id === askId)) {
-      // Full: a link is kept for a question (taskItemRefusal), so an older
-      // question holds it and gives way.
-      if (item.links.length >= WORK_ITEM_LIMITS.links) {
-        const old = item.links.findIndex((l) => l.kind === 'ask');
-        if (old < 0) return { ok: false };
-        item.links.splice(old, 1);
-      }
-      item.links.push({ kind: 'ask', id: askId });
+    if (item.links.some((l) => l.kind === 'ask' && l.id === askId)) return { ok: true };
+    // Full: a link is kept for a question (taskItemRefusal), so an older
+    // question holds it and gives way.
+    if (item.links.length >= WORK_ITEM_LIMITS.links) {
+      const old = item.links.findIndex((l) => l.kind === 'ask');
+      if (old < 0) return { ok: false };
+      item.links.splice(old, 1);
     }
+    item.links.push({ kind: 'ask', id: askId });
     setStatus(item, 'needs_you', now);
     pushEvent(item, { at: now, by: 'system', kind: 'status', status: 'needs_you' });
     touch(item, now);
     return { ok: true };
   });
-  return r.ok;
+  if ('code' in r) throw new Error(r.message);
 }
 
 /** The owner moves items: all or none, each at the revision the owner saw.

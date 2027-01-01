@@ -32,6 +32,7 @@ import { getSavedFrom, savingFromConversation } from './savedFrom';
 import { getTaskLedger } from '../deck/taskLedgerHost';
 import { getBotWorkflowStore } from './botWorkflow';
 import { getHandoffRouter } from './handoffRouter';
+import { settleGateStops } from './gateStop';
 import { isWakeStoppedByOwner } from './factoryStop';
 import { getWakeQueue, onWakeDropped, wakeItemById } from './wakeQueue';
 import { checkbackDropped, startCheckbacks } from './workItemCheckback';
@@ -354,6 +355,7 @@ export function liveLinkPorts(): LinkPorts {
 registerFactoryRpcModule('work-items', (router, deps) => {
   const store = new BotWorkItemStore(deps.wmuxDir());
   let active = false;
+  let disposed = false;
   const ports: WorkItemPorts = {
     store,
     profile: (id) => getBotDirectory()?.get(id) ?? null,
@@ -372,9 +374,13 @@ registerFactoryRpcModule('work-items', (router, deps) => {
   let offDropped: (() => void) | null = null;
   const halt = () => { stopCheckbacks?.(); stopCheckbacks = null; offDropped?.(); offDropped = null; };
   return {
-    start() {
-      active = true;
+    async start() {
+      // The store first, so a stop the gate makes meanwhile finds it; the
+      // bots' tool last, once the items say which questions are open.
       setBotWorkItemStore(store);
+      await settleGateStops();
+      if (disposed) return;
+      active = true;
       halt();
       stopCheckbacks = startCheckbacks({
         store: () => (active ? store : null),
@@ -389,7 +395,7 @@ registerFactoryRpcModule('work-items', (router, deps) => {
         void checkbackDropped(active ? store : null, wake).catch((err) => console.warn(`[factory] work items: check-back not undone: ${String(err)}`));
       });
     },
-    stop() { active = false; halt(); },
-    async dispose() { active = false; halt(); await store.flush(); setBotWorkItemStore(null); },
+    stop() { disposed = true; active = false; halt(); },
+    async dispose() { disposed = true; active = false; halt(); await store.flush(); setBotWorkItemStore(null); },
   };
 });
