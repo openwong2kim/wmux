@@ -172,6 +172,10 @@ describe('time and counts', () => {
     expect(mainEvent([budget, newest])).toBe(budget);
     expect(mainEvent([asks, budget])).toBe(asks);
     expect(mainEvent([refusal, asks, budget])).toBe(refusal);
+    for (const code of ['page.unreadable', 'page.stuck']) {
+      const page = card({ kind: 'status', notice: { code } });
+      expect(mainEvent([page, newest, budget])).toBe(page);
+    }
   });
 
   it('counts bot messages after the read time as unread, never the owner\'s or system lines', () => {

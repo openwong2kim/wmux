@@ -1,6 +1,7 @@
 // wmux's notices as a chat shows them: one plain sentence that keeps what the
 // owner needs, in every locale that words the Bots page.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { PAGE_FIRSTS, PAGE_TROUBLES } from '../../../../shared/botRoutine';
 import type { RoomCard } from '../../../../shared/room';
 import { en } from '../../../i18n/locales/en';
 import { loadLocale, setLocale, t } from '../../../i18n';
@@ -23,6 +24,9 @@ const CASES: [string, Args][] = [
   ['budget.exhausted', { bot: 'Dev', limit: 'turns_day', until: at }], ['budget.exhausted', { bot: 'Dev', limit: 'worker_hours_day', until: at }],
   ['budget.held', { bot: 'Dev', until: at }], ['budget.held', { bot: 'Dev' }],
   ['app.declinedKept', { app: 'Gmail' }], ['turn.unsettled', {}],
+  ...PAGE_FIRSTS.map((what): [string, Args] => ['page.first', { routine: 'Notices', what, count: 42, word: 'Sold out', cut: 0 }]),
+  ['page.unreadable', { routine: 'Notices', why: 'sign_in' }],
+  ['page.busy', { routine: 'Notices' }], ['page.busyAll', { bot: 'Dev' }], ['page.anew', { routine: 'Notices' }], ['page.stuck', { routine: 'Notices' }],
   ...['routineBotWritten', 'routineOutsideDm', 'routineCleanUnknown', 'routineTainted', 'roomDirtyPaused', 'notOwnerMessage', 'outsideDm', 'notAttended', 'roomUnreadable', 'roomDirty']
     .map((refusal): [string, Args] => ['wake.refused', { refusal }]),
 ];
@@ -34,6 +38,7 @@ describe('noticeLine', () => {
   });
 
   it('keeps when it goes on, and what to do', () => {
+    expect(line('page.unreadable', { routine: 'Notices', why: 'sign_in' })).toBe('“Notices” can\'t read its page: it asks for a sign-in, and wmux opens it without one.');
     expect(line('budget.exhausted', { bot: 'Dev', limit: 'turns_hour', until: at })).toMatch(/^Dev is out of turns until .*3:00/);
     expect(line('budget.held', { bot: 'Dev', until: at })).toMatch(/3:00/);
     expect(line('conversation.refused', { bot: 'Dev' })).toContain('a new conversation gets your message again');
@@ -48,6 +53,13 @@ describe('noticeLine', () => {
         expect(said, code).not.toMatch(/[{}]|botsPage\./);
         expect(said!.length, `${code}: ${said}`).toBeLessThanOrEqual(105);
       }
+      // Why a page cannot be read is in the line, each in one sentence.
+      const whys = PAGE_TROUBLES.map((why) => line('page.unreadable', { routine: 'Notices', why })!);
+      expect(new Set(whys).size).toBe(PAGE_TROUBLES.length);
+      for (const said of whys) {
+        expect(said).not.toMatch(/[{}]|room\.|botsPage\.|[.。].*[.。]/);
+        expect(said.length, said).toBeLessThanOrEqual(105);
+      }
     });
   }
 
@@ -56,6 +68,8 @@ describe('noticeLine', () => {
     expect(line('budget.exhausted', { bot: 'Dev', limit: 'concurrent_workers' })).toBeNull();
     expect(line('worker.stopUnconfirmed')).toBeNull();
     expect(line('wake.refused', { refusal: 'somethingNew' })).toBeNull();
+    expect(line('page.unreadable', { routine: 'Notices', why: 'somethingNew' })).toBeNull();
+    expect(line('page.first', { routine: 'Notices', what: 'somethingNew' })).toBeNull();
     expect(noticeLine(card('conversation.refused', { bot: 'Dev' }, { kind: 'human' }), t, at)).toBeNull();
     expect(noticeLine({ actor: { kind: 'system' } }, t, at)).toBeNull();
   });
