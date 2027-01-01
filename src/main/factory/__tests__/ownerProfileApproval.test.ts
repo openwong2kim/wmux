@@ -88,6 +88,22 @@ describe('owner_profile approvals', () => {
     expect(r.emitted).toContainEqual({ type: 'memory-changed', botId: A });
   });
 
+  it('a change to the people has a card of its own words, and Approve writes it to the people only', () => {
+    const r = rig();
+    const text = 'Jiyoon: designer, prefers messages to calls';
+    const res = r.propose({ target: 'people', action: 'add', text });
+    const id = res.ok ? res.approvalId as string : '';
+    expect(r.card(id)?.title).toBe('Add this to your people?');
+    expect(r.card(id)?.body).toContain('Every bot of yours reads your people');
+    expect(r.card(id)?.body).not.toContain('profile');
+    // The same words about the owner are another change.
+    const other = r.propose({ action: 'add', text });
+    expect(other.ok && other.approvalId).not.toBe(id);
+    expect(r.svc.decide({ requestId: id, decision: 'approve' }, 'desktop')).toMatchObject({ ok: true });
+    expect(readMemoryView(dir, 'people', A).entries).toEqual([text]);
+    expect(profileNow()).toEqual([]);
+  });
+
   it('Deny drops the change', () => {
     const r = rig();
     updateMemory(dir, 'user', A, { action: 'add', text: 'Prefers Korean' });

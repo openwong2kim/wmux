@@ -81,7 +81,7 @@ describe('memory.update', () => {
 
   it('a guest-sourced wake, or one of unknown provenance, saves nothing', () => {
     for (const guest of [true, 'unknown'] as const) {
-      for (const target of ['memory', 'user']) {
+      for (const target of ['memory', 'user', 'people']) {
         expect(update({ target, action: 'add', text: 'x' }, rig({ guest }))).toEqual({ ok: false, code: 'not_authorized', message: MEMORY_GUEST_REFUSAL });
       }
     }
@@ -89,7 +89,7 @@ describe('memory.update', () => {
   });
 
   it('a wake started from outside text saves nothing', () => {
-    for (const target of ['memory', 'user']) {
+    for (const target of ['memory', 'user', 'people']) {
       expect(update({ target, action: 'add', text: 'x' }, rig({ tainted: true }))).toEqual({ ok: false, code: 'not_authorized', message: MEMORY_TAINT_REFUSAL });
     }
     expect(readMemoryView(dir, 'memory', BOT).entries).toEqual([]);
@@ -116,6 +116,14 @@ describe('memory.update', () => {
     expect(update({ target: 'user', action: 'add', text: 'x' }, refused)).toEqual({ ok: false, code: 'not_authorized', message: '10 requests already wait for the owner' });
   });
 
+  it('a change to the owner\'s people is proposed the same way, and its card says which store', () => {
+    expect(update({ target: 'people', action: 'add', text: 'Jiyoon: designer' }, rig({ reason: ROUTINE }))).toEqual({ ok: false, code: 'not_authorized', message: MEMORY_USER_REFUSAL });
+    const deps = rig();
+    expect(update({ target: 'people', action: 'add', text: 'Jiyoon: designer' }, deps)).toMatchObject({ ok: true, pending: true, target: 'people', entries: [] });
+    expect(deps.propose).toHaveBeenCalledWith(asBot.bot, { action: 'add', text: 'Jiyoon: designer', store: 'people' });
+    expect(readMemoryView(dir, 'people', BOT).entries).toEqual([]);
+  });
+
   it('the owner\'s answer to the bot\'s question counts as their words; another handoff, or a tainted answer, does not', () => {
     const answer: WakeReason = { kind: 'handoff', handoffId: 'h-answer' };
     const dismissed: WakeReason = { kind: 'handoff', handoffId: 'h-dismissed' };
@@ -129,7 +137,7 @@ describe('memory.update', () => {
 
   it('a conversation that ran a tainted or guest wake saves nothing, even in a clean wake; none at all is refused too', () => {
     for (const conversation of [{ tainted: true, signedIn: false }, null]) {
-      for (const target of ['memory', 'user']) {
+      for (const target of ['memory', 'user', 'people']) {
         expect(update({ target, action: 'add', text: 'x' }, rig({ reason: HUMAN, conversation }))).toEqual({ ok: false, code: 'not_authorized', message: MEMORY_CONVERSATION_REFUSAL });
       }
     }

@@ -85,6 +85,12 @@ describe('what an owner message sent again started before', () => {
     expect(sameRequestBefore(BOT, 'routine')).toBeNull();
   });
 
+  it('a change to the profile does not stand in for one to the people', () => {
+    h.requests = [{ requestId: 'a-2', action: 'owner_profile', state: 'pending' }];
+    expect(sameRequestBefore(BOT, 'owner_profile')).toMatch(/a-2/);
+    expect(sameRequestBefore(BOT, 'owner_profile', 'people')).toBeNull();
+  });
+
   it('the prompt names them, and a new conversation only when there is one', () => {
     const fresh = sentAgainLines(startedBefore(again) ?? null, true).join('\n');
     expect(fresh).toContain('to this new conversation');

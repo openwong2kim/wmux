@@ -1,10 +1,10 @@
-// ─── Bot memory — a bot's own notes and the owner's profile ────────────────
+// ─── Bot memory — a bot's own notes, the owner's profile, their people ─────
 //
 // Contract for main/factory/botMemory.ts (the files), the `memory` factory
 // module (main/pipe/handlers/memory.rpc.ts), the `memory_update` bot tool
 // (src/mcp/botMemory.ts) and the bot profile's Memory section.
 //
-// Two small stores, each a list of short entries kept by main in a plain
+// Three small stores, each a list of short entries kept by main in a plain
 // text file, one entry after another with a DELIMITER line between them:
 //
 //   <wmuxDir>/factory/bot-memory/<botId>.txt   `memory`: the bot's own notes
@@ -13,22 +13,28 @@
 //   <wmuxDir>/factory/bot-memory/owner.txt     `user`: who the owner is and
 //                                              how they like to work, shared
 //                                              by every bot of the owner
+//   <wmuxDir>/factory/bot-memory/people.txt    `people`: the people the owner
+//                                              mentions, one entry each (who
+//                                              they are, what to mind), shared
+//                                              and written as the profile is
 //
-// Both load into a bot's session when it starts (a snapshot: what a bot saves
+// They load into a bot's session when it starts (a snapshot: what a bot saves
 // applies from its next session). A bot writes its notes only through
 // `memory_update`, in a conversation known clean (never a guest's, never one
-// that ran a wake started from outside text). It never writes the owner's
-// profile: `memory_update` on `user` raises an `owner_profile` approval card
+// that ran a wake started from outside text). It never writes the two shared
+// stores: `memory_update` on `user` or `people` raises an `owner_profile` approval card
 // (shared/botApproval.ts) showing the exact change, and only the owner's
 // Approve applies it. Every text is checked for instructions and secrets
 // before it is kept, and again when the owner approves. The owner reads,
-// removes and clears both in the bot's profile (BOT_MEMORY_IPC); the bot
-// never names a file or a bot.
+// adds, edits, removes and clears all of them in the bot's profile
+// (BOT_MEMORY_IPC); the bot never names a file or a bot.
 //
 // A note that leaves the bot's notes through a tidy-up or the bot's own
 // remove or replace is kept for a while in its removed notes
 // (main/factory/botMemoryRemoved.ts), which the bot reads with the
 // read-only `removed` action; what the owner removes or clears is never kept.
+// The words an owner's edit replaced are kept there for its Undo only: no bot
+// reads them, and they go when the owner removes the note.
 //
 // Every change to a bot's notes is a row of its notes history
 // (main/factory/botMemoryHistory.ts), which names notes by hash only; the
@@ -46,6 +52,8 @@ export const BOT_MEMORY_IPC = {
   read: 'factory:memory:read',
   /** Remove one entry (MemoryRemoveRequest → MemorySimpleResult). */
   remove: 'factory:memory:remove',
+  /** Add an entry, or edit one in place (MemorySaveRequest → MemorySaveResult). */
+  save: 'factory:memory:save',
   /** Clear one store (MemoryClearRequest → MemorySimpleResult). */
   clear: 'factory:memory:clear',
   /** One bot's notes history (MemoryHistoryRequest → MemoryHistoryResult). */
@@ -55,9 +63,9 @@ export const BOT_MEMORY_IPC = {
 } as const;
 
 // Adapted from NousResearch/hermes-agent@146963666 (tools/memory_tool.py, tools/memory_tool_store.py), MIT:
-// the two targets, the add/replace/remove actions by a unique substring, the
+// the first two targets, the add/replace/remove actions by a unique substring, the
 // notes limit and the "§" entry delimiter below.
-export const MEMORY_TARGETS = ['memory', 'user'] as const;
+export const MEMORY_TARGETS = ['memory', 'user', 'people'] as const;
 export type MemoryTarget = typeof MEMORY_TARGETS[number];
 
 export const MEMORY_ACTIONS = ['add', 'replace', 'remove'] as const;
@@ -73,6 +81,8 @@ export const MEMORY_LIMITS = {
   MEMORY_CHARS: 2200,
   /** The owner's profile, the same way. */
   USER_CHARS: 1400,
+  /** The owner's people, the same way. Every session loads them. */
+  PEOPLE_CHARS: 1000,
   /** The substring that finds an entry to replace or remove. */
   MATCH_MAX: 200,
 } as const;
@@ -112,7 +122,7 @@ export const HISTORY_LIMITS = {
  *  bot          the bot's own memory_update
  *  owner-words  the bot, in a wake on the owner's own words
  *  card         a change the owner approved on a card
- *  owner        the owner's Remove
+ *  owner        the owner by hand: an entry added or edited, or their Remove
  *  tidy         a tidy-up run
  *  undo         the owner's Undo of another row */
 export type MemoryHistoryKind = 'bot' | 'owner-words' | 'card' | 'owner' | 'tidy' | 'undo';
@@ -161,9 +171,23 @@ export interface RemovedNote {
 
 /** The line between two entries in a store's file. */
 export const MEMORY_DELIMITER = '§';
+/** What stands between two entries, as the file holds them. */
+export const MEMORY_JOIN = `\n${MEMORY_DELIMITER}\n`;
 
 export function memoryLimit(target: MemoryTarget): number {
-  return target === 'user' ? MEMORY_LIMITS.USER_CHARS : MEMORY_LIMITS.MEMORY_CHARS;
+  return target === 'user' ? MEMORY_LIMITS.USER_CHARS : target === 'people' ? MEMORY_LIMITS.PEOPLE_CHARS : MEMORY_LIMITS.MEMORY_CHARS;
+}
+
+/** Characters a store's entries take, delimiters counted. Pure. */
+export function entriesUsage(entries: readonly string[]): number {
+  return entries.join(MEMORY_JOIN).length;
+}
+
+/** What a store would take with `text` added, or in place of its entry
+ *  `old`. Pure. */
+export function usageWith(entries: readonly string[], text: string, old?: string): number {
+  const at = old === undefined ? -1 : entries.indexOf(old);
+  return entriesUsage(at < 0 ? [...entries, text] : entries.map((e, i) => (i === at ? text : e)));
 }
 
 export interface MemoryUpdateParams {
@@ -175,12 +199,26 @@ export interface MemoryUpdateParams {
   match?: string;
 }
 
+/** Why an entry may not be kept, for the owner's form to say in its own
+ *  words:
+ *  empty        nothing to keep
+ *  separator    a line holding only MEMORY_DELIMITER
+ *  key          a key-shaped value
+ *  instruction  it reads as an order to override the bot, or as a command
+ *  full         the store would be over its limit
+ *  changed      the entry being edited no longer reads as it did
+ *  failed       it could not be written */
+export type MemorySaveBlock = 'empty' | 'separator' | 'key' | 'instruction' | 'full' | 'changed' | 'failed';
+
 /** A change as main checked it: the entry's text for add and replace, and
  *  the entry it replaces or removes (`old`), as it read then. */
 export interface MemoryChange {
   action: MemoryAction;
   text?: string;
   old?: string;
+  /** On an `owner_profile` card only: the change is to the owner's people,
+   *  not to their profile. */
+  store?: 'people';
 }
 
 /** One store as the bot and the owner see it. */
@@ -197,25 +235,32 @@ export type MemoryUpdateResult =
     ok: true; action: MemoryAction | typeof MEMORY_READ_REMOVED; message: string; unchanged?: true;
     /** `removed`: the bot's removed notes, newest first. */
     removed?: RemovedNote[];
-    /** `user`: the change waits for the owner on an approval card (this
+    /** `user`, `people`: the change waits for the owner on an approval card (this
      *  one); the entries are as they stand, without it. */
     pending?: true; approvalId?: string;
   } & MemoryView)
   | {
     ok: false;
-    code: 'not_bot' | 'not_started' | 'not_authorized' | 'invalid' | 'unsafe' | 'not_found' | 'ambiguous' | 'over_limit' | 'write_failed';
+    code: 'not_bot' | 'not_started' | 'not_authorized' | 'invalid' | 'unsafe' | 'not_found' | 'ambiguous' | 'changed' | 'over_limit' | 'write_failed';
     message: string;
-    /** over_limit, not_found, ambiguous: the store as it stands. */
+    why?: MemorySaveBlock;
+    /** over_limit, not_found, ambiguous, changed: the store as it stands. */
     entries?: string[];
     used?: number;
     limit?: number;
   };
 
 export interface MemoryReadRequest { botId: string; }
-export type MemoryReadResult = { ok: true; memory: MemoryView; user: MemoryView } | { ok: false; error: string };
+export type MemoryReadResult = { ok: true; memory: MemoryView; user: MemoryView; people: MemoryView } | { ok: false; error: string };
 
 /** `index` and `text` both name the entry, so a list read before the bot
  *  changed it never removes another one. */
 export interface MemoryRemoveRequest { botId: string; target: MemoryTarget; index: number; text: string; }
+/** The owner's own words. `old`: the entry they edit, as it read when they
+ *  opened it; absent: a new entry. An entry that reads otherwise by now is
+ *  never written over (`changed`). */
+export interface MemorySaveRequest { botId: string; target: MemoryTarget; text: string; old?: string; }
+/** `text`: the entry as it is kept. `over` (full): how many characters too many. */
+export type MemorySaveResult = { ok: true; text: string } | { ok: false; error: string; why?: MemorySaveBlock; over?: number };
 export interface MemoryClearRequest { botId: string; target: MemoryTarget; }
 export type MemorySimpleResult = { ok: true } | { ok: false; error: string };

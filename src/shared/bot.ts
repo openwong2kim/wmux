@@ -631,7 +631,7 @@ export interface BotSetJobParams {
  *  - `groups-changed`: the owner's group chats changed (shared/botGroup.ts);
  *  - `folders-changed`: the owner's bot folders changed (shared/botFolder.ts);
  *  - `skills-changed`: a bot's skills changed (shared/botSkill.ts);
- *  - `memory-changed`: a bot's notes or the owner's profile changed
+ *  - `memory-changed`: a bot's notes, the owner's profile or their people changed
  *    (shared/botMemory.ts);
  *  - `commands-changed`: a bot's command decisions, rules or switch
  *    changed (shared/botCommand.ts);

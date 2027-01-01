@@ -215,7 +215,10 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
   const edits = settingsEdits(base, allEdits);
   const form: BotSettingsForm = { ...base, ...edits };
   const dirty = changedFields(base, edits).length > 0;
-  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+  // Words typed into the memory and not saved there: leaving asks too.
+  const [memoryDraft, setMemoryDraft] = useState(false);
+  const unsaved = dirty || (memoryDraft && !readOnly);
+  useEffect(() => { onDirtyChange(unsaved); }, [unsaved, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
   const edit = (patch: Partial<BotSettingsForm>) => setEdits((cur) => ({ ...cur, ...patch }));
   const [saving, setSaving] = useState(false);
@@ -386,7 +389,7 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
           </Group>
 
           <Group id="memory" name={t('botsPage.settings.section.memory')}>
-            <BotMemory row={row} t={t} />
+            <BotMemory row={row} t={t} onDraftChange={setMemoryDraft} />
             <BotSkills row={row} t={t} />
             {!ownHermes && routines && (routines.length === 0
               ? <SettingRow id="routines" name={t('botsPage.settings.routines')} value={none} />

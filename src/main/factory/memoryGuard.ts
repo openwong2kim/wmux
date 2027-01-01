@@ -47,6 +47,15 @@ const PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/, 'holds control characters'],
 ];
 
+/** `text` without what a reader cannot see (the last three rows above). For
+ *  words the owner typed: they could not find such a character to take it
+ *  out, and a pasted line often brings one. What stays is checked as any
+ *  other text. Pure. */
+export function withoutUnseen(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u180E\u{E0000}-\u{E007F}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/gu, '');
+}
+
 /** Why `text` may not be kept in memory, or null when it may. Pure. */
 export function memoryTextThreat(text: string): string | null {
   for (const [re, why] of PATTERNS) {

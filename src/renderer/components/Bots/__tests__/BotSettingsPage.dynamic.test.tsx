@@ -399,7 +399,7 @@ describe('its rows', () => {
         <fresh.BotSettingsPage row={row()} workers={[]} workspaceName="App" t={t} port={{ update }} stopPort={{}} openAt={{ section: 'memory', nonce: 1 }} onBack={() => undefined} onDirtyChange={() => undefined} leaveAsk={null} />,
       ));
       expect(q('[data-bot-settings-row="memory"]')).toBeNull();
-      await act(async () => answer({ ok: true, memory: store('memory'), user: store('user') }));
+      await act(async () => answer({ ok: true, memory: store('memory'), user: store('user'), people: store('people') }));
       expect(isOpen('memory')).toBe(true);
       expect(value('memory')).toBe('1');
       expect(document.activeElement).toBe(toggle('memory'));
