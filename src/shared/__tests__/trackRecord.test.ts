@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
 import {
   MISSED_STALL_AFTER_MS,
   STALL_AFTER_MS,
@@ -189,6 +189,32 @@ describe('retro schedule', () => {
   it('treats Sunday as the last day of the week and honours off', () => {
     expect(retroRunAt({ enabled: true, day: 0, hour: 18 }, MON)).toBe(new Date(2026, 9, 4, 18).getTime());
     expect(retroDueWeek({ ...sched, enabled: false }, undefined, WED)).toBeNull();
+  });
+});
+
+describe('a week that began in another time zone', () => {
+  const before = process.env.TZ;
+  afterEach(() => {
+    if (before === undefined) delete process.env.TZ;
+    else process.env.TZ = before;
+  });
+  it.each([['Asia/Seoul', 'America/New_York'], ['America/New_York', 'Asia/Seoul']])('from %s to %s: one week, one card', (from, to) => {
+    process.env.TZ = from;
+    const schedule = { enabled: true, day: 1, hour: 9 };
+    const data = emptyTrackRecord();
+    const wednesday = Date.UTC(2026, 8, 30, 12);
+    bumpRow(data, wednesday - 7 * 86_400_000, 'ws', 'a', { done: 1 });
+    bumpRow(data, wednesday, 'ws', 'a', { done: 2 });
+    const ran = weekStartOf(wednesday);
+    process.env.TZ = to;
+    bumpRow(data, wednesday + 3_600_000, 'ws', 'a', { done: 3 });
+    expect(data.weeks).toHaveLength(2);
+    expect(retroDueWeek(schedule, ran, wednesday + 3_600_000)).toBeNull();
+    const next = wednesday + 7 * 86_400_000;
+    const due = retroDueWeek(schedule, ran, next);
+    expect(due).not.toBeNull();
+    expect(buildRetro(data, addWeeks(due!, -1), next)?.done).toBe(5);
+    expect(rollupRows(data, wednesday, 2)[0].done).toBe(6);
   });
 });
 

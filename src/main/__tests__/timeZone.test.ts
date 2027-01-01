@@ -1,6 +1,8 @@
 // What a changed zone does to Date needs a running Electron and another system
 // zone; here: when it is asked for, and that a TZ of the owner's stays.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MorningSchedule } from '../factory/morningSchedule';
+import { TidyRunner } from '../factory/botMemoryTidyRun';
 import { followTimeZone, readTimeZone } from '../timeZone';
 
 const env = (vars: NodeJS.ProcessEnv) => {
@@ -18,6 +20,27 @@ describe('the computer\'s time zone', () => {
     const own = env({ TZ: 'Asia/Seoul' });
     readTimeZone(own.env);
     expect([own.deleted, own.env.TZ]).toEqual([[], 'Asia/Seoul']);
+  });
+
+  it('is read before the morning report and the night\'s work look at the clock', () => {
+    vi.useFakeTimers();
+    const real = process.env;
+    const own = env({});
+    process.env = own.env;
+    const looked: number[] = [];
+    try {
+      const morning = new MorningSchedule({ file: '/none', settings: () => { looked.push(own.deleted.length); return { enabled: false } as never; }, fire: async () => { throw new Error('off'); } });
+      const night = new TidyRunner({ factoryOn: () => { looked.push(own.deleted.length); return false; } } as never);
+      morning.start();
+      vi.advanceTimersByTime(60_000);
+      morning.dispose();
+      night.start();
+      vi.advanceTimersByTime(5 * 60_000);
+      night.dispose();
+      expect(looked).toEqual([0, 1, 2]);
+    } finally {
+      process.env = real;
+    }
   });
 
   it('is asked for every minute, for the process itself', () => {
