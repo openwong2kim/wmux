@@ -880,11 +880,19 @@ function findToolForApproval(
   session: Session,
   event: Extract<HarnessEvent, { type: "approval.requested" }>,
 ): number {
+  // Raised again: the row it waits on.
+  const own = session.blocks.findIndex(
+    (block) =>
+      block.approval?.requestId === event.requestId && !block.approval.decided,
+  );
   // By callId only: guessing by label or by "the one unmatched tool" picks a
-  // different block when a renderer holds only the transcript's tail.
-  if (!event.callId) return -1;
+  // different block when a renderer holds only the transcript's tail. One call
+  // can ask more than once: a row whose own request still waits is not taken.
+  if (own >= 0 || !event.callId) return own;
   return session.blocks.findIndex(
-    (block) => block.tool?.callId === event.callId,
+    (block) =>
+      block.tool?.callId === event.callId &&
+      !(block.approval && !block.approval.decided),
   );
 }
 
