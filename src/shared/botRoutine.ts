@@ -156,6 +156,15 @@ export interface RoutinePageView {
   stuck?: true;
 }
 
+/** wmux's own lines on the approval card of a routine that a changed page
+ *  starts, each above a block; shown in the app's language (roomFormat.ts). */
+export const PAGE_CARD_WORDS = {
+  page: 'Page:',
+  part: 'Only the part of it that begins with:',
+  comes: 'Only when these words come on it:',
+  gone: 'Only when these words are gone from it:',
+} as const;
+
 /** The words of a routine that its bot is given again: with those a page is
  *  watched for. Pure. */
 export function routineTexts(r: Pick<BotRoutine, 'title' | 'prompt' | 'schedule'>): string[] {

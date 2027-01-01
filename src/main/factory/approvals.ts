@@ -139,7 +139,7 @@ import type { BotDirectoryApi } from './triggerEngine';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRecord } from './wakeTaint';
 import { guestSide } from './guestWorkspaces';
 import { CONTEXT_FENCE_INFO, PAYLOAD_FENCE_INFO, UNSHOWABLE, actContentKey, actTextProblem, bodyWithMarker, fencedLines, hidesText, normalizeActText, payloadHashOf } from './actPayload';
-import { routineTexts } from '../../shared/botRoutine';
+import { PAGE_CARD_WORDS, routineTexts } from '../../shared/botRoutine';
 import { FILES_MAY, PAGE_MAY, everyLabel, nextSlot, routineAppNames, scheduleLabel } from './routines';
 import type { OwnerCardProof } from './ownerAsked';
 import { actEffectId, actRowClaimed, draftUndecided, type ActEffect, type ActEffectStatus } from './actEffectStore';
@@ -407,7 +407,8 @@ export const KEY_ASKS_PER_BOT = 3;
 /** What the owner asked a bot for in a conversation that took in outside
  *  text (proposeOwnerAsked). */
 export type OwnerAsk =
-  | { action: 'routine'; routine: ApprovalRoutine }
+  /** `address`: asked only because the bot wrote the page's address itself. */
+  | { action: 'routine'; routine: ApprovalRoutine; address?: true }
   /** A new skill (never an update): its content hash and its files, whole. */
   | { action: 'skill'; skill: { name: string; hash: string; version: string }; files: { content: string; references: ReadonlyArray<{ name: string; content: string }> }; partly?: boolean }
   | { action: 'bot_memory' | 'owner_profile'; change: MemoryChange };
@@ -690,12 +691,13 @@ export function ownerProfileCardLines(change: MemoryChange, shared: string = cha
 /** The lines an owner-asked card starts with (proposeOwnerAsked): why it is
  *  asked, and the owner's own message it was asked on. `signedIn`: the
  *  conversation may hold something from a signed-in app, and with `only` it
- *  read no outside text. Pure. */
-export function ownerAskedLines(excerpt: string, signedIn: 'only' | 'too' | null = null): string[] {
+ *  read no outside text. `address`: asked only for the address of a page.
+ *  Pure. */
+export function ownerAskedLines(excerpt: string, signedIn: 'only' | 'too' | null = null, address = false): string[] {
   return [
     '',
     ...(signedIn ? [SKILL_CARD_LINES.signedIn, ''] : []),
-    signedIn === 'only' ? SKILL_CARD_LINES.yourAsk : SKILL_CARD_LINES.ownerAsked,
+    address ? SKILL_CARD_LINES.address : signedIn === 'only' ? SKILL_CARD_LINES.yourAsk : SKILL_CARD_LINES.ownerAsked,
     ...textBlock(excerpt),
   ];
 }
@@ -738,9 +740,9 @@ export function routineCardLines(r: ApprovalRoutine, o: { botId: string; botName
     `Runs in: ${thread}`,
     ...(s.kind === 'files' ? [FILES_MAY] : s.kind === 'page' ? [PAGE_MAY] : []),
     ...(r.apps?.length ? [`Reads: ${routineAppNames(r.apps)}`] : []),
-    ...(s.kind === 'page' ? ['', 'Page:', ...textBlock(s.url)] : []),
-    ...(s.kind === 'page' && s.part !== undefined ? ['', 'Only the part of it that begins with:', ...textBlock(s.part)] : []),
-    ...(s.kind === 'page' && s.word !== undefined ? ['', s.gone ? 'Only when these words are gone from it:' : 'Only when these words come on it:', ...textBlock(s.word)] : []),
+    ...(s.kind === 'page' ? ['', PAGE_CARD_WORDS.page, ...textBlock(s.url)] : []),
+    ...(s.kind === 'page' && s.part !== undefined ? ['', PAGE_CARD_WORDS.part, ...textBlock(s.part)] : []),
+    ...(s.kind === 'page' && s.word !== undefined ? ['', s.gone ? PAGE_CARD_WORDS.gone : PAGE_CARD_WORDS.comes, ...textBlock(s.word)] : []),
     '',
     'Title:',
     ...textBlock(r.title),
@@ -1873,7 +1875,7 @@ export class ApprovalService {
         : profileReason(ask.change);
     const signedIn = !maybeSignedInNoted(bot.botId) ? null : conversationTainted(bot.botId) ? 'too' : 'only';
     const lines = [
-      ...ownerAskedLines(proof.excerpt, signedIn),
+      ...ownerAskedLines(proof.excerpt, signedIn, ask.action === 'routine' && ask.address === true),
       ...(ask.action === 'routine'
         ? routineCardLines(ask.routine, { botId: bot.botId, botName: profile.name || 'the bot', now: this.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
         : ask.action === 'skill' ? [...(ask.partly ? ['', SKILL_CARD_LINES.partly] : []), ...ownerAskedSkillLines(ask.files)]

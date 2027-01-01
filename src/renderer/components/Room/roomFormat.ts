@@ -1,6 +1,6 @@
 // Pure display helpers for rooms and bot chats: labels, times and the one
 // state word a card may colour.
-import { PAGE_FIRSTS, PAGE_TROUBLES } from '../../../shared/botRoutine';
+import { PAGE_CARD_WORDS, PAGE_FIRSTS, PAGE_TROUBLES } from '../../../shared/botRoutine';
 import { BOT_ROLES, botTemplate, type BotRole, type BotTemplate } from '../../../shared/bot';
 import type { Party } from '../../../shared/handoff';
 import type { CardKind, RoomCard, ThreadId, ThreadSummary } from '../../../shared/room';
@@ -573,6 +573,7 @@ export function skillCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t
 const MEMORY_CARD_KEYS: ReadonlyMap<string, string> = new Map([
   ...Object.entries(MEMORY_CARD_WORDS).map(([key, line]): [string, string] => [line, `room.approval.memory.${key}`]),
   ['Save this routine?', 'room.approval.why.routineTitle'],
+  ...Object.entries(PAGE_CARD_WORDS).map(([key, line]): [string, string] => [line, `room.approval.page.${key}`]),
 ]);
 
 /** Why main asks, on a card the owner's own message led to
@@ -598,7 +599,8 @@ function askedLine(line: string, t: T, own = false): string {
 /** wmux's own line on such a card in the app's language, or null. What Approve
  *  does and who reads the entry are two sentences of one line. */
 function savingLine(line: string, t: T): string | null {
-  if (line === SKILL_CARD_LINES.signedIn || line === SKILL_CARD_LINES.yourAsk || line === SKILL_CARD_LINES.ownerAsked) return t(SKILL_CARD_LINE_KEYS.get(line) ?? '');
+  if (line === SKILL_CARD_LINES.signedIn || line === SKILL_CARD_LINES.yourAsk || line === SKILL_CARD_LINES.ownerAsked || line === SKILL_CARD_LINES.address) return t(SKILL_CARD_LINE_KEYS.get(line) ?? '');
+  if (line.startsWith('wmux opens the page by itself, ')) return t('schedules.routines.pageMay');
   const cut = line.startsWith('Approve to ') ? line.indexOf('. ') + 1 : 0;
   const keys = (cut > 0 ? [line.slice(0, cut), line.slice(cut + 1)] : [line]).map((s) => MEMORY_CARD_KEYS.get(s));
   return keys.every((k) => k !== undefined) ? keys.map((k) => t(k as string)).join(' ') : null;

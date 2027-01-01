@@ -363,7 +363,7 @@ function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<Routine
     if (!checked.ok) return checked;
     const service = (deps.approvals ?? getApprovalService)();
     if (!service) return refuse('not_started', 'approvals are not running yet, so this routine cannot be put to the owner; ask again later');
-    const asked = service.proposeOwnerAsked(bot, { action: 'routine', routine: checked.fields }, proof);
+    const asked = service.proposeOwnerAsked(bot, { action: 'routine', routine: checked.fields, ...(address ? { address: true as const } : {}) }, proof);
     if (!asked.ok) return { ok: false, code: asked.code === 'invalid' ? 'invalid_argument' : asked.code === 'too_many' || asked.code === 'not_started' ? asked.code : 'not_authorized', message: asked.message };
     return { ok: true, pending: true, approvalId: asked.request.requestId, message: address ? ROUTINE_ADDRESS_PENDING : ROUTINE_PENDING };
   } catch {
