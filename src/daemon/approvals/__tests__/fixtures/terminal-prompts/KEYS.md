@@ -88,6 +88,8 @@ the tool refuses the field. The screens, key by key, are in
     node scripts/claude-dialog-screens.mjs --claude package/claude --out <dir> --size 60x40
 
 It needs no login and no model: a stand-in on loopback answers Claude Code.
+`.github/workflows/claude-dialogs-weekly.yml` does it every week for the newest
+version and opens an issue when the readers do not know what it draws.
 
 The permission dialogs changed in the same version, and only in their key row:
 `tab to amend · esc to cancel` (`esc to cancel` with the cursor on a standing
