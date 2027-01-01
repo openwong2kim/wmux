@@ -150,8 +150,9 @@ describe.each([['this git', defaultGit], ['a git with no merge-tree --write-tree
       return Promise.resolve({ code: 128, stdout: '', stderr: 'broken' });
     };
     expect(await push(null, { git: failing, tell: true })).toMatchObject({ ok: true });
-    await vi.waitFor(() => expect(tried).toBeGreaterThan(0), 10_000);
-    await new Promise((r) => setTimeout(r, 50));
+    // The relay takes one job at a time: this push ends after the comparison.
+    expect(await push(null)).toMatchObject({ ok: true });
+    expect(tried).toBeGreaterThan(0);
     expect(found).toEqual([]);
   });
 
