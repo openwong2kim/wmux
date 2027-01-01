@@ -46,7 +46,6 @@ import { sanitizeConversationFolders } from '../../../shared/room';
 import { onPrVerdictRecorded } from '../../github/prVerdictStore';
 import { factVisibleToBot } from '../../factory/wakeTaint';
 import { factInIsland } from '../../factory/guestWorkspaces';
-import { inAnotherBotsDm } from '../../../shared/room';
 import { getRoomWriter, ofOthersThreads, type RoomWriter } from '../../factory/roomWriter';
 import { isFencedBotWorkerSession } from '../../agents/botWorkerMergeGuard';
 import { toolRefusalOf } from '../../agents/toolRefusals';
@@ -82,13 +81,6 @@ export function botReadsEverywhere(botId: string): boolean {
   } catch {
     return false;
   }
-}
-
-/** A fact of another bot's 1:1 with the owner than `botId`'s (the owner's
- *  message there, a notice or a result card's fact in it): that bot's alone.
- *  Pure. */
-export function ofAnothersDm(f: Pick<Fact, 'payload'>, botId: string): boolean {
-  return inAnotherBotsDm(f.payload?.threadId, botId);
 }
 
 export async function handleFactPoll(

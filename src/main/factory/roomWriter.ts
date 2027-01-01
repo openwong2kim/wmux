@@ -38,6 +38,7 @@ import {
   GENERAL_THREAD,
   ROOM_LIMITS,
   dmThreadBot,
+  inAnotherBotsDm,
   dmThreadId,
   groupThreadGroup,
   parseThreadId,
