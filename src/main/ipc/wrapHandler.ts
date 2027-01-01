@@ -126,6 +126,8 @@ const NO_ARGS_SUMMARY_CHANNELS = new Set([
   'clipboard:has-image',
   'clipboard:write-ephemeral',
   'clipboard:keep-ephemeral',
+  // It carries the push relay's secret.
+  'pushRelay:save',
   // A pasted cross-PC invite carries a live pairing code.
   'a2aRemote:join',
   // The whole pane tree (names, paths) on every change: noise, not evidence.

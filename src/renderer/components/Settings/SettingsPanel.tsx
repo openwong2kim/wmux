@@ -149,6 +149,7 @@ import { SettingsSection, SettingRow, SettingNote, OwnedDialogContext, useOwnedD
 import { MAX_WORKSPACE_IDLE_DAYS, MIN_WORKSPACE_IDLE_DAYS } from '../../../shared/workspaceSettle';
 import { sendWorkspaceSettleIdleDays } from '../../hooks/useWorkspaceSettleBridge';
 import { FactoryTab } from './FactoryTab';
+import { PushRelaySection } from './PushRelaySection';
 import { matchesShortcutQuery } from './shortcutSearch';
 import { runStarAction } from '../../utils/starPrompt';
 import { verifyFailedAfterAvailable, verifyFailedAfterNotice, verifyFailedDisplayVersion } from './updateVerifyNotice';
@@ -2890,6 +2891,7 @@ function TabRemote() {
           </Button>
         </SettingRow>
       </SettingsSection>
+      <PushRelaySection />
       <div data-setting-id="quickcommands" className="scroll-mt-4">
         <QuickCommandsSection />
       </div>

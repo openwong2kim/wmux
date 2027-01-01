@@ -35,7 +35,7 @@ Everything else connects only after you turn it on or use it, and only to servic
 
 - signing in to and running agent CLIs (Claude Code, Codex and others), which talk to their own providers;
 - the usage meter (off by default; it reads your Claude usage from Anthropic);
-- pairing a phone or another PC, and their notifications;
+- pairing a phone or another PC, and their notifications. A locked iPhone is notified only after you enter a push relay of your own. That relay and Apple then see the phone's push address, the time and the size of a notification, and a short id that says what kind it is and which pane or request it belongs to, not its text. What the lock screen shows while agents run (counts and this computer's name) is readable to both;
 - Bots and their triggers;
 - connectors and MCP servers you add, and searching the connector catalog;
 - the built-in browser;

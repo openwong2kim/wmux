@@ -1058,6 +1058,12 @@ export const IPC = {
   WEB_DEVICE_REVOKE: 'web:deviceRevoke',
   /** Grant or withdraw one device's permission to type. */
   WEB_DEVICE_SET_INPUT: 'web:deviceSetInput',
+  /** The push relay of one's own (Settings › Remote & phone); SAVE carries its secret. */
+  PUSH_RELAY_STATUS: 'pushRelay:status',
+  PUSH_RELAY_SAVE: 'pushRelay:save',
+  PUSH_RELAY_SET_ON: 'pushRelay:setOn',
+  PUSH_RELAY_REMOVE: 'pushRelay:remove',
+  PUSH_RELAY_TEST: 'pushRelay:test',
   /** Change the phone grants (transcript / upload) of the running server in place. */
   WEB_SET_GRANTS: 'web:setGrants',
   /** Read-only readiness check for the phone wizard: tailscale + server status, changes nothing. */

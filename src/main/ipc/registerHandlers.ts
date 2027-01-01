@@ -68,6 +68,7 @@ import { registerChatHandlers } from './handlers/chat.handler';
 import { registerChatV2Handlers } from './handlers/chatv2.handler';
 import { registerGuestBotHandlers } from './handlers/guestBots.handler';
 import { registerWebHandlers } from './handlers/web.handler';
+import { registerPushRelayHandlers } from './handlers/pushRelay.handler';
 import { fixtureTailscaleExec } from '../../cli/tailscale';
 import { registerAutomationHandlers } from './handlers/automation.handler';
 import { registerAccountHandlers } from './handlers/account.handler';
@@ -354,6 +355,7 @@ export function registerAllHandlers(
     () => daemonClient ?? null,
     devTailscaleStatus ? fixtureTailscaleExec(devTailscaleStatus, (f) => readFile(f, 'utf8')) : undefined,
   );
+  const cleanupPushRelay = registerPushRelayHandlers(() => daemonClient ?? null);
   // Guest bots (Bots page): unconditional like web, main window only.
   const cleanupGuestBots = registerGuestBotHandlers(() => daemonClient ?? null, getWindow);
   // Scheduled runs — unconditional like web: with no daemon the calls resolve
@@ -746,6 +748,7 @@ export function registerAllHandlers(
     if (cleanupPlanApprovals) cleanupPlanApprovals();
     if (cleanupAnsweredApprovals) cleanupAnsweredApprovals();
     cleanupWeb();
+    cleanupPushRelay();
     cleanupGuestBots();
     cleanupAutomation();
     cleanupChat();
