@@ -1,0 +1,120 @@
+{
+ "version": "Claude Code 2.1.358",
+ "cols": 60,
+ "rows": 40,
+ "buffer": "alternate",
+ "case": "korean",
+ "questions": [
+  {
+   "question": "지금 보낸 test 알림이 휴대폰 화면에 잘 왔나요? 이 질문은 phone 에서 답하면 이 창의 pages 가 바로 닫히고 또 답이 logs 에 남습니다. 셋 중 하나를 골라 주세요.",
+   "header": "확인 알림",
+   "multiSelect": false,
+   "options": [
+    {
+     "label": "바로 왔고 잘 열렸습니다",
+     "description": "알림이 소리와 함께 왔고 눌렀을 때 페이지가 바로 열렸고 글도 읽혔습니다"
+    },
+    {
+     "label": "알림은 왔지만 page 가 늦게 열림",
+     "description": "알림은 왔지만 test page 가 안 열려 한 번 더 눌러야 했고 또 느렸어요"
+    },
+    {
+     "label": "알림이 오지 않았어요",
+     "description": "몇 분을 기다려도 알림이 오지 않아서 앱을 직접 열어 혼자 글을 읽었어요"
+    }
+   ]
+  }
+ ],
+ "reported": "Your questions have been answered: \"지금 보낸 test 알림이 휴대폰 화면에 잘 왔나요? 이 질문은 phone 에서 답하면 이 창의 pages 가 바로 닫히고 또 답이 logs 에 남습니다. 셋 중 하나를 골라 주세요.\"=\"바로 왔고 잘 열렸습니다\". You can now continue with these answers in mind.",
+ "frames": [
+  {
+   "screen": [
+    "",
+    " ▐▛███▛█   Claude Code v2.1.358",
+    "▝▜██████▀  Opus 5.6 · API Usage Billing",
+    " ▝▝   ▝▝   ~/proj",
+    "",
+    "▎ Auto mode is now Claude Code's default permission mode.",
+    "▎ Auto mode lets Claude handle permission prompts ",
+    "▎ automatically. Claude checks each tool call for risky ",
+    "▎ actions and prompt injection before executing, runs the ",
+    "▎ ones it assesses as lower-risk, and blocks the rest.",
+    "▎ https://code.claude.com/docs/en/permission-modes",
+    "",
+    "❯ case korean                                               ",
+    "",
+    "● One moment.",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "────────────────────────────────────────────────────────────",
+    "  Ask · 확인 알림",
+    "",
+    "  │ 지금 보낸 test 알림이 휴대폰 화면에 잘 왔나요? 이",
+    "  │ 질문은 phone 에서 답하면 이 창의 pages 가 바로 닫히고",
+    "  │ 또 답이 logs 에 남습니다. 셋 중 하나를 골라 주세요.",
+    "  ❯ 1. 바로 왔고 잘 열렸습니다",
+    "       알림이 소리와 함께 왔고 눌렀을 때 페이지가 바로 ",
+    "       열렸고 글도 읽혔습니다",
+    "    2. 알림은 왔지만 page 가 늦게 열림",
+    "       알림은 왔지만 test page 가 안 열려 한 번 더 눌러야 ",
+    "       했고 또 느렸어요",
+    "    3. 알림이 오지 않았어요",
+    "       몇 분을 기다려도 알림이 오지 않아서 앱을 직접 열어 ",
+    "       혼자 글을 읽었어요",
+    "    4. Type something else",
+    "",
+    "  ↑/↓ to navigate · enter to select · esc to cancel"
+   ]
+  },
+  {
+   "key": "1",
+   "screen": [
+    "",
+    " ▐▛███▛█   Claude Code v2.1.358",
+    "▝▜██████▀  Opus 5.6 · API Usage Billing",
+    " ▝▝   ▝▝   ~/proj",
+    "",
+    "▎ Auto mode is now Claude Code's default permission mode.",
+    "▎ Auto mode lets Claude handle permission prompts ",
+    "▎ automatically. Claude checks each tool call for risky ",
+    "▎ actions and prompt injection before executing, runs the ",
+    "▎ ones it assesses as lower-risk, and blocks the rest.",
+    "▎ https://code.claude.com/docs/en/permission-modes",
+    "",
+    "❯ case korean                                               ",
+    "",
+    "● One moment.",
+    "",
+    "● Answered Claude's questions:",
+    "  ⎿  · 지금 보낸 test 알림이 휴대폰 화면에 잘 왔나요? 이 ",
+    "     질문은 phone 에서 답하면 이 창의 pages 가 바로 닫히고 ",
+    "     또 답이 logs 에 남습니다. 셋 중 하나를 골라 주세요. → ",
+    "     바로 왔고 잘 열렸습니다",
+    "",
+    "● Done.",
+    "",
+    "✻ Cooked for 0s · done 1:21 PM",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "       ",
+    "────────────────────────────────────────────────────────────",
+    "❯  ",
+    "────────────────────────────────────────────────────────────",
+    "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+   ]
+  }
+ ]
+}

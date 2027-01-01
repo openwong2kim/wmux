@@ -857,20 +857,31 @@ describe('other prompts on the pane while the answer runs', () => {
 });
 
 describe('what is refused before any key', () => {
-  it('a picker whose hint does not read, logging the screen as shapes only', async () => {
+  it('a question in a dialog it does not know, sent to the terminal, logging the screen as shapes only', async () => {
     const lines: string[] = [];
     const hint = SINGLE.initial.findIndex((row) => row.startsWith('Enter to select'));
     const garbled = SINGLE.initial.map((row, i) => (i === hint ? row.replace('cancel', ' ancel') : row));
     const h = makeRegistry({ log: (_level, message) => lines.push(message) }, garbled);
     const record = await create(h, COLOR_PAYLOAD);
     const result = await answer(h, record, { answers: [{ questionId: 'q0', keys: ['3'] }] });
-    expect(result).toMatchObject({ ok: false, reason: 'prompt-changed' });
+    expect(result).toMatchObject({ ok: false, reason: 'answer-in-terminal', answerRefusal: 'unsupported-shape' });
     expect(h.stepKeys).toEqual([]);
+    expect(stored(h, record.id).state).toBe('pending');
     const shape = lines.find((line) => line.includes('questions screen shape'));
     expect(shape).toContain('outcome=no-picker');
     expect(shape).toContain('1:☐:8 _ 0:a:33 _ 0:❯N.:8');
     expect(shape).toContain('2:N.:20 _ 0:a:49 +13_]');
     expect(shape).not.toMatch(/Color|Red|Which|Enter/);
+  });
+
+  it('not a dialog that was still being drawn at the first look', async () => {
+    const h = makeRegistry({}, SINGLE.initial.map((row) => (row.startsWith('Enter to select') ? '' : row)));
+    const record = await create(h, COLOR_PAYLOAD);
+    h.script = [['3', SINGLE.answered]];
+    let reads = 0;
+    h.onRead.fn = () => { if (++reads === 2) h.pane.rows = SINGLE.initial; };
+    expect(await answer(h, record, { answers: [{ questionId: 'q0', keys: ['3'] }] })).toMatchObject({ ok: true });
+    expect(h.stepKeys).toEqual(['3']);
   });
 
   it('a picker someone already touched', async () => {
@@ -1029,5 +1040,82 @@ describe("Claude Code's screen-reader layout", () => {
     expect(h.stepKeys).toEqual([]);
     expect(h.writes).toEqual([]);
     expect(stored(h, record.id).state).toBe('pending');
+  });
+});
+
+describe('the dialog Claude Code draws from 2.1.339 on', () => {
+  const load = (name: string) => {
+    const data = JSON.parse(fs.readFileSync(path.join(DIR, '..', 'claude-dialogs', '2.1.358', `claude-ask-${name}.json`), 'utf8')) as
+      { questions: unknown[]; frames: Array<{ key?: string; screen: string[] }> };
+    return {
+      payload: { hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', tool_input: { questions: data.questions } },
+      first: data.frames[0]!.screen,
+      script: data.frames.slice(1).map((f): [string, readonly string[]] => [f.key!, f.screen]),
+    };
+  };
+  const TYPED = '배터리가 적을 때, 밤에는 빼고';
+
+  it.each([
+    ['one question', 'korean-digit-60x40', [{ questionId: 'q0', keys: ['1'] }]],
+    ['typed text', 'single-other-60x40', [{ questionId: 'q0', keys: [], other: 'extra large, please' }]],
+    ['one multi-select question, which draws no review', 'multi-other-44x50', [{ questionId: 'q0', keys: ['1'], other: TYPED }]],
+    ['typed text as wide as the row takes', 'wide-other-60x40', [{ questionId: 'q0', keys: [], other: 'only what 급한 일 is about and never after six' }]],
+    ['several questions through the review', 'several-all-44x50', [
+      { questionId: 'q0', keys: ['1'] }, { questionId: 'q1', keys: ['1', '3'], other: TYPED }, { questionId: 'q2', keys: ['2'] }, { questionId: 'q3', keys: ['2'] }]],
+  ])('answers %s with the measured keys', async (_what, name, answers) => {
+    const { payload, first, script } = load(name);
+    const h = makeRegistry({}, first);
+    h.script = [...script];
+    const record = await create(h, payload);
+    expect(await answer(h, record, { answers })).toMatchObject({ ok: true });
+    expect(h.stepKeys).toEqual(script.map(([key]) => key));
+    expect(h.unexpected).toEqual([]);
+    expect(stored(h, record.id)).toMatchObject({ state: 'resolved', decision: 'approve' });
+  });
+
+  it('gives the report of one multi-select question the time of any last key', async () => {
+    const { payload, first, script } = load('multi-other-44x50');
+    const [enter, answered] = script.at(-1)!;
+    const gone = answered.filter((row) => !row.includes("Answered Claude's questions") && !row.includes('→'));
+    for (const [wait, outcome] of [[3_000, { ok: true }], [ASK_CONFIRM_WAIT_MS * 2, { ok: false, reason: 'answer-uncertain' }]] as const) {
+      const h = makeRegistry({}, first);
+      h.script = [...script.slice(0, -1), [enter, gone]];
+      let closedAt = 0;
+      h.onRead.fn = () => {
+        if (h.pane.rows === gone) closedAt ||= h.clock.now;
+        if (closedAt && h.clock.now - closedAt >= wait) h.pane.rows = answered;
+      };
+      const record = await create(h, payload);
+      expect(await answer(h, record, { answers: [{ questionId: 'q0', keys: ['1'], other: TYPED }] })).toMatchObject(outcome);
+    }
+  });
+
+  it('asks to send again when the read had cells it could not see', async () => {
+    const { payload, first } = load('single-digit-60x40');
+    const rows = first.map((row) => row.replace('esc to cancel', 'esc to  ancel'));
+    const h = makeRegistry({}, rows);
+    const read = async () => ({ rows, unknown: rows, mark: { bytes: 100, keyInputRevision: 3, incarnation: 'inc-1' }, cols: 60 });
+    const blind = makeRegistry({ readPromptScreen: read }, rows);
+    const answers = [{ questionId: 'q0', keys: ['2'] }];
+    expect(await answer(h, await create(h, payload), { answers })).toMatchObject({ ok: false, reason: 'answer-in-terminal' });
+    expect(await answer(blind, await create(blind, payload), { answers })).toMatchObject({ ok: false, reason: 'prompt-changed' });
+  });
+
+  it('cancels with one Esc', async () => {
+    const { payload, first } = load('single-cancel-60x40');
+    const h = makeRegistry({}, first);
+    const record = await create(h, payload);
+    expect(await answer(h, record, { action: 'deny' })).toMatchObject({ ok: true });
+    expect(h.writes).toEqual(['\x1b']);
+  });
+
+  it('keeps the record while the review or a scrolled list is up', async () => {
+    for (const rows of [load('several-all-44x50').script[11]![1], load('named-show-44x15').first]) {
+      const h = makeRegistry({}, rows);
+      const record = await create(h, COLOR_PAYLOAD);
+      expect(await answer(h, record, { answers: [{ questionId: 'q0', keys: ['3'] }] })).toMatchObject({ ok: false, reason: 'prompt-changed' });
+      expect(h.stepKeys).toEqual([]);
+      expect(stored(h, record.id).state).toBe('pending');
+    }
   });
 });

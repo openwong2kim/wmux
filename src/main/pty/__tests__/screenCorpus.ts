@@ -28,6 +28,12 @@ export async function captures(): Promise<Capture[]> {
       out.push({ name: `${dir}/${file}`, rows, raw: rows.join('\r\n') });
     }
   }
+  // Key by key runs of a newer Claude Code: the dialog as it is drawn first.
+  const dialogs = path.join(APPROVAL_FIXTURES, 'claude-dialogs');
+  for (const file of (fs.readdirSync(dialogs, { recursive: true }) as string[]).map((f) => f.split(path.sep).join('/')).filter((f) => f.endsWith('.json')).sort()) {
+    const rows = readJson(path.join(dialogs, file)).frames[0].screen as string[];
+    out.push({ name: `claude-dialogs/${file}`, rows, raw: rows.join('\r\n') });
+  }
   for (const file of fs.readdirSync(PTY_FIXTURES).filter((f) => f.endsWith('.json')).sort()) {
     const fixture = readJson(path.join(PTY_FIXTURES, file)) as {
       cols?: number | string; rows?: number | string;

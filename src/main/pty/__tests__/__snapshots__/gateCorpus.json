@@ -1631,6 +1631,223 @@
    "lastAgent": null,
    "active": []
   },
+  "claude-dialogs/2.1.339/claude-ask-multi-other-44x50.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.339/claude-ask-several-all-44x50.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.339/claude-ask-single-digit-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.339/claude-ask-single-other-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-ask-korean-digit-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-ask-multi-other-44x50.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-ask-named-show-44x15.json": {
+   "steps": [
+    []
+   ],
+   "lastAgent": null,
+   "active": []
+  },
+  "claude-dialogs/2.1.358/claude-ask-named-show-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-ask-plain-digit-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-ask-several-all-44x50.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-ask-single-cancel-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-ask-single-digit-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-ask-single-other-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-ask-two-all-118x43.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-ask-wide-other-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
   "pty/claude-code-2.1.310-trust-120x40.json#trust": {
    "steps": [
     []

@@ -70,6 +70,25 @@ A multi-select question with previews is drawn as usual.
 | preview question | a digit | Moves the cursor to that option and shows its preview; selects nothing |
 | preview question | `Enter` | Selects the option under the cursor: the next tab, the review, or (alone) the answer |
 
+Measured on Claude Code 2.1.358 (2027-01-01, 44 to 118 columns, main and
+alternate screen alike), drawn so since 2.1.339: the dialog is set in by two
+columns under an `Ask · <header>` row, or `Ask  A ✔   B   Submit` for several
+questions (wrapped between tabs on a narrow pane), with no bottom rule and no
+chat row. The free-text row reads `Type something else`, the key hint names
+what fits (from 2.1.341 at the latest in small letters). Keys are unchanged, except that `Enter` on
+the Submit row of ONE multi-select question answers at once, with no review.
+The review lists each question's header, not its text. In a list, an answer
+with a comma or a quote is quoted (`"plums, \"ripe\""`), on the review and in
+the answered block. A short pane keeps the header and the question and scrolls
+the options (`↓ 3.`, `+1 more option`). Option previews are no longer drawn:
+the tool refuses the field. The screens, key by key, are in
+`../claude-dialogs/` (2.1.339 and 2.1.358). To draw those of another version:
+
+    npm pack @anthropic-ai/claude-code-linux-arm64@<version> && tar xzf *.tgz
+    node scripts/claude-dialog-screens.mjs --claude package/claude --out <dir> --size 60x40
+
+It needs no login and no model: a stand-in on loopback answers Claude Code.
+
 The screens are in `claude-2.1.311/`, beside one synthetic screen (marked so
 in its `note`) of the shape a 57-column phone-sized pane logged with the box
 from column 31.
