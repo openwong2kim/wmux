@@ -369,7 +369,7 @@ function recordAllowsInput(record: DeviceRecord): boolean {
 export interface DevicePersistedState {
   version: 1;
   devices: DeviceRecord[];
-  /** The last UTC date (`YYYY-MM-DD`) added to the `unusedDays` counters. */
+  /** The last date (`YYYY-MM-DD`, local) added to the `unusedDays` counters. */
   unusedCountedDate?: string;
 }
 

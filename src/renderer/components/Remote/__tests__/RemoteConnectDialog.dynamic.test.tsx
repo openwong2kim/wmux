@@ -47,7 +47,7 @@ function stub(clip: string, enabled = true) {
 
 const onClose = vi.fn();
 const onLinkPane = vi.fn();
-async function render(props: { initialTab?: 'invite' | 'paste' } = {}) {
+async function render(props: { initialTab?: 'invite' | 'paste'; initialShare?: boolean } = {}) {
   await act(async () => root.render(<RemoteConnectDialog onClose={onClose} onLinkPane={onLinkPane} {...props} />));
   for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
 }
@@ -451,6 +451,19 @@ describe('one invite for A2A and the workspaces', () => {
     expect(web.pairCancel).toHaveBeenCalledTimes(1);
     expect(clipboard.writeText).toHaveBeenCalledWith(INVITE);
     expect(q('remote-connect-code')?.textContent).toBe(INVITE);
+  });
+
+  it('opened to share starts ticked, mints nothing before Create invite, then brings the link along', async () => {
+    stub('');
+    stubWeb();
+    await render({ initialTab: 'invite', initialShare: true });
+    await settle();
+    expect(share().getAttribute('aria-checked')).toBe('true');
+    expect(web.pairStart).not.toHaveBeenCalled();
+    await createInvite();
+    await settle();
+    expect(web.pairStart).toHaveBeenCalledWith('Computer', false, 'computer');
+    expect(writeEphemeral).toHaveBeenCalledWith(`${INVITE}\n${MINE}`, expect.any(Number));
   });
 
   it('does not cancel a code Share & pair minted since', async () => {

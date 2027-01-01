@@ -3,7 +3,7 @@ import { ServedDay, UNUSED_CHECK_MS, unusedEndsAt } from '../unusedDevices';
 
 const DAY = 24 * 60 * 60_000;
 const YEAR = 365 * DAY;
-const T0 = Date.UTC(2027, 0, 1, 9);
+const T0 = new Date(2027, 0, 1, 9).getTime();
 
 /** The dates a run of checks counts, each once in a row, as the store counts them. */
 function run(steps: Array<number>, start = T0): string[] {
@@ -47,7 +47,7 @@ describe('ServedDay', () => {
   });
 
   it('does not carry minutes over to the next date', () => {
-    const late = Date.UTC(2027, 0, 1, 23, 35);
+    const late = new Date(2027, 0, 1, 23, 35).getTime();
     expect(run(onTime(4), late)).toEqual([]);
     expect(run(onTime(5), late)).toEqual(['2027-01-02']);
   });

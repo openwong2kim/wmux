@@ -1,8 +1,9 @@
 /**
  * When a paired device that nobody uses loses its access.
  *
- * The unit is a COUNTED day, not a calendar day: a UTC date on which this
- * computer served for at least 30 minutes. A computer that is off or asleep
+ * The unit is a COUNTED day, not a calendar day: a date (this
+ * computer's own, so that "today" on the Remote page is the owner's) on which it
+ * served for at least 30 minutes. A computer that is off or asleep
  * counts nothing, and neither does a clock that jumps, so neither can end
  * every device at once. DeviceStore keeps the counter (`unusedDays`) and the
  * last counted date; WebTerminalServer runs the check.
@@ -35,7 +36,13 @@ export function unusedEndsAt(state: UnusedState, getsPushes: boolean): number | 
   return Math.max(UNUSED_DAYS_LIMIT + 1, state.unusedWarnedAt + UNUSED_WARNING_DAYS);
 }
 
-/** Serving time on the current UTC date, from checks UNUSED_CHECK_MS apart. */
+function localDate(ms: number): string {
+  const d = new Date(ms);
+  const two = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+/** Serving time on the current date, from checks UNUSED_CHECK_MS apart. */
 export class ServedDay {
   private date = '';
   private servedMs = 0;
@@ -43,14 +50,14 @@ export class ServedDay {
   constructor(private lastCheckAt: number) {}
 
   /**
-   * One check: the UTC date (`YYYY-MM-DD`) once 30 minutes were served on it,
+   * One check: the date (`YYYY-MM-DD`) once 30 minutes were served on it,
    * else null. A check that comes early or late by the clock (the computer
    * slept, the clock was set) adds nothing.
    */
   check(now: number): string | null {
     const elapsed = now - this.lastCheckAt;
     this.lastCheckAt = now;
-    const date = new Date(now).toISOString().slice(0, 10);
+    const date = localDate(now);
     if (date !== this.date) {
       this.date = date;
       this.servedMs = 0;

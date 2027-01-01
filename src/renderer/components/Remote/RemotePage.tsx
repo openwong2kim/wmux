@@ -162,7 +162,7 @@ export default function RemotePage() {
   /** What this PC asked other PCs to start, and what each lets it ask for (null: not read). */
   const [outgoing, setOutgoing] = useState<A2aSpawnOutgoingList | null>(null);
   const [spawnAsk, setSpawnAsk] = useState<{ place: A2aSpawnPlace; name: string } | null>(null);
-  const [connect, setConnect] = useState<{ tab?: ConnectTab } | null>(null);
+  const [connect, setConnect] = useState<{ tab?: ConnectTab; share?: boolean } | null>(null);
   const [addSsh, setAddSsh] = useState(false);
   const [checkSsh, setCheckSsh] = useState<{ id: string; label: string } | null>(null);
   const [sshStates, setSshStates] = useState<Record<string, SshTunnelState>>({});
@@ -832,7 +832,7 @@ export default function RemotePage() {
         <span className="wmux-remote-meta">{t(computer ? 'remotePage.endedComputer' : 'remotePage.ended')}</span>
         {statusCell('disconnected', false, null)}
         <span className="wmux-remote-acts">
-          <Button size="sm" variant="secondary" onClick={computer ? () => setConnect({ tab: 'invite' }) : pairPhone} data-remote-pair-again={d.deviceId}>{t('remote.pairAgain')}</Button>
+          <Button size="sm" variant="secondary" onClick={computer ? () => setConnect({ tab: 'invite', share: true }) : pairPhone} data-remote-pair-again={d.deviceId}>{t('remote.pairAgain')}</Button>
         </span>
         {/* A device record does not say which A2A PC it is, so the line says "if". */}
         {computer && pcs.length > 0 && <p className="wmux-remote-row-note">{t('remotePage.endedPcStays')}</p>}
@@ -1127,6 +1127,7 @@ export default function RemotePage() {
       {connect && (
         <RemoteConnectDialog
           initialTab={connect.tab}
+          initialShare={connect.share}
           onA2aStatus={setA2aStatus}
           // A tick later, so the read follows the Tailscale tab's close (it may turn PC messages off again).
           onClose={() => { setConnect(null); window.setTimeout(() => { void refresh(); }, 0); }}

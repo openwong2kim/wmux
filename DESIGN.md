@@ -2067,7 +2067,8 @@ Settings › LAN keeps only the listener switches. Top to bottom:
     until when opening wmux on it keeps its access. A device that ended that
     way keeps a row for 30 days after the live ones: "Access ended: not used
     for 90 days" in its meta, Disconnected, and **Pair again** (secondary),
-    which opens the phone pairing, or Connect a PC on Invite for a computer.
+    which opens the phone pairing, or for a computer Connect a PC on Invite
+    with sharing workspaces ticked.
     A computer's row says that access to shared screens ended and, while any
     A2A PC is paired, a line that a pairing under Other PCs still works. Ended
     rows are neutral, count neither in the group's number nor in the summary,

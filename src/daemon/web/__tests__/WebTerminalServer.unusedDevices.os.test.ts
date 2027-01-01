@@ -28,7 +28,7 @@ describe('unused devices over HTTP', () => {
 
   beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-web-unused-'));
-    clock = Date.UTC(2027, 0, 1, 12);
+    clock = new Date(2027, 0, 1, 12).getTime();
     store = new DeviceStore({ wmuxDir: dir, now: () => clock });
     const sessionManager = Object.assign(new EventEmitter(), {
       getSession: () => undefined,
