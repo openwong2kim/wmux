@@ -113,6 +113,20 @@ export function factFromLedgerTransition(t: LedgerTransition): FactDraft | null 
   else if (t.to === 'cancelled' && t.from === 'review_requested' && t.by.kind === 'system' && (t.summary ?? t.entry.summary) === STOPPED_BY_OWNER_SUMMARY) kind = 'task.failed';
   else if (t.to === 'input_required') kind = 'task.input_required';
   else return null;
+  return taskDraft(t, kind);
+}
+
+/**
+ * A bot's reported task that an agent cancelled (its own bot, as a rule):
+ * what its line in the room is written from, so that the task still reads as
+ * cancelled once its row is gone. No fact (factFromLedgerTransition): nobody
+ * is woken by it, and it blocks nothing in the morning report.
+ */
+export function cancelledReportDraft(t: LedgerTransition): FactDraft | null {
+  return t.from === 'review_requested' && t.to === 'cancelled' && t.by.kind === 'brain' && botOrigin(t.entry) ? taskDraft(t, 'task.failed') : null;
+}
+
+function taskDraft(t: LedgerTransition, kind: 'task.done' | 'task.failed' | 'task.input_required'): FactDraft {
   const e = t.entry;
   const botId = botOrigin(e);
   const reach = taskReach(e);

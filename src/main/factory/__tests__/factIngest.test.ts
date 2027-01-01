@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   factFromBotRefusal,
   factFromBusEvent,
+  cancelledReportDraft,
   factFromLedgerTransition,
   factFromMergeEffect,
   factFromVerdict,
@@ -143,6 +144,23 @@ describe('factFromLedgerTransition', () => {
     expect(factFromLedgerTransition(stop)).toMatchObject({ kind: 'task.failed', payload: { status: 'cancelled', from: 'review_requested', by: 'system', summary: 'stopped by owner' } });
     expect(factFromLedgerTransition({ ...stop, entry: { ...stop.entry, summary: 'closed' } })).toBeNull();
     expect(factFromLedgerTransition({ ...stop, by: { kind: 'worker', workspaceId: 'ws-task' } } as LedgerTransition)).toBeNull();
+  });
+
+  it('a bot\'s reported task that an agent cancelled is no fact, but has a draft for its line; any other end has none', () => {
+    const origin = { dispatch: { origin: { kind: 'bot' as const, botId: 'bot-lead1' } } };
+    const brain = { by: { kind: 'brain', workspaceId: 'ws-1' } };
+    const cancel = { ...transition('review_requested', 'cancelled', { ...origin, summary: 'not needed', summaryBy: 'brain' }), ...brain } as LedgerTransition;
+    expect(factFromLedgerTransition(cancel)).toBeNull();
+    expect(cancelledReportDraft(cancel)).toMatchObject({ kind: 'task.failed', ref: { botId: 'bot-lead1' }, payload: { status: 'cancelled', summary: 'not needed', summaryBy: 'brain' } });
+    const signed = { dispatch: { ...origin.dispatch, connectors: ['notion'], gatewayConnectors: ['notion'] } };
+    expect(cancelledReportDraft({ ...cancel, entry: { ...cancel.entry, ...signed } } as LedgerTransition)?.payload).not.toHaveProperty('summary');
+    // Closed by wmux, before its report (that is a fact), not a bot's, or completed.
+    for (const other of [
+      { ...cancel, by: { kind: 'system', workspaceId: 'ws-daemon' } },
+      { ...transition('working', 'cancelled', origin), ...brain },
+      { ...transition('review_requested', 'cancelled'), ...brain },
+      { ...transition('review_requested', 'completed', origin), ...brain },
+    ] as LedgerTransition[]) expect(cancelledReportDraft(other)).toBeNull();
   });
 
   it('a signed-in task\'s fact carries no summary (its worker\'s words stay with its bot); a plain task\'s does', () => {
