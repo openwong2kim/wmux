@@ -37,6 +37,7 @@ const BLOCKED_FILES = [
   '.git-credentials',
   '.env',
   '.wmux/daemon-auth-token',
+  '.wmux/push-relay.json',
 ];
 
 /**

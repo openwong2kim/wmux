@@ -25,6 +25,7 @@ import {
   type PushPayload,
 } from '../../shared/push/pushEnvelope';
 import type { PushRelayState, RelayTokenId } from './PushRelayState';
+import type { RelayAddress } from './RelaySettings';
 import {
   RELAY_QUEUE_CAP,
   RELAY_RETRY_BASE_MS,
@@ -53,10 +54,8 @@ export interface PushTarget {
 }
 
 export interface PushSenderDeps {
-  /** Relay base URL, e.g. `https://push.wmux.example`. Absent = push is off. */
-  relayUrl?: string;
-  /** The deployment-wide secret, for a relay that requires one. Absent = none is sent. */
-  relaySecret?: string;
+  /** The relay to send through now, asked for each send. Null = push is off. */
+  relay: () => RelayAddress | null;
   /** Devices that can be pushed to right now. Re-read per send — the roster moves. */
   targets: () => PushTarget[];
   /** Called when Apple says a token is dead (410), so we stop sending to it. */
@@ -96,6 +95,12 @@ export interface PushSendOptions {
   requires?: string;
   deviceIds?: readonly string[];
   yields?: boolean;
+  /**
+   * The person's own test. It is tried even where a send would wait: for a
+   * token Apple refused today, or a relay that said its service has ended. And
+   * only now: a busy relay's second try would come after the answer was read.
+   */
+  test?: boolean;
 }
 
 /**
@@ -145,8 +150,7 @@ export class PushSender {
     this.now = deps.now ?? Date.now;
     this.schedule = deps.schedule ?? ((fn, ms) => { setTimeout(fn, ms).unref(); });
     this.transport = new RelayTransport({
-      ...(deps.relayUrl !== undefined ? { relayUrl: deps.relayUrl } : {}),
-      ...(deps.relaySecret !== undefined ? { relaySecret: deps.relaySecret } : {}),
+      relay: deps.relay,
       ...(deps.state ? { state: deps.state } : {}),
       ...(deps.log ? { log: deps.log } : {}),
       ...(deps.now ? { now: deps.now } : {}),
@@ -254,7 +258,7 @@ export class PushSender {
   }
 
   private async send(payload: PushPayload, opts: PushSendOptions, call: number, isSecondTry = false): Promise<PushDeviceResult[]> {
-    const { relayUrl, state } = this.transport;
+    const { state } = this.transport;
     const results: PushDeviceResult[] = [];
     let attempted = 0;
     let failed = 0;
@@ -271,16 +275,17 @@ export class PushSender {
 
     for (const target of targets) {
       const { deviceId } = target;
+      if (!this.transport.enabled) break; // Switched off, or the relay removed, meanwhile.
       const id: RelayTokenId = {
-        relayUrl,
+        relayUrl: this.transport.relayUrl,
         apnsToken: target.push.apnsToken,
         ...(target.push.apnsEnvironment ? { apnsEnvironment: target.push.apnsEnvironment } : {}),
       };
-      if (!this.transport.mayAsk) {
+      if (!opts.test && !this.transport.mayAsk) {
         results.push({ deviceId, result: 'ended' });
         continue;
       }
-      if (state.isRefused(id)) {
+      if (!opts.test && state.isRefused(id)) {
         results.push({ deviceId, result: 'waiting' });
         continue;
       }
@@ -318,7 +323,7 @@ export class PushSender {
           ? { apnsEnvironment: target.push.apnsEnvironment }
           : {}),
         ...(receipt !== undefined ? { receipt } : {}),
-      });
+      }, { ask: opts.test === true });
 
       const answer = this.transport.answerFor(status);
       // Only Apple's own answer says anything about the token or the push. One
@@ -369,7 +374,7 @@ export class PushSender {
         // The relay is busy, not broken: once more, while the notification is
         // still worth reading.
         const wait = answer?.retryAfterMs ?? RATE_LIMIT_WAIT_MS;
-        const retrying = !isSecondTry && status === 429 && answer?.stage === 'relay' && this.now() - ts + wait < PUSH_MAX_AGE_MS;
+        const retrying = !isSecondTry && !opts.test && status === 429 && answer?.stage === 'relay' && this.now() - ts + wait < PUSH_MAX_AGE_MS;
         if (retrying) {
           busy.add(deviceId);
           busyFor = Math.max(busyFor, wait);

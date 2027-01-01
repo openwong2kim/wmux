@@ -16,6 +16,7 @@ import { waitFor } from '../../test-utils/waitFor';
 import { readSourceText } from '../../test-utils/sourceText';
 import { APP_ATTACHED_FILE, applyAppHostAtBoot, registerClientIdentify, takeAppSpawnedMarker } from '../appHostMarker';
 import { A2A_SPAWN_RPC } from '../../shared/a2aSpawn';
+import { PUSH_RELAY_RPC } from '../../shared/pushRelay';
 import { getDaemonAuthTokenPath, getWmuxHomeDir } from '../../shared/constants';
 import { handleRemote, REFUSED_APP_ONLY } from '../../cli/commands/remote';
 
@@ -591,6 +592,16 @@ describe('the app-host signals of a daemon (appHostMarker)', () => {
     expect(client.replies.get('omitted')).toMatchObject({ ok: true });
     expect(client.replies.get('array')).toMatchObject({ ok: true });
     expect([...ran].sort()).toEqual(['a2a.remote.hosts.list', 'a2a.remote.peers.list']);
+  });
+});
+
+describe('the push relay and the app\'s connection', () => {
+  it('only the app\'s own connection may read, set or test it', async () => {
+    const methods = Object.values(PUSH_RELAY_RPC);
+    const { pipe, token, ran } = await startServer('push-relay', methods);
+    const other = await callEach(pipe, token, methods, {});
+    for (const method of methods) expect(other.get(method)).toMatchObject({ ok: false, error: expect.stringContaining(NOT_FIRST_PARTY) });
+    expect(ran.size).toBe(0);
   });
 });
 

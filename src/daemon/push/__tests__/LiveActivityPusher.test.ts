@@ -78,8 +78,7 @@ function harness(
   // the transport's, and this pusher is supposed to inherit them rather than
   // grow its own.
   const transport = new RelayTransport({
-    relayUrl: 'https://relay.example',
-    relaySecret: 'shh',
+    relay: () => ({ relayUrl: 'https://relay.example', relaySecret: 'shh' }),
     fetchImpl,
     sleep: async () => undefined,
     now: () => now,
@@ -570,7 +569,7 @@ describe('LiveActivityPusher — a relay that is not there', () => {
     const state = new PushRelayState();
     const fetchImpl = vi.fn();
     const pusher = new LiveActivityPusher({
-      transport: new RelayTransport({ relayUrl: 'https://relay.example', state, fetchImpl }),
+      transport: new RelayTransport({ relay: () => ({ relayUrl: 'https://relay.example' }), state, fetchImpl }),
       targets: () => [withActivity()],
       counts: () => counts({ pendingApprovals: 1 }),
       forgetLiveActivityToken: () => undefined,

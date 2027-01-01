@@ -12,6 +12,7 @@
 // body means.
 
 import { PushRelayState, isRelayReceipt } from './PushRelayState';
+import type { RelayAddress } from './RelaySettings';
 
 /** Give up on the relay rather than hold a slot indefinitely. */
 export const RELAY_TIMEOUT_MS = 5_000;
@@ -37,10 +38,8 @@ export const RELAY_QUEUE_CAP = 32;
 export const RELAY_YIELDING_CAP = 8;
 
 export interface RelayTransportDeps {
-  /** Relay base URL, e.g. `https://push.wmux.example`. Absent = push is off. */
-  relayUrl?: string;
-  /** The deployment-wide secret, for a relay that requires one. Absent = none is sent. */
-  relaySecret?: string;
+  /** The relay to send through now, asked for each send. Null = push is off. */
+  relay: () => RelayAddress | null;
   /** What is kept about the relay, shared by every sender. Absent = in memory only. */
   state?: PushRelayState;
   log?: (level: 'info' | 'warn' | 'error', message: string) => void;
@@ -56,30 +55,8 @@ export interface RelayTransportDeps {
   noun?: string;
 }
 
-/**
- * The relay the environment names. The two variables are one bundle: with only
- * one of them set, push is off.
- */
-export function relayFromEnv(env: NodeJS.ProcessEnv): { relayUrl?: string; relaySecret?: string } {
-  const relayUrl = env.WMUX_PUSH_RELAY_URL;
-  const relaySecret = env.WMUX_PUSH_RELAY_SECRET;
-  return relayUrl && relaySecret ? { relayUrl, relaySecret } : {};
-}
-
 /** The relay's word that it no longer runs (with `stage: relay`). */
 const SERVICE_ENDED_REASON = 'service-ended';
-
-/** Plain HTTP is only permitted for local relay development. */
-function isSafeRelayUrl(value: string | undefined): boolean {
-  if (!value) return false;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' || (url.protocol === 'http:'
-      && (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]'));
-  } catch {
-    return false;
-  }
-}
 
 export class RelayTransport {
   private readonly deps: RelayTransportDeps;
@@ -118,9 +95,6 @@ export class RelayTransport {
     this.sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.tag = deps.tag ?? '[push]';
     this.noun = deps.noun ?? 'notification';
-    if (deps.relayUrl && !isSafeRelayUrl(deps.relayUrl)) {
-      deps.log?.('warn', `${this.tag} relay disabled: URL must use HTTPS or HTTP loopback`);
-    }
   }
 
   /**
@@ -132,8 +106,11 @@ export class RelayTransport {
    * notification because of it.
    */
   get enabled(): boolean {
-    if (process.env.WMUX_PUSH === '0') return false;
-    return isSafeRelayUrl(this.deps.relayUrl);
+    return this.relay() !== null;
+  }
+
+  private relay(): RelayAddress | null {
+    return process.env.WMUX_PUSH === '0' ? null : this.deps.relay();
   }
 
   /**
@@ -258,26 +235,32 @@ export class RelayTransport {
    * by being sent again, and hammering the relay with it is the behaviour the
    * rate limit exists to stop.
    *
-   * A relay that said its service has ended is asked once a day; null in
-   * between.
+   * A relay that said its service has ended is asked once a day (or when
+   * `ask` says so: a person's own test); null in between.
    */
-  async post(routePath: string, body: Record<string, unknown>): Promise<number | null> {
-    if (!isSafeRelayUrl(this.deps.relayUrl)) return null;
-    if (process.env.WMUX_PUSH === '0' || !this.mayAsk) return null;
-    this.state.noteAsked(this.relayUrl);
-    let status = await this.postOnce(routePath, body);
+  async post(routePath: string, body: Record<string, unknown>, opts: { ask?: boolean } = {}): Promise<number | null> {
+    this.lastAnswer = null;
+    const relay = this.relay();
+    if (!relay || !(opts.ask || this.mayAsk)) return null;
+    this.state.noteAsked(relay.relayUrl);
+    let status = await this.postOnce(relay, routePath, body);
     if (status === null || status >= 500) {
       await this.sleep(
         RELAY_RETRY_BASE_MS + Math.floor(jitterSeed(this.now()) * RELAY_RETRY_JITTER_MS),
       );
-      status = await this.postOnce(routePath, body);
+      // Not to a relay that was changed, removed or switched off meanwhile.
+      const now = this.relay();
+      if (now?.relayUrl === relay.relayUrl && now.relaySecret === relay.relaySecret) {
+        status = await this.postOnce(relay, routePath, body);
+      }
     }
-    this.noteService(status);
+    this.noteService(relay.relayUrl, status);
     return status;
   }
 
+  /** The address a `post` would go to now, or '' with push off. */
   get relayUrl(): string {
-    return this.deps.relayUrl ?? '';
+    return this.relay()?.relayUrl ?? '';
   }
 
   /** False while the relay's service has ended and it was asked today. */
@@ -290,33 +273,34 @@ export class RelayTransport {
     return this.state.serviceEndedSince(this.relayUrl);
   }
 
-  private noteService(status: number | null): void {
+  private noteService(relayUrl: string, status: number | null): void {
     const answer = this.answerFor(status);
     // Without its header it may be anything in front of the relay.
     if (!answer?.stage) return;
     if (!saysServiceEnded(answer)) {
-      this.state.noteServiceAnswers(this.relayUrl);
+      this.state.noteServiceAnswers(relayUrl);
       return;
     }
-    if (this.serviceEndedSince === null) {
+    if (this.state.serviceEndedSince(relayUrl) === null) {
       this.deps.log?.('warn', `${this.tag} the relay says its service has ended; it is asked again once a day`);
     }
-    this.state.noteServiceEnded(this.relayUrl);
+    this.state.noteServiceEnded(relayUrl);
   }
 
   /** One attempt. Returns the HTTP status, or null when it never got an answer. */
   private async postOnce(
+    relay: RelayAddress,
     routePath: string,
     body: Record<string, unknown>,
   ): Promise<number | null> {
-    const url = `${String(this.deps.relayUrl).replace(/\/+$/, '')}${routePath}`;
+    const url = `${relay.relayUrl.replace(/\/+$/, '')}${routePath}`;
     this.lastAnswer = null;
     try {
       const res = await this.fetchImpl(url, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          ...(this.deps.relaySecret ? { authorization: `Bearer ${this.deps.relaySecret}` } : {}),
+          ...(relay.relaySecret ? { authorization: `Bearer ${relay.relaySecret}` } : {}),
         },
         body: JSON.stringify(body),
         // A redirect off the pinned host would carry the bearer secret with it.

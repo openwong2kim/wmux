@@ -701,7 +701,7 @@ describe.skipIf(isWin)('what else the fence closes', () => {
     fs.mkdirSync(path.join(dir, 'factory'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'factory', 'secrets.json.bak'), '{}');
     const secrets = workerFenceDataDirSecrets(dir);
-    for (const rel of ['daemon-auth-token', 'accounts', 'a2a', 'lanlink', 'factory/secrets.json', 'factory/secrets.json.bak', 'factory/claude-api-key.json', 'factory/worker-settings']) {
+    for (const rel of ['daemon-auth-token', 'push-relay.json', 'accounts', 'a2a', 'lanlink', 'factory/secrets.json', 'factory/secrets.json.bak', 'factory/claude-api-key.json', 'factory/worker-settings']) {
       expect(secrets, rel).toContain(path.join(dir, ...rel.split('/')));
     }
     const s = settingsOf(create(LINE)!.initialCommand!);

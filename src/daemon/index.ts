@@ -347,7 +347,9 @@ import { CodexCwdBinder, codexLiveFor, describeCodexPane, readProcessStartMs, ty
 import { claudeLaunchedInBypass, commandLineBinding, paneRunsBypassClaude, settleStoppedBinding, withCaptureTsNotAhead, type AgentLaunchFact } from './transcript/agentCommandLineBinding';
 import { PushRelayState } from './push/PushRelayState';
 import { PushSender } from './push/PushSender';
-import { RelayTransport, relayFromEnv } from './push/RelayTransport';
+import { RelayTransport } from './push/RelayTransport';
+import { RelaySettings } from './push/RelaySettings';
+import { registerPushRelayRpc } from './push/pushRelayRpc';
 import { LiveActivityPusher, type LiveActivityCounts } from './push/LiveActivityPusher';
 import {
   approvalPushCollapseId,
@@ -11226,15 +11228,16 @@ async function main(): Promise<void> {
   });
 
   // Push. Inert unless a relay is configured, which is the normal state until
-  // the relay is deployed — an unconfigured install must not log a failure per
-  // notification. `WMUX_PUSH=0` turns it off outright.
+  // a person enters their own — an unconfigured install must not log a failure
+  // per notification. `WMUX_PUSH=0` turns it off outright.
   //
   // Subscribed to the registry rather than called from the hook path: the
   // bridge runs on a 2s budget inside the agent's process and must never wait
   // on us, and `notify` is fire-and-forget by construction.
   const pushRelayState = new PushRelayState({ dir: getWmuxDir(), log: (level, msg) => log(level, msg) });
+  const relaySettings = new RelaySettings({ dir: getWmuxDir(), env: process.env, log: (level, msg) => log(level, msg) });
   const pushSender = new PushSender({
-    ...relayFromEnv(process.env),
+    relay: () => relaySettings.current(),
     state: pushRelayState,
     // Most approvals end without a push that says so. By the pane too: a record
     // replaced within its episode is pushed once, under the first one's id.
@@ -11243,6 +11246,16 @@ async function main(): Promise<void> {
     targets: () => getDeviceStore().pushTargets(),
     forgetPush: (deviceId) => getDeviceStore().forgetPush(deviceId),
     log: (level, msg) => log(level, msg),
+  });
+  registerPushRelayRpc({
+    onRpc: (method, handler) => pipeServer.onRpc(method, handler),
+    settings: relaySettings,
+    sender: pushSender,
+    // The phones are known once the daemon has read its stores.
+    phones: async () => {
+      await afterRestore();
+      return getDeviceStore().pushTargets().map(({ deviceId, name }) => ({ deviceId, name }));
+    },
   });
   // The phone-less path, alongside push rather than instead of it. Inert until
   // the operator puts a URL in `config.notifySinks`; `WMUX_NOTIFY_SINKS=0`
@@ -11352,7 +11365,7 @@ async function main(): Promise<void> {
   // decrypt one. Inert on the same terms push is.
   liveActivityPusher = new LiveActivityPusher({
     transport: new RelayTransport({
-      ...relayFromEnv(process.env),
+      relay: () => relaySettings.current(),
       state: pushRelayState,
       log: (level, msg) => log(level, msg),
       tag: '[live-activity]',
