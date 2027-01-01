@@ -3404,7 +3404,7 @@ export const zh = {
   'room.notice.gate.stopped.signedIn': "不显示输出：此任务登录了你的应用或网站。",
   'room.notice.gate.stopped.again': "重试",
   'room.notice.approval.onCard': "尚未批准：此请求源自外部文本，请在它的卡片上批准",
-  'room.notice.approval.onCard.many': "尚未批准：其中 {count} 个请求源自外部文本，请在各自的卡片上批准",
+  'room.notice.approval.onCard.many': "尚未批准任何请求：{total} 个请求中有 {count} 个源自外部文本，请在各自的卡片上批准",
   'room.notice.gate.skipped': "检查已跳过（{reason}）：任务保持打开",
   'room.notice.gate.skipped.titled': "{title} 的检查已跳过（{reason}）：任务保持打开",
   'room.notice.gate.reason.gate_unavailable': "检查命令无法启动",

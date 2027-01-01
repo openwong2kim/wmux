@@ -129,6 +129,16 @@ describe('worker_message', () => {
       __resetKeyPermitsForTesting();
     });
 
+    it('a list that is full, or has the files already, asks the owner nothing', async () => {
+      const askWords = vi.fn(() => null);
+      const full = await send(listed({ filesShown: true, files: Array.from({ length: 31 }, (_, i) => `f${i}`) }), 'add files: a.ts, b.ts', { askWords });
+      expect(full.result).toMatchObject({ ok: true, note: expect.stringMatching(/added nothing: .*at most 32 entries/) });
+      expect(full.addFiles).not.toHaveBeenCalled();
+      const there = await send(listed({ filesShown: true }), 'add files: src', { askWords });
+      expect(there.result).toMatchObject({ ok: true, note: expect.stringContaining('src') });
+      for (const c of askWords.mock.calls as unknown[][]) expect(c).toHaveLength(3);
+    });
+
     it('an unclear line, a task with no list and a row that refuses add nothing, and the bot is told why', async () => {
       for (const [task, text, why] of [
         [listed(), 'please add files: docs', 'a line of its own'], [listed(), 'add files: ../x', 'leaves the repository'], [listed(), 'add files: **', 'whole repository'],

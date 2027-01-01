@@ -427,6 +427,11 @@ export function isOwnerApprovalText(text: unknown): boolean {
   return hasOnlyApprovalWords(text) && !/[?？][\s.!~?？,]*$/u.test(text as string);
 }
 
+/** Approval words that say what they approve ("merge it"), not only yes. Pure. */
+export function namesTheApproval(text: string): boolean {
+  return hasOnlyApprovalWords(text) && /^(머지|올려|승인|merge|approve|ship|zatwierdź|批准)/u.test(text.trim().toLowerCase());
+}
+
 /** Short, and one of OWNER_APPROVAL_WORDS once trimmed, lowercased and
  *  stripped of trailing punctuation and a 요/주세요/please. Asked as a
  *  question too, which approves nothing. Pure. */

@@ -201,11 +201,11 @@ describe('the same gate failure twice', () => {
     ports = { ...live, questions: () => null };
     await fails('x');
     await fails('x');
-    // Cancelled while the owner is being asked.
+    // It fails while the owner is being asked.
     const ask = async (...a: Parameters<HandoffRouter['askAboutStop']>): Promise<string | null> => {
       const id = await router.askAboutStop(...a);
       expect(open()).toHaveLength(1);
-      await move('cancelled');
+      await move('failed');
       return id;
     };
     await stopOnSameFailure(TASK, { ...live, questions: () => ({ askAboutStop: ask, closeStopQuestion: (...a) => router.closeStopQuestion(...a), get: (id) => router.get(id) }) });
@@ -214,6 +214,11 @@ describe('the same gate failure twice', () => {
     await stopOnSameFailure(TASK, live);
     expect(questions()).toHaveLength(1);
     expect(row().sameFailure?.stopped).toBeUndefined();
+    // Taken up again (factoryWiring.ts), the owner is asked before another round.
+    await move('working');
+    await stopOnSameFailure(TASK, live);
+    expect(open()).toHaveLength(1);
+    expect(row().sameFailure?.stopped).toBe(true);
   });
 
   it('a stop overtaken by a newer failure closes its own question only', async () => {

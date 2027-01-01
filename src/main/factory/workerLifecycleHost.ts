@@ -750,7 +750,7 @@ export function startWorkerLifecycle(deps: WorkerLifecycleDeps): () => Promise<v
       addFiles: (taskId, files) => ledger.addFiles(taskId, files, Date.now()),
       askWords: (botId, taskId, text, adds) => askWorkerWords(botId, { tool: 'worker_resume', taskId, text }, wordsTask(ledger.get(taskId)), adds),
       gateStopped: (taskId) => gateStopRefusal(ledger.get(taskId)),
-      ownerResumed: (taskId) => { if (ledger.get(taskId)?.sameFailure?.stopped) void liftGateStop(taskId); },
+      ownerResumed: (taskId) => { if (ledger.get(taskId)?.sameFailure) void liftGateStop(taskId); },
       stoppedByOwner: (taskId) => {
         const row = ledger.get(taskId);
         return !!row && row.status === 'cancelled' && row.summary === STOPPED_BY_OWNER && row.updatedBy.kind === 'system';

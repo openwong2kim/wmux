@@ -910,7 +910,7 @@ describe('a request that started from outside text is approved on its card', () 
     const one = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
     const said = r.ownerSays('merge it');
     expect(lines()).toHaveLength(1);
-    expect(lines()[0]).toMatchObject({ kind: 'fact', actor: { kind: 'system' }, threadId: said.threadId, replyTo: one.cardId, notice: { args: { count: 1 } } });
+    expect(lines()[0]).toMatchObject({ kind: 'fact', actor: { kind: 'system' }, threadId: said.threadId, replyTo: one.cardId, notice: { args: { count: 1, total: 1 } } });
     expect(lines()[0].seq).toBeGreaterThan(said.seq);
     // The same message read again says nothing twice.
     r.svc.onOwnerCard(said);
@@ -918,7 +918,7 @@ describe('a request that started from outside text is approved on its card', () 
     await r.ask(DEV, { action: 'merge', prNumber: 2, reason: 'y' });
     r.ownerSays('merge them');
     expect(lines()).toHaveLength(2);
-    expect(lines()[1]).toMatchObject({ replyTo: one.cardId, notice: { args: { count: 2 } } });
+    expect(lines()[1]).toMatchObject({ replyTo: one.cardId, notice: { args: { count: 2, total: 2 } } });
   });
 
   it.each(['승인', '승인해 줘', 'Zatwierdź', '批准'])('the button\'s own word approves no outside request and says where it is approved; a refusal or a question approves nothing: %s', async (word) => {
@@ -943,6 +943,11 @@ describe('a request that started from outside text is approved on its card', () 
     const own = await r.ask(DEV, { action: 'merge', prNumber: 1, reason: 'x' });
     r.ownerSays('머지해?');
     expect(state(r, own)).toBe('pending');
+    // A bare yes may answer what the bot said to the question.
+    for (const yes of ['응', 'yes', 'ok', 'go ahead']) {
+      r.ownerSays(yes);
+      expect(state(r, own), yes).toBe('pending');
+    }
     r.ownerSays('머지해');
     expect(state(r, own)).toBe('approved');
   });
@@ -972,6 +977,9 @@ describe('a request that started from outside text is approved on its card', () 
     const second = await ask(2, ownFirst);
     r.ownerSays('merge it');
     expect([state(r, first), state(r, second)]).toEqual(['pending', 'pending']);
+    // The line says that none of the two was approved.
+    const line = r.writer.read(WS, { limit: 50 }).cards.find((c) => c.notice?.code === 'approval.onCard');
+    expect(line).toMatchObject({ title: expect.stringContaining('Nothing approved yet'), notice: { args: { count: 1, total: 2 } } });
     // A reply names one request: the outside one stays, the other is approved.
     const [own, outside] = ownFirst ? [first, second] : [second, first];
     expect(reply(r, outside.cardId)).toEqual([]);

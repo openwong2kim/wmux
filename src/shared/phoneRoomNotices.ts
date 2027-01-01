@@ -137,7 +137,7 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'files.ask': bodied('files.ask', { bot: 'string' }),
   // The owner's typed words reached a request that is approved on its card only
   // (approvals.ts); the card answers the first one's (`replyTo`).
-  'approval.onCard': { args: { count: 'number' }, titles: [k('approval.onCard'), `${k('approval.onCard')}.many`] },
+  'approval.onCard': { args: { count: 'number', total: 'number' }, titles: [k('approval.onCard'), `${k('approval.onCard')}.many`] },
   'budget.held': titled('budget.held', { bot: 'string', until: 'number' }, ['room.notice.budget.held.at', 'room.notice.budget.held.manual']),
   'bot.usageLimit': titled('bot.usageLimit', { bot: 'string', until: 'number' }),
   'bot.error': titled('bot.error', { bot: 'string' }),

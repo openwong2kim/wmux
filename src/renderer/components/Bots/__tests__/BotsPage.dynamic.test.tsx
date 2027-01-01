@@ -3756,6 +3756,24 @@ describe('Bots page', () => {
     expect(into).toHaveBeenCalled();
   });
 
+  it('in an open thread the line leads to the card there', async () => {
+    groups = [];
+    const T = 'task:wtask-line' as RoomCard['threadId'];
+    const asked = card({ workspaceId: 'w1', actor: by('w1', LEAD), kind: 'approval', state: 'open', threadId: T, title: 'Merge PR #1 at abc1234?', refs: { approvalId: 'apr-00000000000000a1' }, at: 3_100 });
+    const said = card({ workspaceId: 'w1', actor: { kind: 'human' }, kind: 'human', threadId: T, refs: { botId: LEAD }, title: 'merge it', at: 3_200 });
+    const line = card({ workspaceId: 'w1', actor: { kind: 'system' }, kind: 'fact', threadId: T, title: 'stored English', replyTo: asked.id, notice: { code: 'approval.onCard', args: { count: 1, total: 1 } }, at: 3_201 });
+    cards = [cards[0], asked, said, line];
+    seedRooms();
+    await render(<BotsPage />);
+    await act(async () => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+    await act(async () => { useStore.getState().openBotFromInbox({ botId: LEAD, thread: { workspaceId: 'w1', threadId: T } }); });
+    const panel = q('[data-bots-thread-panel]')!;
+    const into = vi.fn();
+    panel.querySelector<HTMLElement>(`[data-room-card-id="${asked.id}"]`)!.scrollIntoView = into;
+    await act(async () => panel.querySelector<HTMLButtonElement>('[data-bots-to-card]')!.click());
+    expect(into).toHaveBeenCalled();
+  });
+
   it('a plan answered in the home leaves it, the counts drop, and the chat shows it answered', async () => {
     const plan = card({ workspaceId: 'w1', actor: by('w1', LEAD), kind: 'plan', state: 'open', threadId: `dm:${LEAD}`, title: 'Release plan', body: 'Ship it', at: 3_200 });
     const other = card({ workspaceId: 'w1', actor: by('w1', VERIFIER), kind: 'proposal', state: 'open', threadId: `dm:${VERIFIER}`, title: 'Bump deps', at: 3_300 });

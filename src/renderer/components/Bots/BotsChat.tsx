@@ -1315,13 +1315,18 @@ function BotsThreadPanel({ conversation, cards, workspaceId, threadId, ctx: pare
   /** The panel's width beside the chat (the splitter's). */
   style?: React.CSSProperties;
 }) {
-  const ctx = { ...parentCtx, hideThread: threadId };
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const onCard = (cardId: string): void => {
+    const el = [...(scrollRef.current?.querySelectorAll<HTMLElement>('[data-room-card-id]') ?? [])].find((n) => n.dataset.roomCardId === cardId);
+    if (el) el.scrollIntoView?.({ block: 'center' });
+    else parentCtx.onCard?.(cardId);
+  };
+  const ctx = { ...parentCtx, hideThread: threadId, onCard };
   const { t } = ctx;
   const label = threadLabel(threadId, t, ctx.taskTitle, ctx.requestTitle);
   const [root, ...replies] = cards;
   const rootItems = root ? buildTimeline([{ kind: 'card', card: root }], { waits }) : [];
   const replyItems = buildTimeline(replies.map((card): RoomEntry => ({ kind: 'card', card })), { waits });
-  const scrollRef = useRef<HTMLDivElement>(null);
   const lastId = cards[cards.length - 1]?.id ?? '';
   // Not while the window is hidden (see BotsChat's own pin): the pin missed
   // then is made when the window is shown again.
@@ -3084,6 +3089,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   // A work item's card: its detail opens in the Work panel, its question
   // goes where Work's own link goes (openAsk, defined below).
   const openAskRef = useRef<(cardId: string) => void>(() => undefined);
+  const openWaitingRef = useRef<(cardId: string) => void>(() => undefined);
   const openItem = useCallback((n: number) => {
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
@@ -3112,7 +3118,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       else openItem(n);
     },
   } : undefined), [itemBot, heldItems, workCtx, markdown, roomCards]);
-  const ctx: RowCtx = { t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, onCard: (cardId) => openAskRef.current(cardId), onFold, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
+  const ctx: RowCtx = { t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, onCard: (cardId) => openWaitingRef.current(cardId), onFold, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
   // The open thread is read whole, from its first card (the cached room
   // timeline holds only its newest page), and shown from every card read
   // for the room — not only this conversation's.
@@ -3234,6 +3240,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   openAskRef.current = openAsk;
   // A waiting card stands in the chat whatever its thread (the live line).
   const openWaiting = useCallback((cardId: string) => { if (!showCard(cardId)) openAsk(cardId); }, [showCard, openAsk]);
+  openWaitingRef.current = openWaiting;
   useEffect(() => {
     const id = pendingAsk.current;
     if (id && scrollToCard(id)) pendingAsk.current = null;

@@ -20,7 +20,7 @@
 // Otherwise the message goes as it is, nothing is added, and the bot is told.
 
 import type { LedgerEntry } from '../../shared/ledger';
-import { ADD_FILES_PREFIX, allowedFilesOf, ownerReadFiles, parseAddFiles, shownPath } from '../../shared/agreedFiles';
+import { ADD_FILES_PREFIX, allowedFilesOf, filesToAdd, ownerReadFiles, parseAddFiles, shownPath } from '../../shared/agreedFiles';
 
 /** What a message's `add files:` line will do, judged when it is asked. */
 export type AddFilesPlan = (AddsFiles & { needsOwner: string | null }) | { why: string };
@@ -49,7 +49,10 @@ export function planAddFiles(row: Pick<LedgerEntry, 'dispatch'> | null, text: st
   if ('error' in said) return { why: said.error };
   const d = row?.dispatch;
   if (!d?.files?.length) return { why: 'this task was started with no list of files, so nothing holds it back' };
-  const needsOwner = !clean
+  const fresh = filesToAdd(d, said.files);
+  if ('error' in fresh) return { why: fresh.error };
+  // All on the list already: nothing to ask about.
+  const needsOwner = fresh.length === 0 ? null : !clean
     ? 'this turn or its conversation carried outside text'
     : ownerReadFiles(d) ? 'the owner read this task\'s list on a card' : null;
   return { files: said.files, needsOwner, clean, taskTainted: d.origin?.tainted !== false };

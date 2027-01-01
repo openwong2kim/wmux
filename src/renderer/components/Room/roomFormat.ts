@@ -416,7 +416,7 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   const budget = budgetNoticeKeys(notice.code, args);
   if (budget) return { title: t(budget.title, vars), body: t(budget.body, vars) };
   // Its body sends the phone's reader to the computer, where this is.
-  if (/^(key|start|message|resume)\.ask$/.test(notice.code)) return { title: t(`room.notice.${notice.code}`, vars), body: t('room.approval.keyUse.once') };
+  if (/^(key|start|message|resume|files)\.ask$/.test(notice.code)) return { title: t(`room.notice.${notice.code}`, vars), body: t('room.approval.keyUse.once') };
   // The question about a stopped task: main's words, then the output block as it is.
   if (notice.code === 'gate.stopped') {
     const key = 'room.notice.gate.stopped';
@@ -458,7 +458,7 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   const key = `room.notice.${notice.code}`;
   // A PR closed with no title known says only its number; a worker card
   // written before it named its task says what happened only.
-  const titleKey = notice.code === 'approval.onCard' && Number(args.count) > 1 ? `${key}.many`
+  const titleKey = notice.code === 'approval.onCard' && Number(args.total) > 1 ? `${key}.many`
     : UNTITLED_NOTICE_CODES.has(notice.code) && args.title === undefined ? `${key}.untitled`
     // A no-changes skip names its task (a card written before it did does not).
     : notice.code === 'gate.skipped' && typeof args.title === 'string' ? `${key}.titled`

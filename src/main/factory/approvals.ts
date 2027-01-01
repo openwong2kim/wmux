@@ -94,6 +94,7 @@ import {
   firstRuleSkip,
   hasOnlyApprovalWords,
   isOwnerApprovalText,
+  namesTheApproval,
   type ActAction,
   type ApprovalAct,
   type ApprovalActRepo,
@@ -548,10 +549,12 @@ export function typedApprovalTargets(
   // Right above the message: after the owner's previous message in the
   // thread that said something else (its words were about what came before
   // it); "merge it" said twice still means the same requests, as does
-  // "merge it?" and then "merge it".
+  // "merge it?" and then "merge it". A bare "yes" after such a question may
+  // answer what the bot said to it.
+  const named = namesTheApproval(text);
   const before = threadCards.filter((c) => c.seq < message.seq);
   const previousOwner = before
-    .filter((c) => c.kind === 'human' && c.actor.kind === 'human' && !hasOnlyApprovalWords(c.body?.trim() ? c.body : c.title))
+    .filter((c) => c.kind === 'human' && c.actor.kind === 'human' && !(named ? hasOnlyApprovalWords : isOwnerApprovalText)(c.body?.trim() ? c.body : c.title))
     .reduce((m, c) => Math.max(m, c.seq), -Infinity);
   // The words may answer a question instead: none while one asked since
   // the owner's previous message is open.
@@ -2418,12 +2421,11 @@ export class ApprovalService {
     if (onCard.length > 0) {
       this.log(`[factory] typed words approved nothing: ${onCard.map((r) => r.requestId).join(', ')} started from outside text and is approved on its card`);
       // Said once per message (its clientPostId); the press leads to the card.
-      const many = onCard.length > 1;
       writer.post({
         workspaceId: stored.workspaceId, threadId: stored.threadId, kind: 'fact', actor: { kind: 'system' },
-        title: many ? `Nothing approved yet: ${onCard.length} of these requests started from outside text and are approved on their cards`
+        title: ids.length > 1 ? `Nothing approved yet. Requests: ${ids.length}. Started from outside text, so approved on their own card: ${onCard.length}`
           : 'Not approved yet: this request started from outside text and is approved on its card',
-        notice: { code: 'approval.onCard', args: { count: onCard.length } },
+        notice: { code: 'approval.onCard', args: { count: onCard.length, total: ids.length } },
         replyTo: onCard[0].cardId,
         clientPostId: `approval-on-card:${stored.id}`,
       });

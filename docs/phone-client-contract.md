@@ -5424,7 +5424,7 @@ worded (the values listed); a value not listed means the English `title`.
 | `message.ask` | `bot` string | `Let {bot} send this to its worker?` | As `start.ask`, for a message to a running worker. |
 | `resume.ask` | `bot` string | `Let {bot} resume its worker with this?` | As `start.ask`, for resuming a stopped worker with words. |
 | `files.ask` | `bot` string | `Let {bot} add files to what this task may change?` | The same card for a message to a task's worker that adds files to the list agreed before the task started. Answered on the computer only. |
-| `approval.onCard` | `count` number | `Not approved yet: this request started from outside text and is approved on its card`<br>`Nothing approved yet: {count} of these requests started from outside text and are approved on their cards` | Under the owner's typed approval that approved nothing. The second title with `count` above 1. `replyTo`: the (first) request's card. |
+| `approval.onCard` | `count`, `total` number | `Not approved yet: this request started from outside text and is approved on its card`<br>`Nothing approved yet. Requests: {total}. Started from outside text, so approved on their own card: {count}` | Under the owner's typed approval that approved nothing. `total`: the requests the words reached, `count`: those of them that are approved on their card only. The second title with `total` above 1. `replyTo`: the (first) request's card. |
 | `budget.held` | `bot` string, `until` number | `Queued: {bot} is out of turns` | `until`: when it has turns again. |
 | `bot.usageLimit` | `bot` string, `until` number | `{bot} hit its usage limit; it picks up again at {time}` | `{time}` is `until`. |
 | `bot.error` | `bot` string | `{bot} hit an error` | — |

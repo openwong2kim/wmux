@@ -2760,7 +2760,7 @@ export const ko = {
   'room.notice.gate.stopped.signedIn': "이 작업은 내 앱이나 사이트에 로그인되어 있어서 출력은 보여 주지 않아요.",
   'room.notice.gate.stopped.again': "다시 시도",
   'room.notice.approval.onCard': "아직 승인되지 않았어요. 외부 글에서 시작된 요청이라 카드에서 승인해요.",
-  'room.notice.approval.onCard.many': "아직 승인되지 않았어요. 이 중 {count}건은 외부 글에서 시작된 요청이라 카드에서 승인해요.",
+  'room.notice.approval.onCard.many': "아직 아무것도 승인되지 않았어요. 요청 {total}건 중 {count}건은 외부 글에서 시작돼서 카드에서 승인해요.",
   'room.notice.gate.skipped': "게이트 건너뜀 ({reason}): 작업은 열린 채로 둠",
   'room.notice.gate.skipped.titled': "{title} 게이트 건너뜀 ({reason}): 작업은 열린 채로 둠",
   'room.notice.gate.reason.gate_unavailable': "게이트 명령을 시작하지 못함",

@@ -268,14 +268,20 @@ export class KeyAsks {
     const bot = this.ports.bot?.(botId) ?? null;
     if (!bot) return both ? { why: 'wmux cannot ask the owner about these words now' } : null;
     const from = foldersOfWords(botId) ?? (both ? [UNKNOWN_FOLDER] : null);
+    const files = adds ? filesReason({ bot, files: adds.files }) : null;
+    const leave = both ? leaveReason({ bot, folders: both.folders, remembered: conversationRemembers(botId), tool: w.tool }) : null;
+    const reason = leave && files ? joinReasons(leave, files) : leave ?? files;
+    if (!reason) return null;
     const a: KeyAskInput = {
       bot: bot.binding, words: w, ...(from ? { from } : {}), connectors: [],
-      reason: both ? leaveReason({ bot, folders: both.folders, remembered: conversationRemembers(botId), tool: w.tool }) : filesReason({ bot, files: adds?.files ?? [] }),
+      reason,
       request: { args: { titles: [task.title], preset: task.preset ?? '' }, tainted: both !== null || adds?.taskTainted !== false, guest: false },
       ...(task.repoKey ? { repo: task.repoKey } : {}),
       tasks: [{ title: task.title, text: w.text.trim() }],
     };
-    const permit = this.permitFor(a);
+    // A yes to these very words on the files' card stands, also when its
+    // notice (a task started from outside text) made the conversation hold both.
+    const permit = this.permitFor(a) ?? (leave && files ? this.permitFor({ ...a, reason: files }) : null);
     if (permit) return { permit };
     if (both) return { why: this.ask(a) };
     return adds?.clean ? { why: `${this.ask(a)}. Without its "${ADD_FILES_PREFIX.trim()}" line a message goes at once` } : null;

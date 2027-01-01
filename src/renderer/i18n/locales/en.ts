@@ -3375,7 +3375,7 @@ export const en = {
   'room.notice.gate.stopped.signedIn': "The output is not shown: this task is signed in to an app or a site of yours.",
   'room.notice.gate.stopped.again': "Try again",
   'room.notice.approval.onCard': "Not approved yet: this request started from outside text and is approved on its card",
-  'room.notice.approval.onCard.many': "Nothing approved yet: {count} of these requests started from outside text and are approved on their cards",
+  'room.notice.approval.onCard.many': "Nothing approved yet. Requests: {total}. Started from outside text, so approved on their own card: {count}",
   'room.notice.gate.skipped': "Gate skipped ({reason}): task left open",
   'room.notice.gate.skipped.titled': "Gate skipped for {title} ({reason}): task left open",
   'room.notice.gate.reason.gate_unavailable': "the gate command could not start",

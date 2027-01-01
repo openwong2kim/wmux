@@ -3320,7 +3320,7 @@ export const pl = {
   'room.notice.gate.stopped.signedIn': "Wyjście nie jest pokazane: to zadanie jest zalogowane do Twojej aplikacji lub witryny.",
   'room.notice.gate.stopped.again': "Spróbuj ponownie",
   'room.notice.approval.onCard': "Jeszcze nie zatwierdzono: ta prośba zaczęła się od tekstu z zewnątrz i zatwierdza się ją na jej karcie",
-  'room.notice.approval.onCard.many': "Jeszcze nic nie zatwierdzono: {count} z tych próśb zaczęły się od tekstu z zewnątrz i zatwierdza się je na ich kartach",
+  'room.notice.approval.onCard.many': "Jeszcze nic nie zatwierdzono. Próśb: {total}. Z tekstu z zewnątrz, więc zatwierdzanych na własnej karcie: {count}",
   'room.notice.gate.skipped': "Bramka pominięta ({reason}): zadanie pozostaje otwarte",
   'room.notice.gate.skipped.titled': "Bramka pominięta dla {title} ({reason}): zadanie pozostaje otwarte",
   'room.notice.gate.reason.gate_unavailable': "nie udało się uruchomić polecenia bramki",

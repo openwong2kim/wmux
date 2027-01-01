@@ -600,6 +600,7 @@ describe('a key that asks first', () => {
       expect(addFiles).not.toHaveBeenCalled();
       const [card] = pending(svc);
       expect(card.keyUse?.tasks).toEqual([{ title: 'Fix', text }]);
+      expect(card.keyUse?.above).toEqual([{ code: 'both', names: ['/docs'] }, { code: 'addsFiles', names: ['docs/a.md', 'lib/*.ts'] }]);
       svc.decide({ requestId: card.requestId, decision: 'approve', payloadHash: card.payloadHash }, 'desktop');
       // Other paths are other words.
       expect(await say(text.replace('docs/a.md', 'docs/b.md'))).toMatchObject({ ok: false, code: 'not_now' });
@@ -663,7 +664,11 @@ describe('a key that asks first', () => {
       allow();
       expect(botNoticeDraft(r.notices.at(-1) as BotNoticeInput, 1)?.payload).toMatchObject({ tainted: true, detail: more });
       tainted = true;
+      // The turn it wakes may hold what the bot read in a folder too: still one card.
+      startConversation(BOT.botId, { tainted: true, signedIn: false }, { fresh: true });
+      await noteConversationSaved(BOT.botId, ['connectedRead'], ['/docs']);
       expect(await say(more)).toMatchObject({ ok: true, note: expect.stringContaining('docs/c.md') });
+      startConversation(BOT.botId, { tainted: true, signedIn: false }, { fresh: true });
       // Outside text raises no card of its own.
       expect(await say('add files: docs/d.md')).toMatchObject({ ok: true, note: expect.stringMatching(/added nothing: .*outside text/) });
       expect(pending(svc)).toHaveLength(0);
