@@ -96,10 +96,8 @@ export class RelaySettings {
     const setting = this.load();
     const relay = setting ? setting.relay ?? relayFromEnv(this.opts.env) : null;
     return {
-      off: this.opts.env.WMUX_PUSH === '0' ? 'kill-switch'
-        : !setting ? 'unreadable'
-          : !relay ? 'no-relay'
-            : !setting.on ? 'switched-off' : null,
+      off: !setting ? 'unreadable' : !relay ? 'no-relay' : !setting.on ? 'switched-off' : null,
+      killSwitch: this.opts.env.WMUX_PUSH === '0',
       source: !relay ? null : setting?.relay ? 'settings' : 'environment',
       relayUrl: relay?.relayUrl ?? null,
       on: setting?.on ?? false,

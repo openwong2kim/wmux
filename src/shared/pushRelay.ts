@@ -12,16 +12,17 @@ export const PUSH_RELAY_RPC = {
 } as const;
 
 /**
- * Why nothing is sent, first match first:
- *   - kill-switch   `WMUX_PUSH=0` in the daemon's environment
+ * Why nothing is sent, first match first (`WMUX_PUSH=0` aside):
  *   - unreadable    the saved relay cannot be read
  *   - switched-off  the switch in Settings
  *   - no-relay      none in Settings and none in the environment
  */
-export type PushRelayOff = 'kill-switch' | 'unreadable' | 'switched-off' | 'no-relay';
+export type PushRelayOff = 'unreadable' | 'switched-off' | 'no-relay';
 
 export interface PushRelayStatus {
   off: PushRelayOff | null;
+  /** `WMUX_PUSH=0` in the daemon's environment: nothing is sent, whatever else is set. */
+  killSwitch: boolean;
   /** Where the relay comes from. One in Settings goes before the environment's. */
   source: 'settings' | 'environment' | null;
   relayUrl: string | null;
