@@ -86,6 +86,15 @@ export interface FactorySettings {
   /** Bots run on a Claude API key instead of the subscription. Absent: the
    *  subscription (every file from before this setting). */
   claudeAuth?: ClaudeAuthMode;
+  /** At night the bots propose what to remember from the day
+   *  (shared/botMemoryDigest.ts). Absent: memoryDigestOn's default. */
+  memoryDigest?: boolean;
+}
+
+/** Whether the bots propose what to remember: the owner's switch, else on for
+ *  the subscription and off for an API key, where each call is billed. Pure. */
+export function memoryDigestOn(s: { memoryDigest?: boolean; claudeAuth?: ClaudeAuthMode } | null | undefined): boolean {
+  return s?.memoryDigest ?? botClaudeAuthMode(s) === 'subscription';
 }
 
 export const FACTORY_CONCURRENT_BOTS_MIN = 1;

@@ -1051,6 +1051,19 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   shows its reason as one muted line. The footer holds the secondary "Undo
   this change", enabled only for a selected row that can be undone, and the
   primary Done, with focus on Done. Empty: one muted line. No colour.
+- **What to remember (2027-01-01):** what the night found in the owner's own
+  messages is one system line in a bot's chat ("Worth remembering from your
+  messages: N"), open under Needs you until it is answered, with the secondary
+  Look through. It opens a Dialog "Worth remembering": muted group labels (About
+  you, People, a bot's notes) over one bordered list each. A line is a Checkbox
+  (ticked at first), its muted kind (Add, Replace, Remove), its words in 13px
+  main text, the entry it replaces as one sub line, and the muted source with
+  the start of the message it comes from; Edit at the right turns the words into
+  a text area in place. A line whose entry changed since is off, with one line
+  that says so. Below the lists the switch "Suggest what to remember, at night"
+  with its cost line, the same as in Settings > Bots. The footer holds the
+  secondary Skip and the primary Apply. Closing leaves the lines waiting. No
+  colour.
 - **A bot as a file (2026-12-07):** Advanced has an "Export to a file" row
   ("Never its notes, repository or keys.") with a secondary Export…; it opens a Dialog listing, under muted labels, what
   goes (main-text lines) and what stays here (muted lines), then main's
