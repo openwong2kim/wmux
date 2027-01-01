@@ -95,6 +95,9 @@ export const PAGE_WATCH = Object.freeze({
   AGAIN_MS: 5 * 60_000,
   /** Of a change, the wakes remembered that it was handed to. */
   HANDED: 50,
+  /** How long a redirect that has to wait leads where it led: a site that is
+   *  asked HOST_PER_HOUR times makes it wait that long at most. */
+  VIA_MS: 60 * 60_000,
 });
 
 /** What the owner has watched. `part`: a phrase on the page. `word`: it comes,
@@ -209,10 +212,10 @@ const dayOf = (at: number): number => Math.floor(at / DAY_MS);
 
 /** New lines by what makes them the same at two looks. Of a part each has its
  *  place among the remembered lines: it comes before line `at`, or stands for
- *  line `over`, whose numbers were others; `gone` are the places of lines that
- *  went. `word`: what the owner waits for, or the way back from it, which nobody
+ *  line `over`, which said `was` with other numbers; `gone` are the places of
+ *  lines that went. `word`: what the owner waits for, or the way back from it, which nobody
  *  is told of. */
-export interface PageDifference { fresh: Map<string, { line: string; at?: number; over?: number }>; gone: Map<number, string>; word?: 'awaited' | 'back' }
+export interface PageDifference { fresh: Map<string, { line: string; at?: number; over?: number; was?: string }>; gone: Map<number, string>; word?: 'awaited' | 'back' }
 
 /** Longer parts are compared as one piece between what is the same at both ends. */
 const MOST_CELLS = 4_000_000;
@@ -254,10 +257,20 @@ function addTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
  *  stands for another has in common with it. */
 const numberless = (line: string): string => lineKey(line).replace(/\d(?:[\d.,]*\d)?/g, '#');
 
-/** What makes the lines `now` of the remembered `part`, each in its place. */
+/** What makes the lines `now` of the remembered `part`, each in its place. Two
+ *  looks know a new line by what it says, as the lines around it may be others
+ *  each time, and one that only moved by where to. */
 function edits(part: readonly string[], now: readonly string[]): Pick<PageDifference, 'fresh' | 'gone'> {
   const fresh: PageDifference['fresh'] = new Map();
   const gone: PageDifference['gone'] = new Map();
+  const had = new Set(part);
+  const times = new Map<string, number>();
+  const add = (line: string, to: { at: number } | { over: number; was: string }): void => {
+    const key = had.has(line) ? `${'at' in to ? `+${to.at}` : `~${to.over}`}:${line}` : `=${line}`;
+    const n = (times.get(key) ?? 0) + 1;
+    times.set(key, n);
+    fresh.set(`${n}${key}`, { line, ...to });
+  };
   let [i, j] = [0, 0];
   for (const [toI, toJ] of [...common(part, now), [part.length, now.length]]) {
     // By what they are without numbers, the last one first.
@@ -266,14 +279,7 @@ function edits(part: readonly string[], now: readonly string[]): Pick<PageDiffer
     for (let k = i; k < toI; k++) gone.set(k, part[k]);
     let after = i - 1;
     const coming: string[] = [];
-    const put = (at: number): void => {
-      const seen = new Map<string, number>();
-      for (const line of coming.splice(0)) {
-        const n = (seen.get(line) ?? 0) + 1;
-        seen.set(line, n);
-        fresh.set(`+${at}:${n}:${line}`, { line, at });
-      }
-    };
+    const put = (at: number): void => { for (const line of coming.splice(0)) add(line, { at }); };
     for (; j < toJ; j++) {
       const same = old.get(numberless(now[j])) ?? [];
       while (same.length > 0 && same[same.length - 1] <= after) same.pop();
@@ -283,7 +289,8 @@ function edits(part: readonly string[], now: readonly string[]): Pick<PageDiffer
         continue;
       }
       put(over);
-      fresh.set(`~${over}:${now[j]}`, { line: now[j], over });
+      // The same, when the part was too long to compare line by line.
+      if (part[over] !== now[j]) add(now[j], { over, was: part[over] });
       gone.delete(over);
       after = over;
     }
@@ -333,11 +340,17 @@ export function difference(rule: PageRule, base: PageBase, lines: readonly strin
   return fresh.size > 0 ? { fresh, gone } : null;
 }
 
-/** What two looks agree on; null: nothing. */
+/** What two looks agree on, `b` the later one; null: nothing. */
 export function agreed(a: PageDifference, b: PageDifference): PageDifference | null {
   if (a.word || b.word) return a.word === b.word ? b : null;
-  const fresh = new Map([...b.fresh].filter(([id]) => a.fresh.has(id)));
-  const gone = new Map([...b.gone].filter(([i]) => a.gone.has(i)));
+  // A line that one of them found elsewhere has not gone, and one that `a` still
+  // found in its place is not replaced.
+  const unsure = new Set([...a.fresh, ...b.fresh].flatMap(([key, f]) => (a.fresh.has(key) && b.fresh.has(key) ? [] : [f.line])));
+  const away = new Set([...a.gone.keys(), ...[...a.fresh.values()].flatMap((f) => f.over ?? [])]);
+  const stays = (place: number, line: string): boolean => !away.has(place) || unsure.has(line);
+  const fresh: PageDifference['fresh'] = new Map();
+  for (const [key, f] of b.fresh) if (a.fresh.has(key)) fresh.set(key, f.over !== undefined && stays(f.over, f.was ?? '') ? { line: f.line, at: f.over + 1 } : f);
+  const gone = new Map([...b.gone].filter(([i, line]) => !stays(i, line)));
   return fresh.size + gone.size > 0 ? { fresh, gone } : null;
 }
 
@@ -408,7 +421,7 @@ interface PageState {
   doubt?: PageDifference;
   doubtAt?: number;
   /** Where a redirect led that had to wait, and the how manieth it is. */
-  via?: { url: string; hops: number };
+  via?: { url: string; hops: number; at: number };
   /** Lines (by hash) that a second look did not find once. In memory too. */
   missed?: Set<string>;
 }
@@ -743,6 +756,8 @@ export class PageWatch {
     const url = webAddress(s.rule.url);
     let why: PageTrouble | null = !url || this.deps.secret(url) ? 'address' : null;
     if (url && !why) {
+      const age = s.via ? this.now() - s.via.at : 0;
+      if (age < 0 || age > PAGE_WATCH.VIA_MS) delete s.via;
       const { url: from, hops } = s.via ?? { url, hops: 0 };
       if (!this.take(bare(from))) return;
       delete s.via;
@@ -762,7 +777,7 @@ export class PageWatch {
       if (!this.current(id, s)) return;
       if (waits !== undefined && followed <= WEB_PAGE_LIMITS.REDIRECTS) {
         // Due still: it goes on there as soon as the site may be asked again.
-        s.via = { url: waits, hops: followed };
+        s.via = { url: waits, hops: followed, at: this.now() };
         return;
       }
       if (waits !== undefined) why = 'redirects';
@@ -791,14 +806,16 @@ export class PageWatch {
   }
 
   /** It is another page at the same address, for maintenance or for good: no
-   *  line of it is as it was. A word goes only from the page it stood on, so
-   *  about half of what the last look found must still be there. Not asked of new
-   *  lines: below the same menu a list may be all new, and is news. */
+   *  line of it is as it was. A word whose going is waited for goes only from the
+   *  page it stood on, so about half of what the last look found must still be
+   *  there. Not asked of new lines: below the same menu a list may be all new, and
+   *  is news. Nor of a word whose coming is waited for: it goes with its news, and
+   *  nobody is told of that. */
   private another(s: PageState, lines: readonly string[]): boolean {
     const { base } = s;
     if (!base?.known || (s.count ?? 0) < PAGE_WATCH.FEW_LINES) return false;
     const here = new Set(lines.map((l) => hashOf(lineKey(l))));
-    if (base.word === true && !hasWord(s.rule, lines)) {
+    if (s.rule.gone && base.word === true && !hasWord(s.rule, lines)) {
       const last = [...base.known.keys()].slice(-(base.last ?? 1));
       return last.filter((h) => here.has(h)).length * 2 < last.length;
     }
@@ -963,9 +980,10 @@ export class PageWatch {
     const { given: _given, tries = 0, handed = [], ...change } = s.change;
     const held = this.held(r, s, s.change);
     if (held) {
-      // Looks go on meanwhile, and what they find is added to it.
+      // Looks go on meanwhile, and what they find is added to it. Until then a
+      // turn it was handed to may still tell it.
       if (change.dueAt > 0) {
-        s.change = { ...change, dueAt: 0, tries };
+        s.change = { ...change, dueAt: 0, handed, tries };
         this.unsaved.add(id);
       }
       if (held === 'page' ? s.busyTold : this.ofBot(r.botId).some((x) => x.botTold)) return;
