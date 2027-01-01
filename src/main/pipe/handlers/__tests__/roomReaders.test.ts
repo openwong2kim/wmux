@@ -22,7 +22,7 @@ import { createHandoffModule } from '../handoff.rpc';
 import { createRoomModule, handleRoomRead, handleRoomSearch } from '../room.rpc';
 
 const GROUP_REASON = 'a group chat is read only by the bots in it';
-const WORK_REASON = 'work another bot\'s 1:1 or a group chat started is read only by the bots that take part in it';
+const WORK_REASON = 'nothing to read there: there is no such work, or another bot\'s 1:1 or a group chat started it and you take no part in it';
 
 const bot = (n: number, workspaceId: string, template: BotProfile['template'] = 'developer'): BotProfile => ({
   version: 1, id: `bot-${String(n).padStart(8, '0')}`, workspaceId, role: template === 'coordinator' ? 'moa' : 'lead', template, name: `Bot ${n}`,
@@ -156,6 +156,23 @@ describe('who reads what in a room', () => {
     for (const b of [member, outsider, hq]) expect(reads(b, 'general')).toEqual([]);
   });
 
+  it('9: with an entry of the file unreadable, the General it may have been is closed the same', async () => {
+    write('general', 'plum');
+    fs.mkdirSync(path.join(dir, 'factory'), { recursive: true });
+    fs.writeFileSync(groupsFilePath(dir), JSON.stringify({ version: 1, migrated: true, groups: [{ id: 'broken', workspaceId: 'ws1' }, { id: 'grp-0000beef', workspaceId: 'ws2', threadId: 'group:grp-0000beef' }] }));
+    groups.load();
+    expect(reads(outsider, 'general')).toEqual([]);
+    // Another room's stays open, and the broken entry is kept by the next save.
+    write('general', 'plum', 'owner', {}, 'ws2');
+    expect(reads(abroad, 'general', 'ws2')).toEqual(['plum']);
+    await groups.flush();
+    groups.load();
+    expect(reads(outsider, 'general')).toEqual([]);
+    fs.writeFileSync(groupsFilePath(dir), JSON.stringify({ version: 1, migrated: true, groups: {} }));
+    groups.load();
+    expect(reads(abroad, 'general', 'ws2')).toEqual([]);
+  });
+
   it('10 and 16: a PR\'s thread is the room\'s, and so is work asked for there', () => {
     const pr = 'pr:github.com/acme/app#12' as ThreadId;
     write(pr, 'plum', 'main', { refs: { threadId: `dm:${member.id}` } });
@@ -192,7 +209,7 @@ describe('who reads what in a room', () => {
       expect(reads(outsider, 'task:t-1')).toBe(WORK_REASON);
     }
     groups.remove(g.id);
-    for (const b of [member, outsider]) expect(reads(b, 'task:t-1')).toBe(WORK_REASON);
+    for (const b of [member, outsider, hq]) expect(reads(b, 'task:t-1')).toBe(WORK_REASON);
     expect(reads(part, 'task:t-1')).toEqual(['plum stopped']);
   });
 
@@ -347,6 +364,32 @@ describe('who reads what in a room', () => {
     prune();
     for (const b of [outsider, hq]) expect(reads(b, 'task:t-1')).toBe(WORK_REASON);
     for (const b of [member, part]) expect(reads(b, 'task:t-1')).toEqual(['plum inner']);
+  });
+
+  it('18: work that does not exist answers as work of others does', () => {
+    for (const t of ['task:t-none', 'handoff:h-none', 'plan:p-none'] as ThreadId[]) expect(reads(outsider, t)).toBe(WORK_REASON);
+    // Its own that has no card yet, and one of a guest's turn it is in, are there.
+    task('t-2', outsider, `dm:${outsider.id}`);
+    expect(reads(outsider, 'task:t-2')).toEqual([]);
+    turn.set(outsider.id, 'handoff:h-none');
+    expect(reads(outsider, 'handoff:h-none')).toEqual([]);
+  });
+
+  it('a plan is as the conversation it was proposed in, and stays so when its first card is gone', () => {
+    const plan = (id: string, from: ThreadId) => write(`plan:${id}` as ThreadId, 'plum plan', member, { kind: 'plan', work: { bots: [member.id], from, ws: 'ws1', at: now } });
+    const g = group();
+    plan('p-1', `dm:${member.id}`);
+    plan('p-2', g.threadId);
+    plan('p-3', 'general');
+    for (const id of ['p-1', 'p-2', 'p-3']) {
+      const later = write(`plan:${id}` as ThreadId, 'plum correction');
+      expect(later.work).toMatchObject({ bots: [member.id] });
+    }
+    expect([reads(outsider, 'plan:p-1'), reads(hq, 'plan:p-1'), reads(outsider, 'plan:p-2')]).toEqual([WORK_REASON, WORK_REASON, WORK_REASON]);
+    for (const b of [member, other, hq]) expect(reads(b, 'plan:p-2')).toHaveLength(2);
+    expect(reads(outsider, 'plan:p-3')).toHaveLength(2);
+    // Sent on to another room, it is as it is at home.
+    expect(write('plan:p-1', 'plum dispatch', 'main', {}, 'ws2').work).toMatchObject({ from: `dm:${member.id}`, ws: 'ws1' });
   });
 
   it('20: a guest\'s card in a General that is a group chat is no notice', () => {

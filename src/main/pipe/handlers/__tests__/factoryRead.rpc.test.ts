@@ -13,7 +13,7 @@ import type { WakeItem } from '../../../../shared/wake';
 import { DEFAULT_BOT_BUDGETS, type BotProfile, type BotRole } from '../../../../shared/bot';
 import type { PrLaneFacts } from '../../../../shared/prReview';
 import type { PrVerdictRecord } from '../../../../shared/prVerdict';
-import { RoomWriter } from '../../../factory/roomWriter';
+import { RoomWriter, setFactoryRoomPorts } from '../../../factory/roomWriter';
 import { __resetGuestWorkspacesForTesting, expectGuestWorkspaces } from '../../../factory/guestWorkspaces';
 import {
   FACTORY_READ_LIMITS,
@@ -490,6 +490,20 @@ describe('GitLab host gate', () => {
 });
 
 describe('plan.propose', () => {
+  it('keeps which conversation a plan was proposed in, and tells no bot', async () => {
+    const d = { ...deps(), postKey: () => undefined };
+    for (const [thread, from] of [[`dm:${MOA.id}`, `dm:${MOA.id}`], [null, 'general']] as const) {
+      setFactoryRoomPorts(() => ({ currentWakeThread: () => thread as never }));
+      try {
+        const r = await handlePlanPropose({ title: 'Plan', items: [{ workspaceId: 'ws-b', title: 'x', size: 'S', why: 'y' }] }, ctxOf(MOA), d) as { card: { id: string } };
+        expect(r.card).not.toHaveProperty('work');
+        expect(d.rooms()!.get('ws-hq', r.card.id)?.work).toMatchObject({ bots: [MOA.id], from, ws: 'ws-hq' });
+      } finally {
+        setFactoryRoomPorts(() => ({}));
+      }
+    }
+  });
+
   const ITEM = { workspaceId: 'ws-b', title: 'Fix the flaky test', size: 'S', why: 'it fails one run in five' };
 
   it('a Coordinator plans across workspaces: one open plan card in a plan thread of its room', async () => {

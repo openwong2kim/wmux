@@ -452,6 +452,8 @@ export interface RoutineStoreDeps {
    *  running wake is about, when in that room and thread (wakeReplyTo).
    *  Missing: none. */
   replyTo?: (botId: string, workspaceId: string, threadId: ThreadId) => string | undefined;
+  /** Whether the bot may post in this thread now (botThreadRefusal). Missing: yes. */
+  mayPost?: (bot: Pick<BotProfile, 'id' | 'workspaceId'>, threadId: ThreadId) => boolean;
   /** The connected folders a routine's words come from (rememberedTexts.ts). */
   foldersOf?: (r: Pick<BotRoutine, 'botId' | 'title' | 'prompt'>) => string[] | null;
   /** "Run bots" is on. */
@@ -1367,7 +1369,8 @@ export class RoutineStore {
         reason: { kind: 'routine', routineId: r.id, dueAt, ...(r.schedule.kind === 'files' ? { files: true as const } : {}) },
         priority: 2,
         // One started by new files talks with the owner alone.
-        threadId: r.schedule.kind === 'files' ? dmThreadId(r.botId) : r.threadId ?? GENERAL_THREAD,
+        // So does one whose thread is no longer the bot's to post in.
+        threadId: r.schedule.kind === 'files' || (r.threadId && this.deps.mayPost?.(bot, r.threadId) === false) ? dmThreadId(r.botId) : r.threadId ?? GENERAL_THREAD,
       });
       return !!item;
     } catch (err) {

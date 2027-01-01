@@ -56,7 +56,7 @@ import type { BotGroup } from '../../shared/botGroup';
 import type { RoomCard, ThreadId } from '../../shared/room';
 import { wakeAskedAt, type WakeItem } from '../../shared/wake';
 import type { FactorySettings } from '../../shared/factorySettings';
-import { ROOM_LIMITS, dmThreadBot, dmThreadId, inAnotherBotsDm, isGuestSourcedCard, parseThreadId, taskThreadOf } from '../../shared/room';
+import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, inAnotherBotsDm, isGuestSourcedCard, parseThreadId, taskThreadOf } from '../../shared/room';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle } from './factoryHost';
 import { getFactLog, type FactLog } from './factLog';
 import { noticeBot } from './botNotices';
@@ -897,7 +897,15 @@ export function createFactoryWiring(deps: Pick<FactoryHostDeps, 'wmuxDir'> & Par
       const c = getRoomWriter()?.find(workspaceId, (x) => x.kind === 'human' && x.actor.kind === 'human' && !inAnotherBotsDm(x.threadId, dmReader));
       return c ? c.body?.trim() || c.title : null;
     },
-    approvals: (workspaceId) => getApprovalService()?.listForWake(workspaceId) ?? [],
+    // One asked in a thread the bot does not read is not told to it, but for
+    // what the owner said about a PR or an issue: that is the room's.
+    approvals: (workspaceId) => {
+      const rows = getApprovalService()?.listForWake(workspaceId) ?? [];
+      const writer = getRoomWriter();
+      const hidden = writer?.threadReader(workspaceId, dmReader, turnThread);
+      return rows.filter((r) => r.botId === dmReader || r.prNumber !== undefined || r.issueNumber !== undefined || !writer || !hidden
+        || (r.threadId && r.threadId !== GENERAL_THREAD ? hidden(r.threadId as ThreadId) === null : writer.readsGeneral(workspaceId, dmReader, r.createdAt)));
+    },
     botName: (botId) => getBotDirectory()?.get(botId)?.name || null,
     uiLocale: uiLocaleNow,
     group: (workspaceId, threadId) => getGroupStore()?.byThread(workspaceId, threadId) ?? null,

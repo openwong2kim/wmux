@@ -99,13 +99,17 @@ function botIdParam(params: Record<string, unknown>): string | null {
 }
 
 /** A status as a caller reads it: a bot does not read the owner's account
- *  and its usage limits, nor the account a signed-out bot is on. */
+ *  and its usage limits, nor the account a signed-out bot is on, nor which
+ *  conversation another bot's turn is in. */
 export function statusFor(caller: Caller, status: BotStatus | null): BotStatus | null {
-  if (!status || caller?.kind !== 'bot' || (!status.quota && !status.ownerMessages && !status.addedMessages && status.lastError?.account === undefined)) return status;
+  if (!status || caller?.kind !== 'bot') return status;
+  const elsewhere = status.currentTurn && status.botId !== caller.botId;
+  if (!elsewhere && (!status.quota && !status.ownerMessages && !status.addedMessages && status.lastError?.account === undefined)) return status;
   const out = { ...status };
   delete out.quota;
   delete out.ownerMessages;
   delete out.addedMessages;
+  if (elsewhere) out.currentTurn = { startedAt: status.currentTurn!.startedAt };
   if (out.lastError?.account !== undefined) {
     const lastError = { ...out.lastError };
     delete lastError.account;

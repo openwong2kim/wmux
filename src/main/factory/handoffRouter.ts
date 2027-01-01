@@ -958,7 +958,10 @@ export class HandoffRouter {
     // answered again: such a result goes to the lead, in the same chain.
     const derived = !!ownWoken && (wake?.reasonKind === 'facts' || wake?.reasonKind === 'held_fanout' || ownWoken.id !== wake?.handoffId);
     const answersWoken = (kind === 'result' || kind === 'refusal') && !!ownWoken && !(derived && this.answered(ownWoken.id));
-    const parent = spec.replyTo ? this.records.get(spec.replyTo) ?? null : answersWoken ? ownWoken : null;
+    // One addressed to another bot, in work this bot does not read, is as one
+    // that does not exist.
+    const named = spec.replyTo ? this.records.get(spec.replyTo) ?? null : null;
+    const parent = named ? (this.readsHop(sender, named) ? named : null) : answersWoken ? ownWoken : null;
     const chainParent = parent ?? ownWoken;
     // A bot woken by the owner's message speaks for that message: its
     // handoffs join the message's run, as its first bot-to-bot hops.
@@ -1534,6 +1537,15 @@ export class HandoffRouter {
     } catch {
       return 'unknown';
     }
+  }
+
+  /** Whether the bot is an end of this hop or reads its thread. */
+  private readsHop(bot: BotBinding, h: Handoff): boolean {
+    if ([h.to, h.from].some((p) => p.kind === 'bot' && p.botId === bot.botId)) return true;
+    const rooms = this.opts.rooms();
+    if (!rooms) return true;
+    if (h.threadId === GENERAL_THREAD) return rooms.readsGeneral(partyWorkspace(h.from) ?? bot.workspaceId, bot.botId, h.askedAt ?? 0);
+    return rooms.threadHidden(bot.workspaceId, h.threadId, bot.botId, runningWakeThread(this.opts.ports(), bot.botId)) === null;
   }
 
   private refuse(draft: Handoff, code: HandoffRefusalCode, detail: string): HandoffResult {

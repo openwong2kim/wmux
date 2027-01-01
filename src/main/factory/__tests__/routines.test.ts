@@ -46,7 +46,7 @@ function track(s: RoutineStore): RoutineStore {
   return s;
 }
 
-function rig(over: { files?: boolean; foldersOf?: () => string[] | null; bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined } = {}) {
+function rig(over: { files?: boolean; foldersOf?: () => string[] | null; bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined; mayPost?: () => boolean } = {}) {
   const bots = over.bots ?? [profile(A), profile(B)];
   const facts: FactDraft[] = [];
   const wakes: WakeEnqueueInput[] = [];
@@ -68,6 +68,7 @@ function rig(over: { files?: boolean; foldersOf?: () => string[] | null; bots?: 
     factLog: () => ({ append: (d) => { facts.push(d); return null; } }),
     rooms: () => ({ append: (c, extra) => { cards.push(extra?.replyTo ? { ...c, replyTo: extra.replyTo } as RoomCardInput : c); return null; } }),
     ...(over.replyTo ? { replyTo: over.replyTo } : {}),
+    ...(over.mayPost ? { mayPost: over.mayPost } : {}),
     ...(over.foldersOf ? { foldersOf: over.foldersOf } : {}),
     factoryEnabled: () => state.enabled,
     ...(over.files ? {
@@ -272,6 +273,15 @@ describe('RoutineStore', () => {
     expect(changed).toMatchObject({ ok: true, routine: { title: 'Check PRs and CI', nextDueAt: clock + 30 * MIN } });
     expect(r.cards.at(-1)?.title).toBe('Routine changed: Check PRs and CI');
     expect(set(r, B, { routineId: made.routine.id })).toMatchObject({ ok: false, code: 'not_found' });
+  });
+
+  it('runs in the bot\'s 1:1 once its thread is no longer the bot\'s to post in', () => {
+    let may = true;
+    const r = rig({ mayPost: () => may });
+    const made = set(r, A, { threadId: 'group:grp-0000aaaa' });
+    if (!made.ok) throw new Error('create');
+    for (const now of [true, false]) { may = now; clock += HOUR; r.store.tick(); }
+    expect(r.wakes.map((w) => w.threadId)).toEqual(['group:grp-0000aaaa', `dm:${A}`]);
   });
 
   it('fires when due: a directed schedule.fired fact and a routine wake for its bot only; then the next slot', () => {

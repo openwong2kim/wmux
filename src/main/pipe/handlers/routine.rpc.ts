@@ -449,6 +449,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
           const writer = getRoomWriter();
           return writer ? wakeReplyTo(writer, runningWake(resolveRoomPorts(), botId), workspaceId, threadId) : undefined;
         },
+        mayPost: (bot, threadId) => botThreadRefusal({ ...resolveRoomPorts(), currentWakeThread: undefined }, { workspaceId: bot.workspaceId, botId: bot.id }, threadId) === null,
         foldersOf: (r) => getSavedFrom().of(r.botId, [r.title, r.prompt]),
         factoryEnabled: () => getFactorySettings().enabled,
         apps: getAppRoutines,

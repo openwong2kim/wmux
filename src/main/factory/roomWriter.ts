@@ -692,6 +692,8 @@ export interface RoomCardInput {
   at?: number;
   /** Main-written closing card (see RoomCard.closes). */
   closes?: true;
+  /** A plan's opening card (RoomCard.work); other work's is on record. */
+  work?: WorkRecord;
   /** `job_changed` cards only (RoomCard.jobChange). */
   jobChange?: RoomCard['jobChange'];
   /** `question` cards only (RoomCard.greeting). */
@@ -790,6 +792,10 @@ export type HiddenThread = 'dm' | 'group' | 'work';
 /** A thread opened for one piece of work. A PR's or an issue's is the room's,
  *  whoever started work in it. */
 const WORK_THREAD_RE = /^(?:task|handoff|plan|report):/;
+
+export function isWorkThread(threadId: ThreadId): boolean {
+  return WORK_THREAD_RE.test(threadId);
+}
 
 function cardId(): string {
   return `c-${Date.now().toString(36)}${randomBytes(5).toString('hex')}`;
@@ -1037,8 +1043,10 @@ export class RoomWriter {
     const marks = input.marks !== undefined ? input.marks : actor.kind === 'bot' ? cardMarksOf(actor.botId) : undefined;
     // A system card's only when main names it: the report of a routine that reads apps.
     const routineRun = actor.kind === 'system' ? sanitizeRoutineRun(redactStoredSecretsDeep(input.routineRun)) : actor.kind !== 'bot' ? undefined : input.routineRun !== undefined ? sanitizeRoutineRun(input.routineRun) : routineRunNow(actor.botId);
+    // Its record; else what main gives (a plan's), else what an earlier card
+    // of it kept, here or in the room it came from.
     const workId = workIdOf({ threadId, actor, refs });
-    const work = workId ? sanitizeWork(this.workOn(workId)) : undefined;
+    const work = workId ? sanitizeWork(this.workOn(workId) ?? input.work ?? this.keptWork(workId, state)) : undefined;
     // A fact delivered twice (a re-subscribe, a replay) writes one card.
     const factKey = refs?.factId ? factCardKey({ refs, threadId, kind: input.kind }) : null;
     if (factKey && state.seenFacts.has(factKey)) return null;
@@ -1347,6 +1355,22 @@ export class RoomWriter {
     return filled;
   }
 
+  /** What a card of this work kept of it. */
+  private keptWork(threadId: ThreadId, here: RoomState): WorkRecord | undefined {
+    for (const state of new Set([here, ...this.rooms.values()])) {
+      for (let i = state.cards.length - 1; i >= 0; i -= 1) {
+        const c = state.cards[i];
+        if (c.work && c.threadId === threadId) return c.work;
+      }
+    }
+    return undefined;
+  }
+
+  /** Whether there is such work: a card of it in this room, or a record. */
+  workStands(workspaceId: string, threadId: ThreadId): boolean {
+    return this.room(workspaceId)?.cards.some((c) => c.threadId === threadId) === true || this.workOn(threadId) !== null;
+  }
+
   /** What is on record of a piece of work now, and of the work it is from. */
   private workOn(threadId: ThreadId): WorkRecord | null {
     try {
@@ -1363,7 +1387,7 @@ export class RoomWriter {
    *  1:1 or a group chat the bot does not read, and that too where it takes
    *  part (a card of its own or one naming it, or the work is its own). Where
    *  work comes from is told by its cards (RoomCard.work, and those that link
-   *  its thread) and its record. A Coordinator reads what any group chat
+   *  its thread) and its record. A Coordinator reads what any live group chat
    *  started. */
   private workReader(workspaceId: string, botId: string): (threadId: ThreadId) => boolean {
     type Origin = WorkOrigin & { from: ThreadId };
@@ -1413,7 +1437,10 @@ export class RoomWriter {
         // A PR's or an issue's thread is the room's.
         if (f !== GENERAL_THREAD && !groupThreadGroup(f)) return { closed: false, read: true };
         // Asked for at a time nobody noted: as if a group chat was there then.
-        return { closed: false, read: this.readsGroup(o.ws ?? workspaceId, f, botId, o.at ?? 0) };
+        const read = this.readsGroup(o.ws ?? workspaceId, f, botId, o.at ?? 0);
+        // Of a link alone the room is not known, of an older record not when:
+        // a Coordinator may read it.
+        return { closed: o.ws !== undefined && (o.at !== undefined || f !== GENERAL_THREAD) && !read, read };
       });
       return started.length === 0 || started.some((x) => x.read) || (everyRoom && !started.some((x) => x.closed));
     };

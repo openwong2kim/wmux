@@ -103,6 +103,7 @@ import {
   readBackKey,
   writeFactCards,
   writeBotHookCard,
+  isWorkThread,
   type HiddenThread,
   wakeOrdinals,
   emitHumanCorrection,
@@ -813,10 +814,10 @@ function readableWorkspace(
 }
 
 /** Why a bot does not read a thread it names (RoomWriter.threadHidden). */
-const NOT_YOURS: Readonly<Record<HiddenThread, string>> = {
+const NO_WORK = 'nothing to read there: there is no such work, or another bot\'s 1:1 or a group chat started it and you take no part in it';
+const NOT_YOURS: Readonly<Record<Exclude<HiddenThread, 'work'>, string>> = {
   dm: 'another bot\'s 1:1 with the owner is read only by that bot',
   group: 'a group chat is read only by the bots in it',
-  work: 'work another bot\'s 1:1 or a group chat started is read only by the bots that take part in it',
 };
 
 export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
@@ -833,7 +834,9 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
   if (caller.kind === 'bot' && threadId) {
     const hidden = writer.threadHidden(ws, threadId, caller.bot.botId, turnThread);
     // Its own cards it reads anywhere, and what called it into a group chat.
-    if (hidden && writer.find(ws, (c) => c.threadId === threadId, { dmReader: caller.bot.botId, turnThread }) === null) return refusal('not_yours', NOT_YOURS[hidden]);
+    if (hidden && hidden !== 'work' && writer.find(ws, (c) => c.threadId === threadId, { dmReader: caller.bot.botId, turnThread }) === null) return refusal('not_yours', NOT_YOURS[hidden]);
+    // Work of others is as work that does not exist.
+    if (hidden === 'work' || (isWorkThread(threadId) && threadId !== turnThread && !writer.workStands(ws, threadId))) return refusal('not_yours', NO_WORK);
   }
   if (p.markThroughSeq !== undefined) {
     if (caller.kind !== 'operator') return refusal('operator_only', 'only the owner records a read position');

@@ -282,6 +282,21 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     expect(h.router.send(binding(lead), { kind: 'result', replyTo: 'h-unknown', title: 'r', body: '' })).toMatchObject({ ok: false, code: 'no_addressee' });
   });
 
+  it('a reply to work of others is as one to no handoff: the same answer, and no card in that work', async () => {
+    const moa = bot('hq', 'moa');
+    const out = bot('ws1', 'triage');
+    const h = await harness([moa, bot('ws1', 'lead'), out]);
+    h.wake.thread = `dm:${moa.id}`;
+    const d = h.router.send(binding(moa), { kind: 'dispatch', toWorkspaceId: 'ws1', title: 'the figures', body: '' });
+    if (!d.ok) throw new Error('dispatch failed');
+    h.wake.thread = null;
+    const thread = h.router.get(d.handoffId)!.threadId;
+    const before = h.rooms.read('ws1', { threadId: thread }).cards.length;
+    const answer = (replyTo: string) => { const r = h.router.send(binding(out), { kind: 'result', replyTo, title: 'r', body: '' }) as { code: string; message: string }; return [r.code, r.message.replace(replyTo, 'X')]; };
+    expect(answer(d.handoffId)).toEqual(answer('h-unknown'));
+    expect(h.rooms.read('ws1', { threadId: thread }).cards).toHaveLength(before);
+  });
+
   it('a result without replyTo goes to the workspace lead', async () => {
     const lead = bot('ws1', 'lead');
     const triage = bot('ws1', 'triage');
