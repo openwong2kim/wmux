@@ -207,9 +207,14 @@ export type ApprovalRequest = {
    * of the command can look like a field, so the text alone does not tell.
    */
   commandChars?: number;
+  /**
+   * A file edit: each file whose path, as the text names it, leads through a
+   * link, and the real path. Looked up when the request was raised.
+   */
+  links?: Array<{ path: string; leadsTo: string }>;
   /** UTF-8 size of the whole text, whatever is left of it here. */
   bytes: number;
-  /** Names this text, its flags and this card (hex sha256); `answer` gives it back. */
+  /** Names this text, its flags and links, and this card (hex sha256); `answer` gives it back. */
   digest: string;
 };
 

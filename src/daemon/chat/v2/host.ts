@@ -37,7 +37,7 @@ import {
 } from '../../../shared/chatv2/limits';
 import { chatPaneStatus, chatPendingSummary, chatStatusAnnounced, type ChatPaneEdge, type ChatPaneState } from '../../../shared/chatv2/paneState';
 import { agentExecEnv } from '../../../shared/execEnv';
-import { newChatSession, sessionNeedsInput, type Attachment, type Block, type Session, type TurnOutcome } from '../../../shared/chatv2/session';
+import { newChatSession, sessionNeedsInput, type ApprovalRequest, type Attachment, type Block, type Session, type TurnOutcome } from '../../../shared/chatv2/session';
 import { CHAT_IMAGE_EXTENSIONS, CHAT_IMAGE_MAX_BYTES } from '../../../shared/transcript/chatAttachments';
 import type { DecisionForm, NativeDecisionOutcome, NativeDecisionRef, NativeDecisionReply } from '../../approvals/types';
 import { ClaudeDriver } from './claude/claudeDriver';
@@ -54,6 +54,7 @@ import type { ResumeBinding } from '../../../shared/agentResume';
 import { findExecutable } from '../../../shared/exeSearch';
 import { sameProcessStartTime } from '../../phantomExit';
 import { classifyShell } from '../../shell-integration';
+import { withLinks } from './approvalRequest';
 import { phoneRequest, type PhoneRequest } from './phoneRequest';
 import { ChatV2Store } from './store';
 import { loadChatSkills } from '../../transcript/chatSkills';
@@ -116,6 +117,9 @@ interface HeldDecision {
   /** What the driver raised, and what a phone was shown of it. */
   asked: ChatV2DriverDecision;
   phone?: PhoneRequest;
+  /** A permission: its request as every view gets it, with the links of its files, and the event that carries it. */
+  request?: ApprovalRequest;
+  event?: HarnessEvent;
   /** When the host recorded it; a desktop-only answer arms CHATV2_ANSWER_ARM_MS later. */
   notedAt: number;
   /** An answer to a desktop-only card is on its way to the driver. */
@@ -1965,7 +1969,14 @@ class Host implements ChatV2Host {
       for (let item = live.inbox.shift(); item; item = live.inbox.shift()) {
         try {
           if (item.kind === 'decision') {
-            if (!item.again || live.decisions.get(item.decision.requestId) === item.again) await this.recordDecision(live, item.driver, item.decision);
+            const { again } = item;
+            if (again && live.decisions.get(item.decision.requestId) !== again) continue;
+            await this.recordDecision(live, item.driver, item.decision);
+            const held = live.decisions.get(item.decision.requestId);
+            if (!again?.event || !held) continue;
+            held.event = again.event;
+            // The desktop's card carries the links too: it is raised again with them.
+            if (held.digest !== again.digest || held.failClosed) this.take(live, { kind: 'event', driver: item.driver, event: again.event });
           }
           else this.take(live, item);
         } catch (error) {
@@ -2019,9 +2030,14 @@ class Host implements ChatV2Host {
         }
         const asked = event.type === 'approval.requested' || event.type === 'question.asked';
         const held = asked ? live.decisions.get(event.requestId) : undefined;
+        let stamped: HarnessEvent = event;
+        if (held && event.type === 'approval.requested') {
+          held.event = event;
+          if (event.request && held.request) stamped = { ...event, request: held.request };
+        }
         // A card denied at once goes out in one push with its cancel, so no
         // client ever shows it as waiting.
-        this.stamp(live, event, !!held?.failClosed);
+        this.stamp(live, stamped, !!held?.failClosed);
         if (asked) {
           if (held?.failClosed) {
             live.decisions.delete(event.requestId);
@@ -2084,6 +2100,10 @@ class Host implements ChatV2Host {
     const phone = registry && !live.closed && decision.kind === 'permission'
       ? await phoneRequest(decision, record.session.cwd) : undefined;
     held.phone = phone;
+    if (phone && decision.kind === 'permission') {
+      held.request = withLinks(decision.request, phone.links);
+      held.digest = held.request.digest;
+    }
     if (registry && !live.closed) {
       const workspaceId = this.deps.sessionManager.getSession(record.paneId)?.meta.env.WMUX_WORKSPACE_ID;
       try {

@@ -57,6 +57,12 @@ export function approvalRequest(written: ApprovalText, card: { requestId: string
   return { tool, text, ...flags, bytes, digest };
 }
 
+/** `request` with the links its files lead through, which its digest covers as well. */
+export function withLinks(request: ApprovalRequest, links: NonNullable<ApprovalRequest['links']>): ApprovalRequest {
+  if (!links.length) return request;
+  return { ...request, links, digest: createHash('sha256').update(JSON.stringify([request.digest, links])).digest('hex') };
+}
+
 /** Stands for a value that could not be written out. */
 export const UNWRITTEN = '(cannot be shown)';
 

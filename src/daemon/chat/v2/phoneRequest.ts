@@ -5,6 +5,7 @@
 // is view-only there: it can be denied, and is allowed at the computer.
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { ApprovalRequest } from '../../../shared/chatv2/session';
 import { isSelfRunningPath } from '../../../shared/selfRunningPaths';
 import { nativeText } from '../../approvals/terminalPrompt';
 import { gateInputIsCritical } from '../../hooks/HookIngest';
@@ -51,8 +52,8 @@ async function realPath(target: string): Promise<{ path: string; exists: boolean
   }
 }
 
-/** `shown`: relative to the chat's folder when inside it, and with the file a link leads to. `paths`: as written, and really. */
-interface Place { inside: boolean; exists: boolean | undefined; shown: string; paths: string[] }
+/** `shown`: relative to the chat's folder when inside it, and with the file a link leads to. `paths`: as written, and really. `leadsTo`: the real one, through a link. */
+interface Place { inside: boolean; exists: boolean | undefined; shown: string; paths: string[]; leadsTo?: string }
 
 async function placeOf(file: string, cwd: string): Promise<Place> {
   const target = path.resolve(cwd, file);
@@ -70,7 +71,7 @@ async function placeOf(file: string, cwd: string): Promise<Place> {
     const leads = inside ? below || real.path : real.path;
     // A link above the chat's folder alone is none of the file's.
     const linked = target.normalize() !== real.path.normalize() && fromChat.normalize() !== below.normalize();
-    return { inside, exists: real.exists, shown: linked ? `${pathText(written)} → ${pathText(leads)}` : pathText(written), paths: [file, target, real.path] };
+    return { inside, exists: real.exists, shown: linked ? `${pathText(written)} → ${pathText(leads)}` : pathText(written), paths: [file, target, real.path], ...(linked ? { leadsTo: real.path } : {}) };
   } catch {
     return unknown;
   } finally {
@@ -78,10 +79,12 @@ async function placeOf(file: string, cwd: string): Promise<Place> {
   }
 }
 
+type Links = NonNullable<ApprovalRequest['links']>;
+
 /** One file as one line: `Edit src/a.ts, +3 −1`, `Write src/a.ts, 40 lines, replaces the file`. */
-async function fileLine(edit: PhoneFileEdit, cwd: string): Promise<{ line: string; inside: boolean; paths: string[] }> {
+async function fileLine(edit: PhoneFileEdit, cwd: string): Promise<{ line: string; inside: boolean; paths: string[]; links: Links }> {
   const from = await placeOf(edit.path, cwd);
-  if (edit.unclear) Object.assign(from, { inside: false, exists: undefined });
+  if (edit.unclear) Object.assign(from, { inside: false, exists: undefined, leadsTo: undefined });
   const to = edit.movePath === undefined ? undefined : await placeOf(edit.movePath, cwd);
   const verb = edit.kind === 'write' ? 'Write' : edit.kind === 'delete' ? 'Delete' : to ? 'Move' : 'Edit';
   const { added, removed } = edit;
@@ -98,11 +101,12 @@ async function fileLine(edit: PhoneFileEdit, cwd: string): Promise<{ line: strin
     ].join(', '),
     inside: from.inside && (to?.inside ?? true),
     paths: [...from.paths, ...(to?.paths ?? [])],
+    links: [[edit.path, from.leadsTo], [edit.movePath, to?.leadsTo]].flatMap(([written, leadsTo]) => (written && leadsTo ? [{ path: written, leadsTo }] : [])),
   };
 }
 
 /** `critical`: one of the files is, by its path alone. */
-export interface PhoneRequest { summary: string; phoneText: string; viewOnly: boolean; critical: boolean }
+export interface PhoneRequest { summary: string; phoneText: string; viewOnly: boolean; critical: boolean; links: Links }
 
 /** The text a phone shows for a permission, its short form for every other place, and whether the phone may only look and deny. */
 export async function phoneRequest(
@@ -121,5 +125,6 @@ export async function phoneRequest(
     phoneText: text,
     viewOnly: !whole || request.unsandboxed === true || decision.phonePartial === true || away || asked.includes(UNWRITTEN),
     critical: paths.some(isSelfRunningPath) || gateInputIsCritical({ tool_input: paths }),
+    links: named.flatMap((file) => file.links),
   };
 }

@@ -90,6 +90,7 @@ async function chat(driver: ChatV2Driver) {
   await made.call('send', { paneId: PANE, chatSessionId, epoch, clientMessageId: 'msg-00001', text: 'go' }, 'main');
   const record = () => registry.list().pending.find((r) => r.sessionId === PANE);
   const card = () => made.sessionForPane(PANE)?.blocks.find((b) => b.approval)?.approval;
+  const sessionCards = () => (made.sessionForPane(PANE)?.blocks ?? []).flatMap((b) => (b.approval ? [b.approval] : []));
   const desktop = (requestId: string, decision: 'allow' | 'deny') =>
     made.call('answer', { paneId: PANE, chatSessionId, requestId, decision, digest: card()?.request?.digest }, 'main');
   const shown = () => registry.nativeRequestText(record()?.id ?? '');
@@ -104,7 +105,7 @@ async function chat(driver: ChatV2Driver) {
       await registry.resolve({ ...by, decision: 'approve', decisionV2Answer: DECISION_V2_WEB_ANSWER, decisionAnswer: { formFingerprint: r.formFingerprint ?? '', clientAnswerId: 'phone-1', action: 'approve' } }),
     ];
   };
-  return { registry, clock, events, record, card, shown, decline, desktop, phone };
+  return { registry, clock, events, record, card, sessionCards, shown, decline, desktop, phone };
 }
 
 describe('a chat permission on the phone', () => {
@@ -255,6 +256,35 @@ describe('a chat permission on the phone', () => {
     expect(t.record()?.channel).toBe('none');
     t.clock.now += 2_000;
     expect(await t.desktop('req-2', 'allow')).toEqual({ ok: true });
+  });
+
+  it('gives the desktop\'s card the file a link leads to, and the card again when it leads elsewhere', async () => {
+    const at = (name: string) => path.join(dir, name);
+    for (const name of ['a.md', 'b.md', 'plain.md']) fs.writeFileSync(at(name), 'x');
+    fs.symlinkSync(at('a.md'), at('notes.md'));
+    const fake = new FakeClaude();
+    const t = await chat(new ClaudeDriver({ settingSources: 'project', command: 'claude', backend: fake.backend() }));
+    const asked = (index: number) => t.sessionCards()[index]?.request;
+    fake.canUseTool('req-1', 'Write', { file_path: at('notes.md'), content: 'x' }, 'toolu_1');
+    await until(() => !!asked(0));
+    expect(asked(0)?.links).toEqual([{ path: at('notes.md'), leadsTo: fs.realpathSync(at('a.md')) }]);
+    const first = asked(0)?.digest;
+    fs.unlinkSync(at('notes.md'));
+    fs.symlinkSync(at('b.md'), at('notes.md'));
+    t.clock.now += 2_000;
+    expect((await t.phone())[0]).toMatchObject({ ok: false, reason: 'prompt-changed' });
+    await until(() => asked(0)?.digest !== first);
+    expect(t.sessionCards()).toHaveLength(1);
+    expect(asked(0)?.links).toEqual([{ path: at('notes.md'), leadsTo: fs.realpathSync(at('b.md')) }]);
+    t.clock.now += 2_000;
+    expect(await t.desktop('req-1', 'allow')).toEqual({ ok: true });
+    await until(() => fake.responses('req-1').length === 1);
+
+    // No link, and a path that is not absolute: where that leads is not known.
+    fake.canUseTool('req-2', 'Write', { file_path: at('plain.md'), content: 'x' }, 'toolu_2');
+    fake.canUseTool('req-3', 'Write', { file_path: 'notes.md', content: 'x' }, 'toolu_3');
+    await until(() => !!asked(2));
+    for (const index of [1, 2]) expect(asked(index)).not.toHaveProperty('links');
   });
 
   it('takes the allow away when the same line now leads out of the folder', async () => {

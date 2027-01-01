@@ -5,7 +5,7 @@ import { applyHarnessEvent } from '../../../../shared/chatv2/apply';
 import type { HarnessEvent } from '../../../../shared/chatv2/harnessEvents';
 import { CHATV2_APPROVAL_REQUEST_BYTES, CHATV2_APPROVAL_REQUEST_MAX_LINES, CHATV2_APPROVAL_REQUEST_MAX_BYTES, CHATV2_MAX_EVENT_BYTES, utf8Bytes } from '../../../../shared/chatv2/limits';
 import { newChatSession } from '../../../../shared/chatv2/session';
-import { ApprovalUnshown, approvalRequest, readableJson } from '../approvalRequest';
+import { ApprovalUnshown, approvalRequest, readableJson, withLinks } from '../approvalRequest';
 import { boundEvent } from '../eventBatcher';
 
 describe('boundEvent on an approval', () => {
@@ -60,6 +60,14 @@ describe('boundEvent on an approval', () => {
     ].map((request) => request.digest);
     expect(new Set(digests).size).toBe(digests.length);
     expect(approvalRequest(base, { ...card }).digest).toBe(digests[0]);
+  });
+
+  it('covers the files that links lead to', () => {
+    const plain = approvalRequest({ tool: 'Write', text: '/w/a.md', incomplete: [] }, { requestId: '3' });
+    const led = (leadsTo: string) => withLinks(plain, [{ path: '/w/a.md', leadsTo }]);
+    expect(led('/w/b.md')).toEqual({ ...plain, links: [{ path: '/w/a.md', leadsTo: '/w/b.md' }], digest: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(new Set([plain, led('/w/b.md'), led('/w/c.md')].map((request) => request.digest)).size).toBe(3);
+    expect(withLinks(plain, [])).toBe(plain);
   });
 });
 

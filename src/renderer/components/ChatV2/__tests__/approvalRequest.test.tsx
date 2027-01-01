@@ -567,6 +567,23 @@ describe('what the card shows', () => {
     } finally { for (const name of Object.keys(sizes)) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name]; }
   });
 
+  it('shows the file a link leads to next to the path, and marks by both', async () => {
+    const links = [{ path: '/repo/notes.md', leadsTo: '/repo/.claude/settings.json' }];
+    const json = JSON.stringify({ file_path: '/repo/notes.md', content: 'x' }, null, 2);
+    await show(asks(json, { tool: 'Write', links }));
+    expect(q('[data-field="file_path"] .wmux-chatv2-field-value')!.textContent).toBe('/repo/notes.md → /repo/.claude/settings.json');
+    expect(q('[data-destructive]')).not.toBeNull();
+    expect(q('.wmux-chatv2-card-warning')!.textContent).toBe('This file can make commands run on their own.');
+    expect(notes()).toEqual([]);
+    await show(asks('Edit /repo/notes.md\n+x', { tool: 'Edit', links }));
+    expect(q('[data-field="link"] .wmux-chatv2-field-value')!.textContent).toBe('/repo/notes.md → /repo/.claude/settings.json');
+    expect(q('[data-destructive]')).not.toBeNull();
+    await show(asks(json, { tool: 'Write', links: [{ path: '/repo/notes.md', leadsTo: '/repo/docs/a.md' }] }));
+    expect([q('[data-destructive]'), q('[data-leads-to]')!.textContent]).toEqual([null, ' → /repo/docs/a.md']);
+    await show(asks(json, { tool: 'Write' }));
+    expect([q('[data-destructive]'), q('[data-leads-to]')]).toEqual([null, null]);
+  });
+
   it('looks for a destructive command in all of the text once it is there', async () => {
     const long = `${'echo a\n'.repeat(60)}rm -rf build`;
     onReadBody.mockResolvedValueOnce({ text: long });

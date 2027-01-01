@@ -190,10 +190,10 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
   const [notesEndRef, notesSeen] = useSeenEnd();
   const asked = useMemo(() => {
     if (!request) return approvalAsk(block, cwd);
-    return { title: requestTitle(request.tool), subject: read.text, destructive: isDestructive(request.tool, read.text), partial: false };
+    return { title: requestTitle(request.tool), subject: read.text, destructive: isDestructive(request.tool, read.text, request.links), partial: false };
   }, [block, cwd, request, read.text]);
   const destroys = asked.destructive;
-  const selfRunning = useMemo(() => !!request && runsByItself(request.tool, read.text), [request, read.text]);
+  const selfRunning = useMemo(() => !!request && runsByItself(request.tool, read.text, request.links), [request, read.text]);
   const windowsEnds = useMemo(() => !!request && windowsLineEnds(request.tool, read.text), [request, read.text]);
   const ask = { ...asked, destructive: destroys || !!request?.unsandboxed };
   // Which texts have to be seen to their end: a part of one is no answer, a red one has no second chance, and some are made so that the end counts.
@@ -341,7 +341,7 @@ export function PinnedApproval({ block, cwd, active, waiting = 1, onAnswer, onRe
         </div>
         <p className="wmux-chatv2-card-title">{ask.title}</p>
         <div ref={textRef} className="wmux-chatv2-card-subject" data-mono dir="ltr" {...(wasBelow || read.cut ? { role: 'region', 'aria-label': S.requestText, tabIndex: 0 } : {})}>
-          {request ? <RequestText tool={request.tool} text={read.text} commandChars={request.commandChars} plainLineEnds={windowsEnds} /> : <Marked text={ask.subject} />}
+          {request ? <RequestText tool={request.tool} text={read.text} commandChars={request.commandChars} links={request.links} plainLineEnds={windowsEnds} /> : <Marked text={ask.subject} />}
           {read.whole && <div ref={endRef} className="wmux-chatv2-card-end" data-chatv2-end />}
         </div>
         {/* Keeps its place once it was there, so nothing moves under the pointer at the end. */}
