@@ -26,16 +26,8 @@ export function requestTitle(tool: string): string {
 
 // --- what can destroy ------------------------------------------------------
 
-/** What only this card marks besides the shared list, which panes and phones go by too. */
-const CARD_ONLY = /\brm\s+(?:-\w*[rf]|--recursive|--force)|\bgit\s+(?:clean\s+-\w*f|branch\s+-D)|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\b|\bsudo\b|\bkill(?:all)?\s+-9\b|>\s*\/dev\/(?:sd|disk)/i;
-
-/** `git push` with `-f` later on its line; one look at each line. */
-function pushesWithForce(text: string): boolean {
-  return text.split('\n').some((line) => {
-    const at = line.search(/\bgit\s+push\b/i);
-    return at >= 0 && /\s-f\b/i.test(line.slice(at));
-  });
-}
+/** What only this card marks besides the shared list, which panes and phones go by too: common enough there to cry wolf. */
+const CARD_ONLY = /\brm\s+(?:-\w*[rf]|--recursive|--force)|\bchmod\s+-R\b|\bsudo\b|\bkill(?:all)?\s+-9\b/i;
 
 /**
  * Whether the request names something that can destroy data or history: Deny
@@ -47,7 +39,7 @@ export function isDestructive(tool: string, text: string): boolean {
   if (FILE_TOOLS.has(tool)) return hasCriticalRisk(...strings(fields?.filter(([name]) => name.endsWith('_path')).map(([, value]) => value)));
   // The values as they are too: JSON writes a line break or a quote inside one as two characters.
   const texts = [text, ...strings(fields?.map(([, value]) => value))];
-  return hasCriticalRiskIn(tool === 'PowerShell' ? 'powershell' : 'any', ...texts) || texts.some((each) => CARD_ONLY.test(each) || pushesWithForce(each));
+  return hasCriticalRiskIn(tool === 'PowerShell' ? 'powershell' : 'any', ...texts) || texts.some((each) => CARD_ONLY.test(each));
 }
 
 function strings(value: unknown): string[] {
