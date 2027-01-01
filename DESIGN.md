@@ -1210,6 +1210,26 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   holds the notices of its own thread; from before 1:1 threads (and, for a lone
   bot, from the room too) those naming the bot or its task. Those of work the
   conversation started are steps of its work card (Threads), not lines.
+- **Task report:** the lines about one task (reported, its gate, merged, asked,
+  stopped, its worker paused or done) are one card, `BotsReportCard`, in place
+  of them all; no card kind is stored for it. Its state and time, then the
+  task's name, then two parts that never mix. **The worker says** is the
+  worker's own text, plain: no markdown, no links, a character that does not
+  show written out, cut after 4 lines with Show all. **wmux checked**, on the
+  raised fill, is what main found: the check with its command and commit, the
+  changed files ("not compared" when they were not), the pull request from the
+  task's branch and its checks. A check that failed or did not run says so
+  there, and a failed one comes before the worker's words; a result about an
+  earlier report is named as one. How much of its evidence is verified is the
+  worker's claim, so it stands with the worker's words. Then the agreed files,
+  and what was added later with its time. Details holds the "done means" lines,
+  what the check printed, and the task's thread. A signed-in task shows counts
+  and status only. Apply, Resume, Open terminal and the open question's link
+  are main's own; a worker's text never makes a button. The card stands where
+  the task's newest result stands and moves on with the task, but not while the
+  owner reads further up: it changes in place and moves when they are back at
+  the end. A task main holds no more reads from its stored lines, "as of
+  <date>". It adds nothing to the unread count.
 - **An app's answer:** while an app is looked up for the owner, one notice says
   so ("Looking in Google Calendar") with **Stop**; it goes once the look-up
   ends. The answer is a filled card named for the app ("From Google

@@ -2297,7 +2297,7 @@ describe('Bots page', () => {
     expect(routineOwner).toHaveBeenCalledWith('run', LEAD, 'r-abcdefgh01', { workspaceId: 'w1', cardId: id });
   });
 
-  it('a task started from a 1:1 folds its worker cards into one work card that offers Apply to my checkout', async () => {
+  it('a task started from a 1:1 is one report card, its worker\'s cards folded in, that offers Apply to my checkout', async () => {
     const taskId = 'wtask-appl-00000001';
     const dm = `dm:${LEAD}` as const;
     cards.push(
@@ -2316,14 +2316,13 @@ describe('Bots page', () => {
     setFactoryBotPort({ ...port, applyTask });
     await render(<BotsPage />);
     act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
-    const work = q(`[data-bots-work="task:${taskId}"]`)!;
-    expect(work.querySelector('[data-bots-work-title]')?.textContent).toBe('Add a flag');
-    // Its cards are its steps, not lines in the conversation.
-    expect([...document.querySelectorAll('[data-bots-bubble="system"]')].some((l) => l.textContent?.includes('Worker paused'))).toBe(false);
-    // Apply is on the work card only, not again on the task's end line.
-    const ended = [...document.querySelectorAll('[data-bots-bubble="system"]')].find((l) => l.textContent?.includes('Task reported'))!;
-    expect(ended).toBeTruthy();
-    expect(ended.querySelector('[data-bots-card-apply]')).toBeNull();
+    const reports = [...document.querySelectorAll<HTMLElement>('[data-bots-report]')];
+    expect(reports.map((r) => [r.dataset.botsReport, r.dataset.reportHead])).toEqual([[taskId, 'reported']]);
+    const work = reports[0];
+    expect(work.textContent).toContain('Add a flag');
+    // No line and no work card says it again.
+    expect([...document.querySelectorAll('[data-bots-bubble="system"]')].filter((l) => /Worker paused|Task reported/.test(l.textContent ?? ''))).toEqual([]);
+    expect(q(`[data-bots-work="task:${taskId}"]`)).toBeNull();
     expect(document.querySelectorAll('[data-bots-card-apply]')).toHaveLength(1);
     await act(async () => { (work.querySelector('[data-bots-card-apply]') as HTMLButtonElement).click(); });
     expect(applyTask).toHaveBeenCalledWith(taskId);

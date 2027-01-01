@@ -111,7 +111,7 @@ describe('botTaskViews / FactoryBotRow.tasks', () => {
       { taskId: 'new', taskWorkspaceId: 'new-ws', ownerWorkspaceId: 'ws-1', botId: BOT, title: 'new', status: 'review_requested', stage: 'coded', preset: 'default', updatedAt: 9 },
       {
         taskId: 'old', taskWorkspaceId: 'old-ws', ownerWorkspaceId: 'ws-1', botId: BOT, title: 'old', status: 'completed', stage: 'waiting_to_merge', preset: 'default',
-        gate: { exitCode: 0, at: 1, headSha: 'a'.repeat(40) }, pr: { number: 7, state: 'open' }, updatedAt: 1,
+        gate: { exitCode: 0, at: 1, command: 'npm test', headSha: 'a'.repeat(40) }, pr: { number: 7, state: 'open' }, updatedAt: 1,
       },
     ]);
     expect(views.has('bot-0000000b')).toBe(false);
