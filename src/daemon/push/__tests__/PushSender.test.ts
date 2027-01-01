@@ -641,6 +641,7 @@ describe('PushSender — a busy relay', () => {
   it('never takes the place of a waiting notification', async () => {
     const h = makeSender([limited(), 200], [device('d1').target]);
     await h.sender.deliver(payload);
+    await h.sender.flush();
     // One in flight, and a full queue behind it.
     for (let n = 0; n <= PUSH_QUEUE_CAP; n++) h.sender.notify(payload);
     await runLater(h);
