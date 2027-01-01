@@ -68,7 +68,8 @@ and no paid plan: the free plan takes 100,000 requests a day.
 | Apple accepted it | Nothing. If it does not show, look at Focus and the notification settings on the iPhone. |
 | The relay did not accept the secret | Enter it again, or set a new one with `wrangler secret put RELAY_SHARED_SECRET`. |
 | The relay lacks one of its own secrets | `npx wrangler secret list` shows the names it has. Set the missing one. |
-| The key and the app do not match | The relay holds a sandbox key and the app is a production one, or the other way round; or `APNS_TOPIC` is another app's. See step 3 above. |
+| The key and the app are of different kinds | First: if the app on the iPhone is a test build, install the App Store app (or your TestFlight build, which counts as the same kind) and open it once. Otherwise give the relay the other kind of key, step 3 above. |
+| The relay is set up for another app | Set `APNS_TOPIC` to the bundle id of the app on the iPhone. |
 | Apple did not accept the relay's key | `APNS_KEY_P8`, `APNS_KEY_ID` and `APNS_TEAM_ID` do not belong together. |
 | The relay could not reach Apple | Set `APNS_KEY_P8` again from the whole `.p8` file. If it was right, Apple did not answer: try later. |
 | The iPhone has to register again | Open wmux on it once. |
