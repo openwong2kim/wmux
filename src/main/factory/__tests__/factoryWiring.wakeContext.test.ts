@@ -75,6 +75,8 @@ describe('the wiring\'s wake context', () => {
         wake({ kind: 'human', text: 'hi all', source: 'desktop', room: true, clientMessageId: said.id }, group),
       ];
       for (const item of items) expect(JSON.stringify(wakeContext!(B, item)), item.reason.kind).not.toContain('Q3');
+      const card = (dmReader: string) => writer.find('ws-1', (c) => c.id === said.id, { dmReader })?.title;
+      expect([card(A), card(B.id)]).toEqual(['Q3 revenue is 4.2M', undefined]);
       const tail = (t: ThreadId, dmReader: string) => readThreadTail!('ws-1', t, 1, { dmReader });
       expect(tail(group, B.id)).toEqual({ cards: [], truncated: false, hiddenGuestCards: 0 });
       expect(tail(group, A)).toMatchObject({ cards: [{ title: 'A REPLY ABOUT Q3' }], truncated: true });
