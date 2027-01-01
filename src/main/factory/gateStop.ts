@@ -32,9 +32,10 @@ const SHOWN_CHARS = 1_500;
 export interface GateStopPorts {
   ledger: () => {
     get(id: string): LedgerEntry | null;
+    list(filter: { openOnly: true }): LedgerEntry[];
     changeSameFailure(id: string, change: (kept: LedgerSameFailure) => LedgerSameFailure | null | undefined): Promise<boolean>;
   };
-  questions: () => Pick<HandoffRouter, 'askAboutStop' | 'closeStopQuestion' | 'get'> | null;
+  questions: () => Pick<HandoffRouter, 'askAboutStop' | 'closeStopQuestion' | 'get' | 'askedAbout'> | null;
   bot: (botId: string) => Pick<BotProfile, 'id' | 'workspaceId' | 'role'> | null;
   items: () => BotWorkItemStore | null;
   log: (msg: string) => void;
@@ -152,6 +153,8 @@ export async function stopOnSameFailure(taskId: string, ports: GateStopPorts = L
     ports.log(`[factory] same failure of task ${taskId} not settled: ${String(err)}`);
   }
 }
+
+export async function settleGateStops(_ports: GateStopPorts = LIVE): Promise<void> { /* red */ }
 
 /** The owner answered `askId`, or (without one) sent the worker on or saw the
  *  task end: the count starts again. Never throws. */

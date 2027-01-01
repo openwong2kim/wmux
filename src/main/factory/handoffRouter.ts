@@ -1725,6 +1725,11 @@ export class HandoffRouter {
     });
   }
 
+  /** The tasks with an open question about their stop. */
+  askedAbout(): string[] {
+    return [...this.records.values()].flatMap((h) => (h.taskStop && isOpenAsk(h) && h.payload.refs?.taskId ? [h.payload.refs.taskId] : []));
+  }
+
   /** Raise a queued ask in its thread when the thread is free. */
   private async tryRaise(h: Handoff): Promise<{ decision?: WorkspaceDecision; busyWith?: string }> {
     const ws = partyWorkspace(h.from);
