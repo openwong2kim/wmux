@@ -404,11 +404,12 @@ describe('PageWatch', () => {
     expect(told.ok && [told.fresh.length, told.fresh[0], told.fresh.at(-1)]).toEqual([23, 'Story y', 'Story z']);
     // Quiet now and then is not quiet.
     for (let i = 0; i < 4; i++) {
-      r.state.page = page(`A\nB\nStory ${i % 2 ? 'z' : 'w'.repeat(i + 1)}`);
+      await r.turn(`A\nB\nStory ${'w'.repeat(i + 1)}`);
+      await r.after(HOUR);
       await r.after(HOUR);
     }
     expect(r.w.view(ID)?.busy).toBe(true);
-    for (let i = 0; i < 3; i++) await r.after(HOUR);
+    await r.after(HOUR);
     expect(r.w.view(ID)?.busy).toBeUndefined();
   });
 
@@ -1100,17 +1101,16 @@ describe('PageWatch', () => {
     const r = rig();
     await r.w.look();
     await r.turn('A\nB\nNews');
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       r.wakes.at(-1)!.state = 'dropped';
       const n = r.wakes.length;
       while (r.wakes.length === n) await r.after(MIN);
     }
-    // Past the wakes of that day, so that only the delay could hold it.
-    clock += DAY;
+    // By now it waits 80 minutes, and the next change is there after 62.
     await r.end('interrupted', true);
-    const n = r.wakes.length;
+    expect(r.wakes).toHaveLength(5);
     await r.turn('A\nB\nNews\nMore');
-    expect(r.wakes).toHaveLength(n + 1);
+    expect(r.wakes).toHaveLength(6);
   });
 
   it('sites that a page sends on to are forgotten an hour later', async () => {
