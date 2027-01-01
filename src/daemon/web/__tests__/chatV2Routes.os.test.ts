@@ -12,6 +12,7 @@ import type { ChatV2Binding, ChatV2EventsPush } from '../../../shared/chatv2/ipc
 import { applyHarnessEvent } from '../../../shared/chatv2/apply';
 import { newChatSession, type Session } from '../../../shared/chatv2/session';
 import type { ChatV2PhoneHost } from '../chatWire';
+import { en } from '../../../renderer/i18n/locales/en';
 
 /**
  * Phone chat routes for a chat-v2 record, against a FAKE host (the driver host
@@ -345,9 +346,13 @@ describe('phone chat routes for a chat-v2 record', () => {
     longText = 'a'.repeat(201);
     expect((await look(true)).row).toMatchObject({ summary: longText, ...open });
     const { row, status } = await look(false);
-    expect(row).toMatchObject({ summary: 'short…', reason: 'Answer this at the computer, or deny it here.' });
+    // Named as the app names it.
+    expect(row).toMatchObject({ summary: 'short…', reason: `To see the whole request here, turn on “${en['web.allowTranscript']}” for phones at the computer. Answer this at the computer, or deny it here.` });
     for (const field of ['choices', 'form', 'promptFingerprint', 'formFingerprint', 'question']) expect(row).not.toHaveProperty(field);
     expect(status).toEqual([501, 501]);
+    // The grant would show it, but not make it one to allow here.
+    approvals[0] = { ...approvals[0], channel: 'none', viewOnly: true };
+    expect((await look(false)).row).toMatchObject({ reason: 'Answer this at the computer, or deny it here.' });
   });
 
   it('ignores a claude approval of another conversation or an earlier load', async () => {

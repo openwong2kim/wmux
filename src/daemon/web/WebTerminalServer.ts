@@ -8901,6 +8901,8 @@ export class WebTerminalServer {
         return approvalWire(withheld ? { ...withoutAnswer(r), viewOnly: true } : this.deviceView(principal, r), caps, otherMaxCells(r), {
           text: withheld ? undefined : approvals.nativeRequestText?.(r.id),
           mayDeny: this.mayInput(principal),
+          // Shown in full, this one could be allowed here.
+          needsAccess: withheld && !r.viewOnly,
         });
       }),
       recentlyResolved: listed.recentlyResolved.filter(visible).filter(answeredHere).map((r) => approvalWire(this.deviceView(principal, r), caps)),
@@ -11542,13 +11544,15 @@ function withoutAnswer(r: ApprovalRequest): ApprovalRequest {
 /** The line a card shows that a device can only look at, or only deny. */
 const VIEW_ONLY = 'Answer this at the computer.';
 const VIEW_ONLY_MAY_DENY = 'Answer this at the computer, or deny it here.';
+/** `web.allowTranscript`'s label in the app. */
+const NEEDS_ACCESS = 'To see the whole request here, turn on “Conversation access” for phones at the computer.';
 
-/** `card`: what a pending card alone shows — a chat request's whole text, and whether this caller may decline it. */
+/** `card`: what a pending card alone shows — a chat request's whole text, whether this caller may decline it, and whether a grant would show it whole. */
 function approvalWire(
   r: ApprovalRequest,
   caps: ClientCaps = { terminalPromptAnswer: false },
   otherMaxCells?: number,
-  card?: { text: string | undefined; mayDeny: boolean },
+  card?: { text: string | undefined; mayDeny: boolean; needsAccess: boolean },
 ): Record<string, unknown> {
   // The agent's own terminal dialog, projected per caller. An older client (no
   // capability) gets the informational card only — kind, tool, summary — so it
@@ -11573,7 +11577,9 @@ function approvalWire(
       ...(r.workspaceId ? { workspaceId: r.workspaceId } : {}),
       ...(r.toolName ? { toolName: r.toolName } : {}),
       ...(summary ? { summary } : {}),
-      ...(viewOnly ? { reason: card?.mayDeny && (caps.terminalPromptDecline || caps.decisionV2) ? VIEW_ONLY_MAY_DENY : VIEW_ONLY } : {}),
+      ...(viewOnly
+        ? { reason: `${card?.needsAccess ? `${NEEDS_ACCESS} ` : ''}${card?.mayDeny && (caps.terminalPromptDecline || caps.decisionV2) ? VIEW_ONLY_MAY_DENY : VIEW_ONLY}` }
+        : {}),
       // Packages the command installs that the project lacks: one quiet line,
       // informational only (see ApprovalRequest.newPackages).
       ...(r.newPackages ? { newPackages: r.newPackages } : {}),

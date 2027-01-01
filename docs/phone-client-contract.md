@@ -7367,7 +7367,7 @@ only**, and every rule above for a `managed` binding applies:
   not named, runs outside the chat's folder or brings more permissions of its
   own, a Codex file change that asks for a whole folder, and, on a server
   without `--allow-transcript`, any request over 200 characters (its `summary`
-  is the short line). The record has no `choices`,
+  is the short line, and its `reason` names the setting that shows the rest). The record has no `choices`,
   `promptFingerprint`, `question`, `form` or `formFingerprint`, and its `reason`
   says what to do. `POST /api/approvals/<id>/decline` denies it, under the same
   rules as any other decline; every other answer gets
