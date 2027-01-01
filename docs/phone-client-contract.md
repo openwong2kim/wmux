@@ -1359,8 +1359,9 @@ What `/api/approvals` carries for this kind:
 Never `options` or `screenTail`. A record is **answerable** only when all of
 this holds when it is created:
 
-- the dialog is the ACTIVE one, it offers a plain `Yes`, and no row of it was
-  cut by the TUI (a row ending in `…`);
+- the dialog is the ACTIVE one, it offers exactly one plain `Yes`, no row of it
+  was cut by the TUI (a row ending in `…`), and the daemon's read saw every cell
+  of it (in a long session, output may be gone from the buffer it reads);
 - it is bound to the tool call the agent actually made, with the same tool and
   exactly the command the dialog shows, however long — either
   - by the pane's own Claude transcript: that call is its latest `tool_use`
@@ -1386,7 +1387,10 @@ this holds when it is created:
   calls, and the transcript window read shows where the batch starts), at
   least one command row is still on screen and is the tail of that
   call's command, and the question row and every option row down to the footer
-  are on screen. If the option row to press is off screen the dialog is not
+  are on screen. The call's input may then hold nothing but `command`,
+  `description`, `timeout`, `run_in_background` and `dangerouslyDisableSandbox`;
+  the last one makes the record `risk: "critical"`, as the title does when it is
+  on screen. With any other input the record can only be declined. If the option row to press is off screen the dialog is not
   active and the record is informational.
 
 There is no length limit any more: a command longer than the 200-character
@@ -1407,8 +1411,14 @@ above and gives the same record; only what the rows must spell differs:
 | `Read file` | `Read` | the path | `Read(<path>)` in the dashed box | `Do you want to proceed?` | `1. Yes`, `3. No` |
 | `Tool use` (2.1.296), with the box starting `Web Search(` | `WebSearch` | the query, then `(only allowing domains: <domain>)` when the call has one | `Web Search("<query>")` in the dashed box, the query verbatim; one allowed domain adds `, only allowing domains: <domain>` before the `)` | `Do you want to proceed?` | `1. Yes` only: deny with `/decline` (Esc) |
 
-The Fetch dialog draws no `Esc to cancel` footer: it is active when nothing but
-blank rows follows its options, and a narrow pane wraps its question over two
+The key row under the options reads `Esc to cancel · Tab to amend`, from Claude
+Code 2.1.339 `tab to amend · esc to cancel`; with any other row there the
+dialog is not active and the record is informational. In a session with a name
+Claude draws it in a rule under that row, which is not part of the dialog. A
+dialog taller than the pane scrolls, with `↑ 11 more lines` over the key row: its
+top is off the screen, so it binds only as described above. The
+Fetch dialog draws no such footer: it is active when nothing but blank rows (from
+2.1.339 `enter to confirm · esc to cancel`) follows its options, and a narrow pane wraps its question over two
 rows (read as one). Fetch and Read dialogs bind only with their title on screen,
 never with the top scrolled off. Their option 2 (`Yes, and don't ask again for
 <host>`, `Yes, allow reading from <dir> during this session`) is never a
@@ -1451,7 +1461,8 @@ itself when nobody answers — a dangerous-removal safety check in a bypass or
 auto-mode session (120 s by default), or auto mode's fallback after repeated
 classifier denials — draws, as the last rows of its reason, `⚠ Claude Code
 will automatically deny this request in 1:58, to avoid blocking progress on an
-unattended session`, redrawn every second. That sentence is neither in
+unattended session` (newer versions: `… automatically block this request in
+1:58, to avoid holding up an unattended session`), redrawn every second. That sentence is neither in
 `reason` nor in `promptFingerprint`, so the fingerprint you were shown stays
 valid while it ticks. An answerable record carries `autoDenyAt` instead: the
 shown time added to the moment the daemon read the screen (good to about a second:
@@ -1729,7 +1740,7 @@ there before writing.
 | 200 | `{state, durable}` | Answered. `durable: false` means the keystroke landed but the record did not survive — the answer is real, the history will not show it. Do **not** retry |
 | 400 | `{error: 'invalid-choice-key'}` | A supplied choice key is malformed or was attached to `deny`. Nothing is sent |
 | 409 | `{error: 'already-resolved', resolvedBy}` | Another surface won. `resolvedBy` names it (`operator`, or `device <name> (<id>)`) |
-| 409 | `{error: 'prompt-changed'}` | The question is on screen but its options do not all read back, or the pane took a key, a click or a new PTY between the daemon's screen read and its write (or kept drawing through two reads). Nothing typed; still pending — ask again |
+| 409 | `{error: 'prompt-changed'}` | The question is on screen but its options do not all read back, or it is not the dialog that is up, or the pane took a key, a click or a new PTY between the daemon's screen read and its write (or kept drawing through two reads). Nothing typed; still pending — ask again |
 | 410 | `{error: 'expired' \| 'prompt-gone', state?}` | The request outlived its usefulness, or its question left the screen (including a different dialog in its place). Stop showing it |
 | 422 | `{error: 'invalid-choice-key'}` | The `choiceKey` does not belong to this request's choices, or the option is not visible on screen. The request is still pending — retry with a valid key or omit `choiceKey` |
 | 501 | `{error: 'unsupported-agent', reason: 'unsupported-agent'}` | No keystroke map for this agent. Still answerable at the desktop — do not expire it locally |

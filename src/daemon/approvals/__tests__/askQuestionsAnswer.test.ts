@@ -1046,8 +1046,9 @@ describe("Claude Code's screen-reader layout", () => {
 describe('the dialog Claude Code draws from 2.1.339 on', () => {
   const load = (name: string) => {
     const data = JSON.parse(fs.readFileSync(path.join(DIR, '..', 'claude-dialogs', '2.1.358', `claude-ask-${name}.json`), 'utf8')) as
-      { questions: unknown[]; frames: Array<{ key?: string; screen: string[] }> };
+      { cols: number; questions: unknown[]; frames: Array<{ key?: string; screen: string[] }> };
     return {
+      cols: data.cols,
       payload: { hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', tool_input: { questions: data.questions } },
       first: data.frames[0]!.screen,
       script: data.frames.slice(1).map((f): [string, readonly string[]] => [f.key!, f.screen]),
@@ -1063,8 +1064,9 @@ describe('the dialog Claude Code draws from 2.1.339 on', () => {
     ['several questions through the review', 'several-all-44x50', [
       { questionId: 'q0', keys: ['1'] }, { questionId: 'q1', keys: ['1', '3'], other: TYPED }, { questionId: 'q2', keys: ['2'] }, { questionId: 'q3', keys: ['2'] }]],
   ])('answers %s with the measured keys', async (_what, name, answers) => {
-    const { payload, first, script } = load(name);
+    const { payload, first, script, cols } = load(name);
     const h = makeRegistry({}, first);
+    h.pane.cols = cols;
     h.script = [...script];
     const record = await create(h, payload);
     expect(await answer(h, record, { answers })).toMatchObject({ ok: true });
@@ -1074,11 +1076,12 @@ describe('the dialog Claude Code draws from 2.1.339 on', () => {
   });
 
   it('gives the report of one multi-select question the time of any last key', async () => {
-    const { payload, first, script } = load('multi-other-44x50');
+    const { payload, first, script, cols } = load('multi-other-44x50');
     const [enter, answered] = script.at(-1)!;
     const gone = answered.filter((row) => !row.includes("Answered Claude's questions") && !row.includes('→'));
     for (const [wait, outcome] of [[3_000, { ok: true }], [ASK_CONFIRM_WAIT_MS * 2, { ok: false, reason: 'answer-uncertain' }]] as const) {
       const h = makeRegistry({}, first);
+      h.pane.cols = cols;
       h.script = [...script.slice(0, -1), [enter, gone]];
       let closedAt = 0;
       h.onRead.fn = () => {

@@ -1,0 +1,62 @@
+{
+ "version": "Claude Code 2.1.358",
+ "cols": 60,
+ "rows": 40,
+ "buffer": "alternate",
+ "case": "bash-tall",
+ "calls": [
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "STAGE=$(cat .stage 2>/dev/null)\necho \"step 1 of the made up list, with a few more words\"\necho \"step 2 of the made up list, with a few more words\"\necho \"step 3 of the made up list, with a few more words\"\necho \"step 4 of the made up list, with a few more words\"\necho \"step 5 of the made up list, with a few more words\"\necho \"step 6 of the made up list, with a few more words\"\necho \"step 7 of the made up list, with a few more words\"\necho \"step 8 of the made up list, with a few more words\"\necho \"step 9 of the made up list, with a few more words\"\necho \"step 10 of the made up list, with a few more words\"\necho \"step 11 of the made up list, with a few more words\"\necho \"step 12 of the made up list, with a few more words\"\necho \"step 13 of the made up list, with a few more words\"\necho \"step 14 of the made up list, with a few more words\"\necho \"step 15 of the made up list, with a few more words\"\nrm -rf \"$STAGE\"/*",
+    "description": "Clear the stage folder"
+   }
+  }
+ ],
+ "frames": [
+  {
+   "screen": [
+    "",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " │ STAGE=$(cat .stage 2>/dev/null)",
+    " │ echo \"step 1 of the made up list, with a few more words\"",
+    " │ echo \"step 2 of the made up list, with a few more words\"",
+    " │ echo \"step 3 of the made up list, with a few more words\"",
+    " │ echo \"step 4 of the made up list, with a few more words\"",
+    " │ echo \"step 5 of the made up list, with a few more words\"",
+    " │ echo \"step 6 of the made up list, with a few more words\"",
+    " │ echo \"step 7 of the made up list, with a few more words\"",
+    " │ echo \"step 8 of the made up list, with a few more words\"",
+    " │ echo \"step 9 of the made up list, with a few more words\"",
+    " │ echo \"step 10 of the made up list, with a few more",
+    " │  words\"",
+    " │ echo \"step 11 of the made up list, with a few more",
+    " │  words\"",
+    " │ echo \"step 12 of the made up list, with a few more",
+    " │  words\"",
+    " │ echo \"step 13 of the made up list, with a few more",
+    " │  words\"",
+    " │ echo \"step 14 of the made up list, with a few more",
+    " │  words\"",
+    " │ echo \"step 15 of the made up list, with a few more",
+    " │  words\"",
+    " │ rm -rf \"$STAGE\"/*",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "",
+    " │ Dangerous rm operation on possibly-empty variable path:",
+    " │ \"$STAGE\"/* (empty variable can remove everything) in `rm",
+    " │ -rf \"$STAGE\"/*` (rewrite it as \"${STAGE:?}\"/* or use a",
+    " │ literal path)",
+    " ⚠ Claude Code will automatically block this request in ",
+    " 1:59, to avoid holding up an unattended session",
+    "",
+    "",
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. No",
+    " ↑ 3 more lines ",
+    " tab to amend · esc to cancel"
+   ]
+  }
+ ]
+}

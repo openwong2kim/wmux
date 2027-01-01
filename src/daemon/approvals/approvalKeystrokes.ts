@@ -513,6 +513,10 @@ export function looksLikeChoiceOnScreen(
  * and multi-select, and draws it on no permission dialog. Without it a
  * question that happens to read "Do you want to proceed?" with options Yes/No
  * would be indistinguishable from the permission prompt of the same words.
+ *
+ * Rows alone do not say that the question is the dialog that is UP: a command
+ * or a plan shown in another dialog may hold the same rows. Whoever acts on a
+ * `match` asks ApprovalRegistry's questionProof instead.
  */
 export type QuestionScreenProof = 'unprovable' | 'absent' | 'changed' | 'match';
 

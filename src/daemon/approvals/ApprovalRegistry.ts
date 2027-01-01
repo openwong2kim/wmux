@@ -75,6 +75,7 @@ import {
   toolOfDialog,
   webSearchDetail,
   type ParsedTerminalPrompt,
+  type PromptParseOpts,
 } from './terminalPromptParse';
 import { commandOfToolInput, type PendingToolUse } from '../transcript/pendingToolUse';
 import { screenShowsActiveDialog, screenShowsPermissionDialog } from '../transcript/chatScreenGate';
@@ -84,6 +85,7 @@ import {
   keystrokesForAgent,
   looksLikeApprovalPrompt,
   questionOnScreen,
+  type QuestionScreenProof,
 } from './approvalKeystrokes';
 import {
   formatScreenTail,
@@ -153,6 +155,37 @@ import type { PhoneDecisionsConfig } from './decisionConfig';
 import { boundDecisionForm, nativeV2Answer } from './decisionForm';
 import { sanitizeNewPackages, type NewPackageNote } from './installPackageLookup';
 import { deskPick, optionScope, ruleFromLabel, type DeskAnswer, type DeskDialogOption, type DeskDialogRead, type RuleSuggestion } from './deskAnswer';
+
+/**
+ * The inputs of a shell call that its dialog or its card show, or that change
+ * nothing about what runs or where. A call with any other one is allowed from
+ * a phone only while its dialog's title is on screen.
+ */
+const SHOWN_COMMAND_INPUTS: ReadonlySet<string> = new Set(['command', 'description', 'timeout', 'run_in_background', 'dangerouslyDisableSandbox']);
+
+/**
+ * questionOnScreen, for the dialog that is up. `match` only when the picker
+ * Claude draws at the grid's bottom asks the record's question with its
+ * options. A permission or plan dialog there instead: `absent`, whatever rows
+ * its command or plan shows. Anything else under rows that read like the
+ * question: `changed`.
+ */
+function questionProof(rows: readonly string[], record: ApprovalRequest): QuestionScreenProof {
+  const shown = questionOnScreen(rows, record);
+  if (shown === 'unprovable' || shown === 'absent') return shown;
+  // The picker first: a question may use a permission dialog's own words.
+  const picker = parseAskPicker(rows);
+  if (!picker && (parseTerminalPrompt(rows)?.active || parsePlanPrompt(rows)?.active)) return 'absent';
+  // One of several questions whose tab bar a short pane scrolled off is not
+  // read as a picker. It can only be cancelled (`needs-v2`).
+  if (shown === 'match' && !picker && record.questionShape === 'multi-question' && askPickerOnScreen(rows)) return 'match';
+  if (shown !== 'match' || picker?.view !== 'question') return 'changed';
+  // The record's question may be cut for the card, and the pane may wrap it inside a word.
+  const asked = (record.question ?? '').replace(/…$/, '').replace(/\s+/g, '');
+  const same = picker.question.replace(/\s+/g, '').startsWith(asked)
+    && (record.choices ?? []).every((c, i) => picker.options[i]?.key === c.key);
+  return same ? 'match' : 'changed';
+}
 
 /** The pane's state at one instant: output bytes, key-carrying input, the PTY incarnation. */
 export interface PromptScreenMark {
@@ -306,6 +339,15 @@ export const PLAN_ACTION_FEEDBACK = 'feedback';
 export const TERMINAL_PROMPT_REFRESH_SETTLE_MS = 600;
 /** At most one refresh per record this often: key auto-repeat must not flood SSE. */
 export const TERMINAL_PROMPT_REFRESH_MIN_GAP_MS = 2_000;
+
+/** One screen read (ApprovalRegistryDeps.readPromptScreen). */
+interface PromptScreen { rows: readonly string[]; mark: PromptScreenMark; cols?: number; unknown?: readonly string[] }
+
+/** What a dialog is parsed with: a read that could not see every cell must say so. */
+const parseOptsOf = (screen: PromptScreen): PromptParseOpts => ({
+  ...(screen.cols ? { cols: screen.cols } : {}),
+  ...(screen.unknown ? { unknown: screen.unknown } : {}),
+});
 
 /** A screen read, parsed: the active dialog and the pane's state at the read. */
 interface DialogRead {
@@ -1476,6 +1518,29 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       });
       return;
     }
+    if (stillStale()) await this.logUnanswerable(note, id);
+  }
+
+  /**
+   * Why a permission record stayed without an answer a phone can give, from one
+   * more look: what failed and the screen as shapes, never its text.
+   */
+  private async logUnanswerable(note: TerminalPromptNote, id: string): Promise<void> {
+    const screen = await this.readPromptScreenSafely(note.sessionId);
+    if (!screen) return;
+    const parsed = parseTerminalPrompt(screen.rows, parseOptsOf(screen)) ?? parsePlanPrompt(screen.rows, parseOptsOf(screen));
+    const binding = this.bindingFor(note.sessionId, note);
+    const why = !parsed ? 'no-dialog'
+      : !parsed.active ? 'not-active'
+        : !binding ? 'no-call'
+          : !identityOf(this.buildTerminalPrompt(note, { parsed, mark: screen.mark, ...(screen.cols ? { cols: screen.cols } : {}), height: screen.rows.length }, binding))?.matched
+            ? 'not-bound' : 'not-offered';
+    this.deps.log?.(
+      'info',
+      `[approvals] terminal prompt screen shape outcome=${why} record=${id} session=${note.sessionId} `
+        + (parsed ? `plan=${!!parsed.plan} top=${parsed.topRuleFound} boxed=${parsed.commandBoxed === true} cut=${parsed.cut} ` : '')
+        + `drawn=${screen.rows.length} cols=${screen.cols ?? '-'} tail=[${askScreenShape(screen.rows, ASK_SHAPE_LOG_ROWS)}]`,
+    );
   }
 
   /**
@@ -1570,7 +1635,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const record = this.requests.find((r) => r.id === id);
     if (!record || record.state !== 'pending') return false;
     const rows = await this.safeReadScreen(sessionId);
-    return !!rows && rows.length > 0 && questionOnScreen(rows, record) === 'absent' && !askPickerOnScreen(rows)
+    return !!rows && rows.length > 0 && questionProof(rows, record) === 'absent' && !askPickerOnScreen(rows)
       && (!opts.declined || askDeclinedOnScreen(rows));
   }
 
@@ -1704,7 +1769,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       const screen = await this.readPromptScreenSafely(sessionId);
       const read = screen ? this.parseActiveDialog(screen) : null;
       if (read) return { ...read, readAt };
-      const plan = screen ? parsePlanPrompt(screen.rows, screen.cols ? { cols: screen.cols } : {}) : null;
+      const plan = screen ? parsePlanPrompt(screen.rows, parseOptsOf(screen)) : null;
       // A later read that shows no plan: it is gone. An unreadable one tells nothing.
       if (screen) shownPlan = plan ? { parsed: plan, mark: screen.mark, ...(screen.cols ? { cols: screen.cols } : {}), height: screen.rows.length, readAt } : null;
       if (attempt < TERMINAL_PROMPT_CREATE_READS) await delay(TERMINAL_PROMPT_CREATE_READ_GAP_MS);
@@ -1746,7 +1811,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
 
   private async readPromptScreenSafely(
     sessionId: string,
-  ): Promise<{ rows: readonly string[]; mark: PromptScreenMark; cols?: number } | null> {
+  ): Promise<PromptScreen | null> {
     try {
       return (await this.deps.readPromptScreen?.(sessionId)) ?? null;
     } catch (err) {
@@ -1755,8 +1820,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     }
   }
 
-  private parseActiveDialog(screen: { rows: readonly string[]; mark: PromptScreenMark; cols?: number }): DialogRead | null {
-    const opts = screen.cols ? { cols: screen.cols } : {};
+  private parseActiveDialog(screen: PromptScreen): DialogRead | null {
+    const opts = parseOptsOf(screen);
     const parsed = parseTerminalPrompt(screen.rows, opts);
     const geometry = { ...(screen.cols ? { cols: screen.cols } : {}), height: screen.rows.length };
     if (parsed && parsed.active) return { parsed, mark: screen.mark, ...geometry };
@@ -1784,7 +1849,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     // The summary is capped for display; the binding takes the WHOLE command.
     // A call that asked to run outside the sandbox: only that one may bind a
     // dialog titled `(unsandboxed)` (dialogMatchesToolCall).
-    const unsandboxed = binding?.input['dangerouslyDisableSandbox'] === true;
+    const sandboxInput = binding?.input['dangerouslyDisableSandbox'];
+    const unsandboxed = sandboxInput === true;
     const call = binding && command && !binding.unbindable && webSearch !== null
       ? { name: binding.name, command, ...(description ? { description } : {}), ...(unsandboxed ? { unsandboxed: true as const } : {}) }
       : null;
@@ -1815,7 +1881,10 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         && toolOfDialog(parsed) === binding.name
         && dialogMatchesToolCall(parsed, call, { topCut })
     );
-    const answer = bound ? terminalPromptAnswerability(parsed) : null;
+    // The title says where a command runs. With it off the screen, only a call
+    // whose every input is known says it instead; another one can be declined.
+    const placeKnown = !topCut || Object.keys(binding?.input ?? {}).every((key) => SHOWN_COMMAND_INPUTS.has(key));
+    const answer = bound && placeKnown ? terminalPromptAnswerability(parsed) : null;
     const answerable = !!answer?.answerable;
     // The bound call's own input is the source of the summary. A WebSearch
     // domain filter shows next to its query. Unbound, the card must show what
@@ -1832,8 +1901,10 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       ?? note.summary;
     // The phone card shows no title: a dialog that runs the call outside the
     // sandbox is flagged critical, so the approver gets the louder treatment
-    // the terminal's "(unsandboxed)" title gives the person at the desk.
-    const risky = terminalPromptTextRisk(command, summary, parsed?.reason) || titleSaysUnsandboxed(parsed?.title);
+    // the terminal's "(unsandboxed)" title gives the person at the desk. With
+    // that title off the screen, the call's own input says it.
+    const risky = terminalPromptTextRisk(command, summary, parsed?.reason) || titleSaysUnsandboxed(parsed?.title)
+      || (topCut && sandboxInput !== undefined && sandboxInput !== false);
     // The hook's package line, only on a record whose card shows the call the
     // line was read from: an unbound dialog's summary is the screen's, which
     // may be another call's.
@@ -1967,7 +2038,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         && evidence.mark.keyInputRevision === mark.keyInputRevision
         && evidence.mark.incarnation === mark.incarnation);
     const inputHash = planCall ? toolInputHash(binding.input) : undefined;
-    const answerable = bound && parsed.active && !parsed.cut && !!plan.approve && !!plan.feedback && !plan.bypass
+    // The phone shows the plan from the call (Claude puts the text of its plan
+    // file there): without it there is nothing a person could approve.
+    const answerable = bound && !!planText?.trim() && parsed.active && !parsed.cut && !!plan.approve && !!plan.feedback && !plan.bypass
       && this.decisionChannels().stepwise;
     const fingerprint = answerable ? bindFingerprint(parsed.fingerprint, binding?.id, mark.keyInputRevision, inputHash) : undefined;
     const record: WithIdentity = {
@@ -2425,7 +2498,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         // there a digit only fills the key row: the person answers it.
         if (read && showsScreenReaderKeyRow(rows)) return { result: this.answerInTerminal(record, 'unsupported-shape') };
 
-        const proof = read && rows.length > 0 ? questionOnScreen(rows, record) : 'absent';
+        const proof = read && rows.length > 0 ? questionProof(rows, record) : 'absent';
         if (!read || proof !== 'match' && proof !== 'changed') {
           // Whatever the pane is showing now, it is not this question: expire,
           // so the card stops inviting the same refusal.
@@ -3187,7 +3260,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         return { ok: false, reason: 'prompt-changed', request: superseded ?? copyRequest(record) };
       }
       const row = feedback ? live.parsed.plan?.feedback : live.parsed.plan?.approve;
-      if (!row || row.label !== action.label) return refuse('prompt-changed');
+      if (!row || live.parsed.cut || row.label !== action.label) return refuse('prompt-changed');
       if (feedback) return this.driveFeedback(params, record, live, row.key, answer, audit);
 
       const refusedWrite = await this.reauthorize(params, record);
@@ -3587,7 +3660,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       return refusedEarly;
     }
     // The question is on screen, in a dialog this version does not know.
-    const unknownDialog = (rows: readonly string[]): boolean => !askPickerOnScreen(rows) && questionOnScreen(rows, record) !== 'absent';
+    const unknownDialog = (rows: readonly string[]): boolean => !askPickerOnScreen(rows) && questionProof(rows, record) !== 'absent';
     let first = await this.readQuestionScreen(record.sessionId);
     if (first && unknownDialog(first.rows)) {
       // Perhaps a frame still being drawn: look once more.
@@ -3607,7 +3680,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       // Nothing of the question on screen, and no picker either: it was
       // answered or dismissed at the terminal. Same outcome as a v1 answer.
       // A picker whose rows a short pane scrolled is still up.
-      if (!picker && !hint && questionOnScreen(first.rows, record) === 'absent') {
+      if (!picker && !hint && questionProof(first.rows, record) === 'absent') {
         const gone = await this.mutate<ApprovalResolveResult>(() => {
           if (record.state !== 'pending' || record.step) return { result: changedResult(record) };
           return this.expireUnpressed(record, first.rows, 'prompt-gone', 'its question is not on screen');
@@ -4002,7 +4075,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       source: 'detector',
     };
     const fresh = this.buildTerminalPrompt(note, live, this.bindingFor(record.sessionId, note));
-    return this.mutate<ApprovalRequest | null>(() => {
+    const replaced = await this.mutate<ApprovalRequest | null>(() => {
       // A stepwise answer owns the record from its first key: never replaced.
       if (record.state !== 'pending' || record.pressedAt !== undefined || record.step) return { result: null };
       keepAutoDenyAt(fresh, record);
@@ -4019,6 +4092,13 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         result: copyRequest(record),
       };
     });
+    // A read that missed some cells says nothing lasting about the dialog.
+    if (replaced && live.parsed.cut && !fresh.promptFingerprint) {
+      this.upgradeTerminalPromptLater(note, fresh.id).catch((err: unknown) => {
+        this.deps.log?.('warn', `[approvals] terminal prompt upgrade failed for ${record.sessionId}: ${String(err)}`);
+      });
+    }
+    return replaced;
   }
 
   // ── Internals ────────────────────────────────────────────────────────────

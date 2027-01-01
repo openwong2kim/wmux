@@ -9,12 +9,14 @@
 //
 // No login and no model: the real TUI runs in a PTY with a throwaway HOME and
 // talks to a stand-in for the Messages API on loopback, which answers a prompt
-// `case <name>` with that case's tool call and everything else with a word. Every other address is behind a proxy that does not exist. Every text
+// `case <name>` with that case's tool calls, one after the other's result, and
+// everything else with a word. Every other address is behind a proxy that does not exist. Every text
 // drawn is from the cases below, so the files hold nobody's words. The screens
 // in src/daemon/approvals/__tests__/fixtures/claude-dialogs are its output.
 //
-// A case: { questions, runs: { <run>: [key, …] } }, or { tool, input,
-// args, env, runs } for another tool, Claude's own arguments and its environment. Each run is a fresh
+// A case: { questions, runs: { <run>: [key, …] } }, or { calls:
+// [{ tool, input }, …], files, args, env, runs } for other tools, files in its
+// folder, Claude's own arguments and its environment. Each run is a fresh
 // Claude and one file: `frames` is the dialog as drawn, then after each key.
 
 import { execFileSync } from 'node:child_process';
@@ -84,6 +86,41 @@ const plain = {
   options: [option('Keep', ''), option('Move to the archive', '')],
 };
 
+const manual = ['--permission-mode', 'default'];
+const bash = (command, description) => ({ tool: 'Bash', input: { command, description } });
+const longCommand = `set -e
+for name in alpha beta gamma delta; do
+  echo "checking $name in the work folder of this project"
+  test -d "build/$name" && ls -la "build/$name" | tail -n 5
+done
+cat > /tmp/made-up-list.txt <<'LIST'
+first line of the list
+second line of the list
+LIST
+sort -u /tmp/made-up-list.txt | head -n 20
+mkdir -p build/alpha/with/a/rather/long/path/that/a/narrow/pane/has/to/break/somewhere`;
+/**
+ * Claude asks about these whatever STAGE holds. Here it names a folder inside the
+ * throwaway one (`.stage`), so a version that ran one unasked would remove nothing.
+ */
+const stage = { '.stage': './stage-that-is-not-there\n' };
+const dangerousRm = `STAGE=$(cat .stage 2>/dev/null)
+for part in cache logs reports; do
+  echo "about to clear $part of the stage"
+  du -sh "$STAGE/$part" 2>/dev/null | tail -n 1
+done
+rm -rf "$STAGE"/*
+echo "cleared the stage folder and everything that was in it"`;
+const tallCommand = (steps) => `STAGE=$(cat .stage 2>/dev/null)
+${Array.from({ length: steps - 1 }, (_, i) => `echo "step ${i + 1} of the made up list, with a few more words"`).join('\n')}
+rm -rf "$STAGE"/*`;
+/** Claude shows the plan only from its own file: the first call learns its name. */
+const planCalls = (steps) => [
+  { tool: 'ExitPlanMode', input: { plan: 'x' } },
+  { tool: 'Write', input: { file_path: '<plan file>', content: `# Tidy the cache\n\n${steps}\n` } },
+  { tool: 'ExitPlanMode', input: {} },
+];
+
 const CASES = {
   single: {
     questions: [size],
@@ -114,6 +151,26 @@ const CASES = {
   },
   two: { questions: [size, license], runs: { all: ['2', '1', '1'] } },
   named: { questions: [size], args: ['--name', 'my-session'], runs: { show: [] } },
+
+  // Permission dialogs and the plan. Nothing here runs: no key says yes to a command.
+  'bash-short': { calls: [bash('npm publish --dry-run', 'Try the publish step')], args: manual, runs: { down: [DOWN, DOWN, DOWN] } },
+  'bash-named': { calls: [bash('npm publish --dry-run', 'Try the publish step')], args: [...manual, '--name', 'my-session'], runs: { show: [] } },
+  'bash-long': { calls: [bash(longCommand, 'Check the build folders and make a list')], args: manual, runs: { show: [] } },
+  'bash-danger': { calls: [bash(dangerousRm, 'Clear the stage folder')], files: stage, args: ['--permission-mode', 'auto'], runs: { down: [DOWN] } },
+  /** Taller than 40 rows: the title scrolls off, then the top of the command. */
+  'bash-tall': { calls: [bash(tallCommand(16), 'Clear the stage folder')], files: stage, args: ['--permission-mode', 'auto'], runs: { show: [] } },
+  'bash-taller': { calls: [bash(tallCommand(20), 'Clear the stage folder')], files: stage, args: ['--permission-mode', 'auto'], runs: { show: [] } },
+  fetch: { calls: [{ tool: 'WebFetch', input: { url: 'https://example.com/a/page', prompt: 'Read the page and say what it is about' } }], args: manual, runs: { down: [DOWN] } },
+  search: { calls: [{ tool: 'WebSearch', input: { query: 'how tall is a made up tower' } }], args: manual, runs: { show: [] } },
+  read: { calls: [{ tool: 'Read', input: { file_path: '/etc/hostname' } }], args: manual, runs: { show: [] } },
+  write: { calls: [{ tool: 'Write', input: { file_path: 'notes.txt', content: 'one\ntwo\n' } }], args: manual, runs: { show: [] } },
+  edit: {
+    calls: [{ tool: 'Read', input: { file_path: 'list.txt' } }, { tool: 'Edit', input: { file_path: 'list.txt', old_string: 'beta', new_string: 'delta' } }],
+    files: { 'list.txt': 'alpha\nbeta\ngamma\n' }, args: manual, runs: { show: [] },
+  },
+  plan: { calls: planCalls('1. Look at the folder\n2. Empty it'), args: ['--permission-mode', 'plan'], runs: { feedback: ['3', paste('also empty the second folder')] } },
+  'plan-tall': { calls: planCalls(Array.from({ length: 50 }, (_, i) => `${i + 1}. Step ${i + 1} of the made up plan`).join('\n')), args: ['--permission-mode', 'plan'], runs: { feedback: ['3'] } },
+  'plan-editor': { calls: planCalls('1. Look at the folder\n2. Empty it'), args: ['--permission-mode', 'plan'], env: { EDITOR: 'vim', VISUAL: 'vim' }, runs: { feedback: ['3'] } },
 };
 
 /** One Messages API answer as the stream Claude Code reads. */
@@ -148,15 +205,19 @@ function startStandIn(cases, seen) {
         res.writeHead(200, { 'content-type': 'application/json' }).end('{"input_tokens":1}');
         return;
       }
-      const last = body.messages?.findLast((m) => m.role === 'user'); // a system message may follow it
-      const content = typeof last?.content === 'string' ? [{ type: 'text', text: last.content }] : last?.content ?? [];
-      const result = content.find((b) => b.type === 'tool_result');
-      if (result) seen.push(typeof result.content === 'string' ? result.content : JSON.stringify(result.content));
+      const content = (body.messages ?? []).filter((m) => m.role === 'user')
+        .flatMap((m) => (typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content));
+      const results = content.filter((b) => b.type === 'tool_result').map((b) => (typeof b.content === 'string' ? b.content : JSON.stringify(b.content)));
+      if (results.length > 0) seen.push(results.at(-1));
       const name = content.map((b) => /^case (\S+)$/m.exec(b.text ?? '')?.[1]).find(Boolean);
-      const call = cases[name];
-      const asks = !result && call && body.tools?.length > 0; // the request for a title has no tools
+      const { questions, calls = [{ tool: 'AskUserQuestion', input: { questions } }] } = cases[name] ?? {};
+      const call = calls[results.length];
+      const asks = name && call && body.tools?.length > 0; // the request for a title has no tools
+      // `<plan file>`: the path Claude names when it finds no plan to show.
+      const plan = results.map((text) => /no file at (\S+\.md)/.exec(text)?.[1]).find(Boolean);
+      const input = JSON.parse(JSON.stringify(call?.input ?? null).replaceAll('<plan file>', plan ?? ''));
       const blocks = asks
-        ? [{ type: 'text', text: 'One moment.' }, { type: 'tool_use', id: `toolu_${Date.now()}`, name: call.tool ?? 'AskUserQuestion', input: call.input ?? { questions: call.questions } }]
+        ? [{ type: 'text', text: 'One moment.' }, { type: 'tool_use', id: `toolu_${Date.now()}`, name: call.tool, input }]
         : [{ type: 'text', text: 'Done.' }];
       if (body.stream) sse(res, body.model, blocks);
       else res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: body.model, content: blocks, stop_reason: asks ? 'tool_use' : 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }));
@@ -168,7 +229,7 @@ function startStandIn(cases, seen) {
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 /** One fresh Claude in a throwaway HOME: `act` gets its keys and its settled screen. */
-async function withClaude({ claude, args, env, port, cols, rows }, act) {
+async function withClaude({ claude, args, env, files, port, cols, rows }, act) {
   const { Terminal } = require('@xterm/headless');
   const { Unicode11Addon } = require('@xterm/addon-unicode11');
   const pty = require('node-pty');
@@ -176,6 +237,7 @@ async function withClaude({ claude, args, env, port, cols, rows }, act) {
   const cwd = path.join(home, 'proj');
   const key = 'sk-ant-stand-in-key-for-screens-only';
   fs.mkdirSync(cwd);
+  for (const [name, text] of Object.entries(files ?? {})) fs.writeFileSync(path.join(cwd, name), text);
   fs.mkdirSync(path.join(home, '.claude'));
   fs.writeFileSync(path.join(home, '.claude', '.claude.json'), JSON.stringify({
     hasCompletedOnboarding: true,
@@ -241,9 +303,9 @@ async function captureScreens({ claude, version, out, cases, sizes }) {
   const failed = [];
   try {
     for (const [cols, rows] of sizes) {
-      for (const [name, { runs, args, env, ...call }] of Object.entries(cases)) {
+      for (const [name, { runs, args, env, files, ...call }] of Object.entries(cases)) {
         for (const [run, keys] of Object.entries(runs)) {
-          const done = await withClaude({ claude, args, env, port: server.address().port, cols, rows }, async (tui) => {
+          const done = await withClaude({ claude, args, env, files, port: server.address().port, cols, rows }, async (tui) => {
             await tui.settled((s) => s.some((row) => /^[❯>]/.test(row)));
             tui.write(`case ${name}`);
             await tui.settled((s) => s.some((row) => row.includes(`case ${name}`)));
@@ -256,9 +318,9 @@ async function captureScreens({ claude, version, out, cases, sizes }) {
               tui.write(key);
               frames.push({ key, screen: await tui.settled() });
             }
-            const file = `claude-${call.tool ? '' : 'ask-'}${name}-${run}-${cols}x${rows}.json`;
+            const file = `claude-${call.calls ? '' : 'ask-'}${name}-${run}-${cols}x${rows}.json`;
             const reported = seen[before];
-            fs.writeFileSync(path.join(out, file), `${JSON.stringify({ version: `Claude Code ${version}`, cols, rows, buffer: tui.buffer(), case: name, ...call, ...(reported ? { reported } : {}), frames }, null, 1)}\n`);
+            fs.writeFileSync(path.join(out, file), `${JSON.stringify({ version: `Claude Code ${version}`, cols, rows, buffer: tui.buffer(), case: name, ...call, ...(reported && !call.calls ? { reported } : {}), frames }, null, 1)}\n`);
             return 'ok';
           }).catch((err) => { failed.push(`${name}/${run}`); return err.message; });
           console.log(`${version} ${cols}x${rows} ${name}/${run}: ${done}`);
