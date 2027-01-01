@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import nodeFs from 'node:fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -901,6 +902,90 @@ describe('ask_person', () => {
     expect(restarted.router.get(second.handoffId)!.status).toBe('delivered');
     expect(restarted.wakes).toHaveLength(1);
     expect(loadWorkspaceDecisions('ws1', dir).map((d) => d.question)).toEqual(['second']);
+  });
+});
+
+describe('a handoffs file that cannot be read', () => {
+  const file = () => path.join(dir, 'factory', HANDOFFS_FILENAME);
+  const kept = () => fs.readdirSync(path.join(dir, 'factory', 'corrupted')).map((n) => path.join(dir, 'factory', 'corrupted', n));
+  const ask = async (h: Harness, b: BotProfile, title: string) => {
+    const r = await h.router.askPerson(binding(b), { title, body: '', threadId: `task:${title}` as ThreadId });
+    if (!r.ok) throw new Error(r.message);
+    return r.handoffId;
+  };
+
+  it('is moved aside before anything is written, and new questions are stored', async () => {
+    const lead = bot('ws1', 'lead');
+    // A folder in its place: no read works on it, on any system.
+    fs.mkdirSync(file(), { recursive: true });
+    fs.writeFileSync(path.join(file(), 'inside'), 'old');
+    const h = await harness([lead]);
+    expect(kept()).toHaveLength(1);
+    expect(fs.readFileSync(path.join(kept()[0], 'inside'), 'utf8')).toBe('old');
+    const id = await ask(h, lead, 'q1');
+    h.router.dispose();
+    expect((await harness([lead])).router.get(id)?.status).toBe('delivered');
+  });
+
+  it.each([
+    ['a line that is no JSON', '{"version":1,"id":"h-to'],
+    ['a record this version does not know', JSON.stringify({ version: 2, id: 'h-new' })],
+  ])('%s is kept in a copy when the file is rewritten, once', async (_what, line) => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    const id = await ask(h, lead, 'q1');
+    h.router.dispose();
+    const last = fs.readFileSync(file(), 'utf8').trim().split('\n').at(-1) as string;
+    const before = `${line}\n${`${last}\n`.repeat(HANDOFF_STORE_LIMITS.COMPACT_SLACK + 2)}`;
+    fs.writeFileSync(file(), before);
+    const h2 = await harness([lead]);
+    expect(h2.router.get(id)?.status).toBe('delivered');
+    expect(fs.readFileSync(file(), 'utf8').trim().split('\n')).toHaveLength(1);
+    expect(kept().map((p) => fs.readFileSync(p, 'utf8'))).toEqual([before]);
+    h2.router.dispose();
+    await harness([lead]);
+    expect(kept()).toHaveLength(1);
+  });
+
+  it('that is only in use stays in its place, and is read at the next start with what was added', async () => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    const id = await ask(h, lead, 'q1');
+    h.router.dispose();
+    const read = nodeFs.readFileSync;
+    const busy = vi.spyOn(nodeFs, 'readFileSync').mockImplementation(((p: string, ...a: never[]) => {
+      if (p === file()) throw Object.assign(new Error('too many open files'), { code: 'EMFILE' });
+      return (read as (...x: unknown[]) => unknown)(p, ...a);
+    }) as never);
+    const h2 = await harness([lead]);
+    busy.mockRestore();
+    expect(h2.router.get(id)).toBeNull();
+    const added = await ask(h2, lead, 'q2');
+    h2.router.dispose();
+    expect(fs.existsSync(path.join(dir, 'factory', 'corrupted'))).toBe(false);
+    const h3 = await harness([lead]);
+    expect([h3.router.get(id), h3.router.get(added)]).toEqual([expect.objectContaining({ id }), expect.objectContaining({ id: added })]);
+  });
+
+  it.each([
+    ['neither moved nor copied', 'renameSync'],
+    ['moved, but not written anew,', 'writeFileSync'],
+  ] as const)('that can be %s is as it was', async (_what, broken) => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    await ask(h, lead, 'q1');
+    h.router.dispose();
+    const last = fs.readFileSync(file(), 'utf8').trim().split('\n').at(-1) as string;
+    const before = `not json\n${`${last}\n`.repeat(HANDOFF_STORE_LIMITS.COMPACT_SLACK + 2)}`;
+    fs.writeFileSync(file(), before);
+    vi.spyOn(nodeFs, 'copyFileSync').mockImplementation(() => { throw new Error('disk full'); });
+    vi.spyOn(nodeFs, broken).mockImplementation(() => { throw new Error('disk full'); });
+    try {
+      await harness([lead]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(fs.readFileSync(file(), 'utf8')).toBe(before);
   });
 });
 
