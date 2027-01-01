@@ -1026,7 +1026,9 @@ export function claudeFileEdit(toolName: string, input: Record<string, unknown>)
   if (!edit) return undefined;
   const rest = Object.entries(input).filter(([name]) => name !== tool.path && !tool.told.includes(name)).map(([name, value]) => fieldLine(name, value));
   // Claude expands a `~` and cuts spaces; only an absolute path is read as it is written.
-  const unclear = !isAbsolute(path) || path !== path.trim();
+  // On Windows `/c/w` and `/w` have no drive, and are not read alike everywhere.
+  const absolute = process.platform === 'win32' ? /^(?:[A-Za-z]:[\\/]|\\\\)/.test(path) : isAbsolute(path);
+  const unclear = !absolute || path !== path.trim();
   return { files: { edits: [{ path, ...(unclear ? { unclear } : {}), ...edit }], rest }, judged: [path, rest] };
 }
 

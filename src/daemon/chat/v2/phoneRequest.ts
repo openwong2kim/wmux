@@ -6,6 +6,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { ApprovalRequest } from '../../../shared/chatv2/session';
+import { pathBreaksLine } from '../../../shared/chatv2/paths';
 import { isSelfRunningPath } from '../../../shared/selfRunningPaths';
 import { nativeText } from '../../approvals/terminalPrompt';
 import { gateInputIsCritical } from '../../hooks/HookIngest';
@@ -38,11 +39,34 @@ const PATH_CHECK_MS = 1_000;
 
 const lines = (count: number): string => `${count} ${count === 1 ? 'line' : 'lines'}`;
 
+const WINDOWS = process.platform === 'win32';
+
+/** `\\?\C:\w` is `C:\w`, written so that Windows takes every name in it as it is. */
+const plain = (file: string): string => (WINDOWS ? file.replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, '') : file);
+
+/** Whether Windows may take `file` for another one: it drops a dot or a space at the end of a name, and reads what follows a second colon as a part of the file. */
+function windowsMayReadOtherwise(file: string): boolean {
+  return WINDOWS && plain(file) === file && (file.slice(2).includes(':') || file.split(/[\\/]+/).some((name) => name !== '.' && name !== '..' && /[. ]$/.test(name)));
+}
+
+/** A network share other than the chat's own: not looked up before the request is answered. */
+function otherShare(target: string, cwd: string): boolean {
+  const root = path.parse(target).root;
+  return WINDOWS && /^[\\/]{2}/.test(root) && root.toLowerCase() !== path.parse(path.resolve(cwd)).root.toLowerCase();
+}
+
+/** The same path, as the disk compares names: Windows and macOS keep the case of a name and do not tell two by it. */
+function samePath(a: string, b: string): boolean {
+  const name = (each: string): string => (process.platform === 'linux' ? each.normalize() : each.normalize().toLowerCase());
+  return name(a) === name(b);
+}
+
 /** Links to files that are not there, followed one after the other, before it is a loop. */
 const LINKS_MAX = 40;
 
 /** The real path of `target`, through its nearest existing folder and any link to a file that is not there yet; null when it cannot be told. */
-async function realPath(target: string, links = 0): Promise<{ path: string; exists: boolean } | null> {
+async function realPath(target: string, cwd: string, links = 0): Promise<{ path: string; exists: boolean } | null> {
+  if (otherShare(target, cwd)) return null;
   const missing: string[] = [];
   for (let at = target; ; at = path.dirname(at)) {
     try {
@@ -53,7 +77,7 @@ async function realPath(target: string, links = 0): Promise<{ path: string; exis
         if (leadsTo === null) return null;
         // A relative one starts from the folder the link is really in.
         const folder = await fs.realpath(path.dirname(at)).catch(() => null);
-        return folder === null ? null : realPath(path.join(path.resolve(folder, leadsTo), ...missing), links + 1);
+        return folder === null ? null : realPath(path.join(path.resolve(folder, leadsTo), ...missing), cwd, links + 1);
       }
       if (path.dirname(at) === at) return null;
       missing.unshift(path.basename(at));
@@ -65,12 +89,12 @@ async function realPath(target: string, links = 0): Promise<{ path: string; exis
 interface Place { inside: boolean; exists: boolean | undefined; shown: string; paths: string[]; leadsTo?: string; late?: boolean }
 
 async function placeOf(file: string, cwd: string, chat: Promise<string>): Promise<Place> {
-  const target = path.resolve(cwd, file);
+  const target = path.resolve(cwd, plain(file));
   const unknown: Place = { inside: false, exists: undefined, shown: pathText(file), paths: [file, target] };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), PATH_CHECK_MS); });
   try {
-    const found = await Promise.race([Promise.all([realPath(target), chat]), late]);
+    const found = await Promise.race([Promise.all([realPath(target, cwd), chat]), late]);
     if (!found) return { ...unknown, late: true };
     if (!found[0]) return unknown;
     const [real, root] = [found[0], found[1]];
@@ -80,7 +104,7 @@ async function placeOf(file: string, cwd: string, chat: Promise<string>): Promis
     const written = inside && !fromChat.startsWith('..') ? fromChat || file : file;
     const leads = inside ? below || real.path : real.path;
     // A link above the chat's folder alone is none of the file's.
-    const linked = target.normalize() !== real.path.normalize() && fromChat.normalize() !== below.normalize();
+    const linked = !samePath(target, real.path) && !samePath(fromChat, below);
     return { inside, exists: real.exists, shown: linked ? `${pathText(written)} → ${pathText(leads)}` : pathText(written), paths: [file, target, real.path], ...(linked ? { leadsTo: real.path } : {}) };
   } catch {
     return unknown;
@@ -94,7 +118,10 @@ type Links = NonNullable<ApprovalRequest['links']>;
 /** One file as one line: `Edit src/a.ts, +3 −1`, `Write src/a.ts, 40 lines, replaces the file`. */
 async function fileLine(edit: PhoneFileEdit, cwd: string, chat: Promise<string>): Promise<{ line: string; inside: boolean; paths: string[]; links: Links; late: boolean }> {
   const [from, to] = await Promise.all([placeOf(edit.path, cwd, chat), edit.movePath === undefined ? undefined : placeOf(edit.movePath, cwd, chat)]);
-  if (edit.unclear) Object.assign(from, { inside: false, exists: undefined, leadsTo: undefined });
+  // Shown as it is written, and not as this daemon would read it.
+  const unclear = { inside: false, exists: undefined, leadsTo: undefined };
+  if (edit.unclear || windowsMayReadOtherwise(edit.path)) Object.assign(from, unclear, { shown: pathText(edit.path) });
+  if (to && edit.movePath !== undefined && windowsMayReadOtherwise(edit.movePath)) Object.assign(to, unclear, { shown: pathText(edit.movePath) });
   const verb = edit.kind === 'write' ? 'Write' : edit.kind === 'delete' ? 'Delete' : to ? 'Move' : 'Edit';
   const { added, removed } = edit;
   const size = edit.kind === 'edit'
@@ -108,7 +135,7 @@ async function fileLine(edit: PhoneFileEdit, cwd: string, chat: Promise<string>)
       ...(edit.everywhere ? ['in every place'] : []),
       ...(!over ? [] : over.exists ? ['replaces the file'] : over.exists === undefined ? ['may replace a file'] : to ? [] : ['new file']),
     ].join(', '),
-    inside: from.inside && (to?.inside ?? true),
+    inside: from.inside && (to?.inside ?? true) && !pathBreaksLine(edit.path + (edit.movePath ?? '')),
     paths: [...from.paths, ...(to?.paths ?? [])],
     links: [[edit.path, from.leadsTo], [edit.movePath, to?.leadsTo]].flatMap(([written, leadsTo]) => (written && leadsTo ? [{ path: written, leadsTo }] : [])),
     late: !!from.late || !!to?.late,
@@ -131,7 +158,7 @@ export async function phoneRequest(
   const asked = files ? [...named.map((file) => file.line), ...files.rest].join('\n') : request.text;
   const { text, whole } = nativeText(asked);
   const paths = named.flatMap((file) => file.paths);
-  const away = named.some((file) => !file.inside) || (decision.folder !== undefined && !(await placeOf(decision.folder, cwd, chat)).inside);
+  const away = named.some((file) => !file.inside) || (decision.folder !== undefined && (windowsMayReadOtherwise(decision.folder) || !(await placeOf(decision.folder, cwd, chat)).inside));
   return {
     // One line: a break is a mark there, not nothing.
     summary: (files ? asked : decision.summary).slice(0, 1_000).trim().replace(/\n/g, ' ↵ ').replace(/\t/g, ' '),

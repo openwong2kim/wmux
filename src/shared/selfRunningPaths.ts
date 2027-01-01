@@ -9,9 +9,14 @@ const SELF_RUNNING = new RegExp([
   String.raw`\.github/workflows/.`,
   String.raw`\.claude/settings[^/]*\.json$`,
   String.raw`\.mcp\.json$`,
-].map((rule) => `(?:^|/)${rule}`).join('|'), 'i');
+].map((rule) => `(?:^|[/:])${rule}`).join('|'), 'i');
 
-/** Whether `path` names such a file. A path with links in it counts as written and as resolved: ask for both. */
+/**
+ * Whether `path` names such a file, with either separator. A path with links
+ * in it counts as written and as resolved: ask for both. Windows takes
+ * `settings.json.` and `settings.json::$DATA` for the file itself.
+ */
 export function isSelfRunningPath(path: string): boolean {
-  return SELF_RUNNING.test(path.replace(/\\/g, '/').replace(/\/(?:\.?\/)+/g, '/'));
+  const names = path.replace(/\\/g, '/').replace(/([^/]{2}):[^/]*$/, '$1');
+  return SELF_RUNNING.test(names.replace(/([^/. ])[. ]+(?=\/|$)/g, '$1').replace(/\/(?:\.?\/)+/g, '/'));
 }

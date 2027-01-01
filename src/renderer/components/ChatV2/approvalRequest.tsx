@@ -327,6 +327,9 @@ function fieldText(value: unknown, string: boolean, indent: boolean): string {
   return value === '' || value.startsWith('"') || /\s$/.test(value) || (!string && /^(?:true|false|null)$|^[-\d[{]/.test(value)) ? JSON.stringify(value) : value;
 }
 
+/** A file's path as it is, in quotes where its ends would not show. Never as JSON, which doubles a backslash. */
+const pathField = (path: string): string => (/^\s|\s$|^"|^$/.test(path) ? `"${path}"` : path);
+
 function Field({ name, label, kind, children }: { name: string; label: React.ReactNode; kind?: 'add' | 'del'; children: React.ReactNode }) {
   return (
     <div className="wmux-chatv2-field" data-field={name}>
@@ -380,7 +383,7 @@ export const RequestText = memo(function RequestText({ tool, text, commandChars,
       {ordered.map(([name, given]) => {
         const value = plainLineEnds && typeof given === 'string' && FILE_TEXTS.has(name) ? given.replaceAll('\r\n', '\n') : given;
         const [label, kind] = known.get(name) ?? [];
-        const shown = fieldText(value, !!label, text.startsWith('{\n'));
+        const shown = typeof value === 'string' && FILE_TOOLS.has(tool) && name.endsWith('_path') ? pathField(value) : fieldText(value, !!label, text.startsWith('{\n'));
         // A last line end shows as nothing: it gets a sign of its own.
         const ended = shown === value && shown.endsWith('\n');
         return (

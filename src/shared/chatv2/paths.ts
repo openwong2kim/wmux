@@ -61,3 +61,20 @@ export function relativeToCwd(text: string, cwd: string): string {
   // Only where a path starts (line start, after a space, quote, = or paren): "/var/tmp/x" stays whole under "/tmp".
   return text.replace(new RegExp(`(^|[\\s'"=(:])${pattern}[\\\\/]`, 'g'), '$1');
 }
+
+// eslint-disable-next-line no-control-regex -- finding them is the point
+const BREAKS_LINE = /[\x00-\x1f\x7f\u2028\u2029]/g;
+
+/** Whether a path has a character that no line can show. */
+export function pathBreaksLine(path: string): boolean {
+  return path.search(BREAKS_LINE) >= 0;
+}
+
+/**
+ * A path in quotes, on one line. Its backslashes stay single, as people write
+ * them (JSON would double them); a character that would break the line is
+ * written as `[U+000A]`.
+ */
+export function quotePath(path: string): string {
+  return `"${path.replace(BREAKS_LINE, (char) => `[U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}]`)}"`;
+}
