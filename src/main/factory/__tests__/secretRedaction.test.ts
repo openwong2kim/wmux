@@ -89,6 +89,28 @@ describe('redactStoredSecrets', () => {
     expect(changed).toBeGreaterThan(3000);
   });
 
+  describe('a value with line breaks of its own, in a text that shows others', () => {
+    const lines = ['-----BEGIN MADE UP-----', 'd2FsbnV0LWdhcmRlbi01OA', 'Y29wcGVyLWxhbnRlcm4tNw', '-----END MADE UP-----'];
+    const breaks: Array<[string, string]> = [['\\n', '\n'], ['\\r\\n', '\r\n']];
+    for (const [stored, own] of breaks) for (const end of ['', own]) {
+      for (const [shown, br] of breaks) {
+        it(`stored with ${stored}${end && ' and one at its end'}, shown with ${shown}`, () => {
+          setRedactedSecrets([{ name: 'KEY', value: lines.join(own) + end }]);
+          const text = lines.join(br);
+          expect(redactStoredSecrets(`key: ${text}.`)).toBe('key: [secret:KEY].');
+          expect(redactStoredSecrets(JSON.stringify({ key: text }))).toBe('{"key":"[secret:KEY]"}');
+          expect(redactStoredSecrets(`b64 ${Buffer.from(text).toString('base64')}`)).toBe('b64 [secret:KEY]');
+        });
+      }
+      it(`stored with ${stored}${end && ' and one at its end'}, shown with none; a part of it is left`, () => {
+        setRedactedSecrets([{ name: 'KEY', value: lines.join(own) + end }]);
+        expect(redactStoredSecrets(`key: ${lines.join('')}.`)).toBe('key: [secret:KEY].');
+        const other = lines.slice(1).join('\n');
+        expect(redactStoredSecrets(other)).toBe(other);
+      });
+    }
+  });
+
   it('follows the values: one added, one taken away, two sources', () => {
     const text = 'walnut-garden-58 and copper-lantern-7';
     setRedactedSecrets([{ name: 'A', value: 'walnut-garden-58' }]);

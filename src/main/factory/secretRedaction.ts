@@ -9,8 +9,9 @@
 //
 // A value is matched exactly, in its common encodings (base64 with and
 // without padding, base64url, percent-encoding, JSON string escaping, hex),
-// and also when a terminal wrapped it across lines. Each match becomes
-// `[secret:NAME]`. With nothing stored this is the identity.
+// and also when a terminal wrapped it across lines. A value with line breaks
+// of its own (a key file) is matched whatever breaks the text shows it with.
+// Each match becomes `[secret:NAME]`. With nothing stored this is the identity.
 
 import { BOT_SECRET_LIMITS } from '../../shared/botSecret';
 
@@ -43,10 +44,25 @@ export function isRedactableSecretValue(value: string): boolean {
 
 /** The forms of one value that are matched. Pure. */
 export function secretForms(value: string): string[] {
-  const forms = new Set<string>([value]);
   // A value that is not well-formed Unicode is never stored
   // (isRedactableSecretValue); its raw form is still matched.
   if (!isRedactableSecretValue(value)) return [value];
+  const forms = new Set<string>();
+  for (const written of spellings(value)) addForms(forms, written);
+  return [...forms].filter((f) => f.length >= BOT_SECRET_LIMITS.VALUE_MIN);
+}
+
+/** A value as texts write it: as it is; one with line breaks of its own also
+ *  with each kind of break, with none at its ends, and without any (which is
+ *  found in a text read without its breaks). Pure. */
+function spellings(value: string): string[] {
+  if (!LINE_BREAK.test(value)) return [value];
+  const inner = value.replace(/^[\r\n]+|[\r\n]+$/g, '');
+  return [value, ...[value, inner].flatMap((v) => ['\n', '\r\n'].map((br) => v.replace(/\r\n|\r|\n/g, br))), value.replace(/[\r\n]/g, '')];
+}
+
+function addForms(forms: Set<string>, value: string): void {
+  forms.add(value);
   const bytes = Buffer.from(value, 'utf8');
   const b64 = bytes.toString('base64');
   forms.add(b64);
@@ -57,7 +73,6 @@ export function secretForms(value: string): string[] {
   const hex = bytes.toString('hex');
   forms.add(hex);
   forms.add(hex.toUpperCase());
-  return [...forms].filter((f) => f.length >= BOT_SECRET_LIMITS.VALUE_MIN);
 }
 
 type RedactedEntries = ReadonlyArray<{ name: string; value: string }>;
