@@ -92,6 +92,8 @@ export type ToolPreview = {
   query?: string;
   /** The command a shell call ran, kept after the fold rewrites its title. */
   command?: string;
+  /** The event left a long command out: an earlier one of the same call is not it. */
+  commandOmitted?: true;
   lines?: ToolPreviewLine[];
   output?: string;
 };
@@ -199,6 +201,12 @@ export type ApprovalRequest = {
   incomplete?: ApprovalIncomplete[];
   /** The call asks to run outside the agent's sandbox. */
   unsandboxed?: true;
+  /**
+   * A shell call with more than its command: `text` is the command, this many
+   * characters (UTF-16), a line end, then one line for each other field. A line
+   * of the command can look like a field, so the text alone does not tell.
+   */
+  commandChars?: number;
   /** UTF-8 size of the whole text, whatever is left of it here. */
   bytes: number;
   /** Names this text, its flags and this card (hex sha256); `answer` gives it back. */

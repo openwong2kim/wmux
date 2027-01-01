@@ -287,6 +287,7 @@ describe('ClaudeDriver', () => {
     expect(request).toEqual({
       tool: 'Bash',
       text: 'make build\nmake test\ntimeout: 5000\nrun_in_background: true\ndangerouslyDisableSandbox: true',
+      commandChars: 'make build\nmake test'.length,
       complete: true,
       unsandboxed: true,
       bytes: 90,

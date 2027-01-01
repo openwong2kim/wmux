@@ -137,7 +137,8 @@
  *   the text it was given for by its `digest`. A request raised again under the
  *   same id has a new digest, so an allow given for the earlier text is
  *   refused. An answer without a digest (a window that does not send one) is
- *   taken for the card that waits.
+ *   taken for the card that waits, but not an allow of a request the block
+ *   holds only a part of.
  * - Question keys follow questions.ts: question ids `q0…`, option ids = form
  *   keys, free text as `other`.
  * - v1 permission replies are allow/deny; edited tool input and lasting rules
@@ -515,8 +516,10 @@ export interface ChatV2AnswerParams extends ChatV2SessionParams {
   /**
    * Permissions: `Block.approval.request.digest` of the text the answer was
    * given for. An allow whose digest is not the waiting card's is refused
-   * (`approval-refused`, message `prompt-changed`). A deny is not compared: it
-   * answers whatever waits under the request id, once that can be answered.
+   * (`approval-refused`, message `prompt-changed`), and so is an allow without
+   * one for a request that was cut (`request-not-shown`). A deny is not
+   * compared: it answers whatever waits under the request id, once that can be
+   * answered.
    */
   digest?: string;
 }

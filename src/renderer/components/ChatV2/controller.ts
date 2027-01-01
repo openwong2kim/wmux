@@ -289,7 +289,7 @@ export class ChatV2Controller {
     return result.ok ? result.stopped : this.fail(result.error);
   }
 
-  async answer(requestId: string, decision: 'allow' | 'deny', answers?: Array<{ keys: string[]; other?: string }>): Promise<boolean> {
+  async answer(requestId: string, decision: 'allow' | 'deny', answers?: Array<{ keys: string[]; other?: string }>, digest?: string): Promise<boolean> {
     const view = this.state.view;
     if (!view) return false;
     this.set({ error: null });
@@ -299,6 +299,7 @@ export class ChatV2Controller {
       requestId,
       decision,
       ...(answers ? { answers } : {}),
+      ...(digest ? { digest } : {}),
     });
     if (this.disposed) return false;
     return result.ok ? true : this.fail(result.error);
@@ -380,9 +381,10 @@ export class ChatV2Controller {
    * The part of a capped value from `offset` on, read page by page
    * (`nextOffset`) until it is complete, a page fails, or `maxChars` were read.
    * Null when nothing could be read. A result with `stopped` is partial and
-   * continues from its `nextOffset`.
+   * continues from its `nextOffset`. `digest`: which text, for what an
+   * approval asks (`request`).
    */
-  async body(blockId: string, field: 'text' | 'detail' | 'output', offset = 0, maxChars = BODY_RENDER_MAX_CHARS): Promise<BodyRead | null> {
+  async body(blockId: string, field: 'text' | 'detail' | 'output' | 'request', offset = 0, maxChars = BODY_RENDER_MAX_CHARS, digest?: string): Promise<BodyRead | null> {
     const view = this.state.view;
     if (!view) return null;
     const parts: string[] = [];
@@ -394,6 +396,7 @@ export class ChatV2Controller {
         epoch: view.epoch,
         blockId,
         field,
+        ...(digest ? { digest } : {}),
         ...(offset ? { offset } : {}),
       });
       if (this.disposed) return null;
