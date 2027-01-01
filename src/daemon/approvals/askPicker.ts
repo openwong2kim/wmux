@@ -113,6 +113,8 @@ interface AskPickerTabs {
   submitTab: boolean;
   /** Drawn by Claude Code 2.1.339 or later (an `Ask` header, rows set in by two columns). */
   askHeader?: true;
+  /** With `askHeader`, when a tab's label is cut (`A rather long header fo…`): the dialog's width in columns. */
+  cutIn?: number;
   /**
    * The tab bar scrolled off the top of a short pane: `tabs` is empty and
    * nothing is known of the header or which tabs are answered (see tabsMatch).
@@ -147,6 +149,12 @@ export interface AskPickerReviewView extends AskPickerTabs {
    * `askHeader`, `question` is the question's header: the screen shows no more.
    */
   entries: Array<{ question: string; answer: string }>;
+  /**
+   * 2.1.339 in a narrow pane: a header on rows of its own, its answer under it,
+   * with nothing between two questions. Only the form can tell them apart
+   * (stackedEntries), so the rows are kept and `entries` is empty.
+   */
+  stacked?: string[];
   /** `1. Submit answers`, `2. Cancel`. */
   rows: AskPickerRow[];
 }
@@ -189,6 +197,8 @@ const ASK_ONE_HEADER = /^ {2}Ask · (\S.*)$/;
 const ASK_TABS_HEADER = /^ {2}Ask {2}(\S.*)$/;
 /** A further row of a tab bar that a narrow pane wraps (between two tabs). */
 const ASK_TABS_MORE = /^ {3}(\S.*)$/;
+/** Claude cuts a tab's label to 24 columns, the `…` included; a wide character may leave two unused. */
+const ASK_TAB_CUT_MIN = 22;
 /** `Size:       Medium`: a question's header and its answer on the review. */
 const ASK_REVIEW_ENTRY = /^(\S.*?): {2,}(\S.*)$/;
 /** The key hint of that dialog, whole: only key names a pane was seen to draw (2.1.339 in capitals, `Enter to select`). */
@@ -568,6 +578,9 @@ function parseAskReview(grid: readonly string[], start: number, bar: AskPickerTa
   const entries: AskPickerReviewView['entries'] = [];
   let column: number | undefined;
   let i = start;
+  const block = rows.slice(start, rows.findIndex((row, k) => k > start && !row.trim()));
+  const stacked = block[0]?.endsWith(':') && !ASK_REVIEW_ENTRY.test(block[0]) && block.every((row) => !/^\s/.test(row)) ? block : undefined;
+  if (stacked) i += stacked.length;
   for (; i < rows.length && rows[i]!.trim(); i++) {
     const row = rows[i]!;
     const entry = ASK_REVIEW_ENTRY.exec(row);
@@ -584,8 +597,21 @@ function parseAskReview(grid: readonly string[], start: number, bar: AskPickerTa
     if (!m) return null;
     choices.push({ key: m[2]!, label: normalize(m[3]!), cursor: m[1] === '❯ ' });
   }
-  if (entries.length === 0 || choices.map((row) => `${row.key}. ${row.label}`).join() !== '1. Submit answers,2. Cancel') return null;
-  return askHintBelow(rows, i) === null ? null : { view: 'review', ...bar, entries, rows: choices };
+  if ((entries.length === 0 && !stacked) || choices.map((row) => `${row.key}. ${row.label}`).join() !== '1. Submit answers,2. Cancel') return null;
+  return askHintBelow(rows, i) === null ? null : { view: 'review', ...bar, entries, ...(stacked ? { stacked } : {}), rows: choices };
+}
+
+/** The rows of a `stacked` review as one entry per question of the form, or [] when its headers are not there in order. */
+function stackedEntries(rows: readonly string[], questions: readonly AskFormQuestion[]): AskPickerReviewView['entries'] {
+  const heads: number[] = [];
+  for (const q of questions) {
+    const from = heads.length === 0 ? 0 : heads[heads.length - 1]! + 2;
+    const at = rows.findIndex((row, i) => i >= from && compact(row) === `${compact(q.header ?? '')}:`);
+    if (at < 0) return [];
+    heads.push(at);
+  }
+  if (heads[0] !== 0) return [];
+  return heads.map((at, j) => ({ question: questions[j]!.header ?? '', answer: normalize(rows.slice(at + 1, heads[j + 1]).join(' ')) }));
 }
 
 /**
@@ -617,6 +643,7 @@ function lastTabBar(rows: readonly string[]): { at: number; tabs: AskPickerTabs;
     const tabs = parseTabBar(rows[at]!);
     if (tabs) return { at, tabs, end: at + 1 };
     const ask = parseAskHeader(rows, at);
+    if (ask && at > 0 && ask.tabs.submitTab && ask.tabs.tabs.some((tab) => tab.label.endsWith('…'))) ask.tabs.cutIn = [...rows[at - 1]!].length;
     if (ask) return { at, ...ask };
   }
   return null;
@@ -930,8 +957,14 @@ function tabsMatch(screen: AskPickerScreen, questions: readonly AskFormQuestion[
   const ask = screen.askHeader === true;
   const drawn = bar === undefined || (ask && screen.tabs.length > 1) ? null : (unknown![bar] ?? '').split(/([☐☒✔])/);
   const drawnTab = (j: number): string => (ask ? unknown![bar!]!.slice('  Ask · '.length) : (drawn?.[2 * j + 2] ?? '').replace(/→\s*$/, ''));
+  // A cut label names the header it starts. The review shows the header whole:
+  // one it would have to wrap is not read there, so it is not taken here.
+  const cutOf = (label: string, header: string): boolean => screen.cutIn !== undefined
+    && label.endsWith('…') && columnsOf(label) >= ASK_TAB_CUT_MIN
+    && header.startsWith(label.slice(0, -1)) && columnsOf(header) + 1 <= screen.cutIn - 2 * ASK_INDENT.length;
   return screen.tabs.length === questions.length
     && screen.tabs.every((tab, j) => tab.label === normalize(questions[j]!.header ?? '')
+      || cutOf(tab.label, normalize(questions[j]!.header ?? ''))
       || (drawn !== null && drawnMatches(drawnTab(j), questions[j]!.header ?? '')))
     && (questions.length > 1
       ? screen.submitTab
@@ -986,15 +1019,17 @@ function askScreenRead(
   const no = 'differs';
   if (!screen || !tabsMatch(screen, questions, unknown)) return no;
   if (expect.view === 'review') {
-    if (screen.view !== 'review' || screen.entries.length !== questions.length) return no;
+    if (screen.view !== 'review') return no;
+    const entries = screen.stacked ? stackedEntries(screen.stacked, questions) : screen.entries;
+    if (entries.length !== questions.length) return no;
     if (!screen.tabs.every((tab) => tab.answered)) return no;
     const [submit, cancel] = screen.rows;
     if (screen.rows.length !== 2 || submit?.key !== ASK_KEY_REVIEW_SUBMIT || submit.label !== 'Submit answers'
       || cancel?.key !== '2' || cancel.label !== 'Cancel') {
       return no;
     }
-    return questions.every((q, j) => sameQuestionText(screen.entries[j]!.question, screen.askHeader ? q.header ?? '' : q.text)
-      && answerListMatches(screen.entries[j]!.answer, answerLabels(q, answers[j]!))) ? 'meets' : no;
+    return questions.every((q, j) => sameQuestionText(entries[j]!.question, screen.askHeader ? q.header ?? '' : q.text)
+      && answerListMatches(entries[j]!.answer, answerLabels(q, answers[j]!))) ? 'meets' : no;
   }
   if (expect.view !== 'question' || screen.view !== 'question') return no;
   const question = questions[expect.q];

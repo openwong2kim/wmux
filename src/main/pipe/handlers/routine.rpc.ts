@@ -212,7 +212,7 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     if (!store) return NOT_STARTED;
     const botId = obj(raw).botId;
     if (botId !== undefined && typeof botId !== 'string') return refuse('invalid_argument', 'botId must be a bot id');
-    return { ok: true, routines: store.list(botId) };
+    return { ok: true, routines: store.list(botId), newer: store.newer(botId), unread: store.unread() };
   });
 
   router.register(ROUTINE_RPC.ownerSet, async (raw, ctx?: RpcContext) => {
@@ -471,6 +471,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
                 routineId: r.id,
                 title: r.title,
                 ...(r.state === 'paused' ? { paused: true as const } : {}),
+                ...(r.schedule.kind === 'monthly' ? { monthly: true as const } : {}),
                 prompt: r.prompt,
                 schedule: scheduleLabel(r.schedule),
                 botId: r.botId,

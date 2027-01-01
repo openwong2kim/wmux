@@ -12419,6 +12419,192 @@
    "codexTrust": false
   }
  },
+ "claude-dialogs/2.1.358/claude-ask-header-all-44x40.json": {
+  "stream": {
+   "events": [
+    {
+     "agent": "Claude Code",
+     "status": "running",
+     "message": "Agent started"
+    }
+   ],
+   "lastAgent": "Claude Code"
+  },
+  "quiet": {
+   "claude": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   },
+   "codex": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   },
+   "qwen": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   },
+   "gemini": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   },
+   "agy": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   },
+   "pi": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   }
+  },
+  "screen": {
+   "claude": null,
+   "codex": null,
+   "qwen": null,
+   "agy": null,
+   "pi": null,
+   "folderTrust": null,
+   "openCode": null
+  },
+  "folderTrustReader": null,
+  "firstRun": null,
+  "launch": {
+   "kind": "blocking",
+   "headline": "unrecognised menu"
+  },
+  "headlines": {
+   "trust": false,
+   "codexTrust": false
+  }
+ },
+ "claude-dialogs/2.1.358/claude-ask-header-all-60x40.json": {
+  "stream": {
+   "events": [
+    {
+     "agent": "Claude Code",
+     "status": "running",
+     "message": "Agent started"
+    }
+   ],
+   "lastAgent": "Claude Code"
+  },
+  "quiet": {
+   "claude": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   },
+   "codex": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   },
+   "qwen": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   },
+   "gemini": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   },
+   "agy": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   },
+   "pi": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   }
+  },
+  "screen": {
+   "claude": null,
+   "codex": null,
+   "qwen": null,
+   "agy": null,
+   "pi": null,
+   "folderTrust": null,
+   "openCode": null
+  },
+  "folderTrustReader": null,
+  "firstRun": null,
+  "launch": {
+   "kind": "blocking",
+   "headline": "unrecognised menu"
+  },
+  "headlines": {
+   "trust": false,
+   "codexTrust": false
+  }
+ },
  "claude-dialogs/2.1.358/claude-ask-korean-digit-60x40.json": {
   "stream": {
    "events": [
@@ -13382,6 +13568,137 @@
   },
   "screen": {
    "claude": null,
+   "codex": null,
+   "qwen": null,
+   "agy": null,
+   "pi": null,
+   "folderTrust": null,
+   "openCode": null
+  },
+  "folderTrustReader": null,
+  "firstRun": null,
+  "launch": {
+   "kind": "blocking",
+   "headline": "unrecognised menu"
+  },
+  "headlines": {
+   "trust": false,
+   "codexTrust": false
+  }
+ },
+ "claude-dialogs/2.1.358/claude-bash-blank-show-44x40.json": {
+  "stream": {
+   "events": [
+    {
+     "agent": "Claude Code",
+     "status": "running",
+     "message": "Agent started"
+    },
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "lastAgent": "Claude Code"
+  },
+  "quiet": {
+   "claude": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   },
+   "codex": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   },
+   "qwen": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   },
+   "gemini": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   },
+   "agy": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   },
+   "pi": {
+    "recovered": false,
+    "events": [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
+  },
+  "screen": {
+   "claude": {
+    "text": "Doyouwanttoproceed?",
+    "message": "Approval requested"
+   },
    "codex": null,
    "qwen": null,
    "agy": null,
@@ -14599,6 +14916,57 @@
     "text": "DoyouwanttoallowClaudetofetchthiscontent?",
     "message": "Approval requested"
    },
+   "codex": null,
+   "qwen": null,
+   "agy": null,
+   "pi": null,
+   "folderTrust": null,
+   "openCode": null
+  },
+  "folderTrustReader": null,
+  "firstRun": null,
+  "launch": {
+   "kind": "blocking",
+   "headline": "unrecognised menu"
+  },
+  "headlines": {
+   "trust": false,
+   "codexTrust": false
+  }
+ },
+ "claude-dialogs/2.1.358/claude-plan-editor-feedback-44x40.json": {
+  "stream": {
+   "events": [],
+   "lastAgent": null
+  },
+  "quiet": {
+   "claude": {
+    "recovered": false,
+    "events": []
+   },
+   "codex": {
+    "recovered": false,
+    "events": []
+   },
+   "qwen": {
+    "recovered": false,
+    "events": []
+   },
+   "gemini": {
+    "recovered": false,
+    "events": []
+   },
+   "agy": {
+    "recovered": false,
+    "events": []
+   },
+   "pi": {
+    "recovered": false,
+    "events": []
+   }
+  },
+  "screen": {
+   "claude": null,
    "codex": null,
    "qwen": null,
    "agy": null,

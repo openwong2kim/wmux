@@ -1,0 +1,103 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { __resetRedactedSecretsForTesting, redactStoredSecrets, secretForms, setRedactedAccountVault, setRedactedSecrets } from '../secretRedaction';
+
+interface Entry { name: string; value: string }
+
+/** The masking as it was first written, every form looked for in every text:
+ *  what redactStoredSecrets must answer, however it gets there. */
+function plainly(text: string, entries: readonly Entry[]): string {
+  const needles = entries.flatMap((e) => secretForms(e.value).map((form) => ({ form, marker: `[secret:${e.name}]` })))
+    .sort((a, b) => b.form.length - a.form.length);
+  let out = text;
+  for (const n of needles) out = out.split(n.form).join(n.marker);
+  if (!/[\r\n]/.test(out)) return out;
+  for (const n of needles) {
+    const at = [...out.split('').keys()].filter((i) => out[i] !== '\r' && out[i] !== '\n');
+    const flat = at.map((i) => out[i]).join('');
+    const spans: Array<[number, number]> = [];
+    for (let from = flat.indexOf(n.form); from >= 0; from = flat.indexOf(n.form, from + n.form.length)) spans.push([at[from], at[from + n.form.length - 1] + 1]);
+    for (const [s, e] of spans.reverse()) out = out.slice(0, s) + n.marker + out.slice(e);
+  }
+  return out;
+}
+
+function random(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const ENTRIES: Entry[] = [
+  { name: 'PLAIN', value: 'walnut-garden-58' },
+  // One holds another, and two overlap.
+  { name: 'OUTER', value: 'xx-walnut-garden-58-yy' },
+  { name: 'OVERLAP', value: 'garden-58-yy-tail' },
+  { name: 'REPEAT', value: 'abababab' },
+  // The same start, longer than the one look takes.
+  { name: 'START_A', value: 'same-start-of-twenty-A' },
+  { name: 'START_B', value: 'same-start-of-twenty-B' },
+  // Characters a pattern reads as its own.
+  { name: 'PATTERN', value: 'a.b*c+(d|e)[f]{2}^$\\?' },
+  // A value with line breaks of its own, and one in Korean.
+  { name: 'LINES', value: 'first line\nsecond line\r\nthird' },
+  { name: 'KOREAN', value: '봄날의비밀번호!' },
+  // Text that another value's marker brings in.
+  { name: 'NAMED', value: 'secret:PLAIN' },
+  { name: 'NAMED_LONGER', value: '[secret:REPEAT]' },
+];
+
+describe('redactStoredSecrets', () => {
+  afterEach(() => __resetRedactedSecretsForTesting());
+
+  it.each([
+    ['nothing stored in it', 'an ordinary line\nand another', 'an ordinary line\nand another'],
+    ['a value at both ends', 'walnut-garden-58 and walnut-garden-58', '[secret:PLAIN] and [secret:PLAIN]'],
+    ['a value a line break cut', 'key walnut-gar\r\nden-58 end', 'key [secret:PLAIN] end'],
+    ['a value with a break after every character', [...'same-start-of-twenty-B'].join('\n'), '[secret:START_B]'],
+    ['only the start two values share', 'same-start-of-twenty-C', 'same-start-of-twenty-C'],
+    ['a value that holds line breaks', 'pem: first line\nsecond line\r\nthird.', 'pem: [secret:LINES].'],
+    ['the outer one of two', 'xx-walnut-garden-58-yy', '[secret:OUTER]'],
+  ])('%s', (_name, text, want) => {
+    setRedactedSecrets(ENTRIES.filter((e) => !e.name.startsWith('NAMED')));
+    expect(redactStoredSecrets(text)).toBe(want);
+  });
+
+  it('answers as the first way did for every text, with values that hold, overlap and follow each other, whole and cut by line breaks', () => {
+    setRedactedSecrets(ENTRIES);
+    const r = random(7);
+    const forms = ENTRIES.flatMap((e) => secretForms(e.value));
+    const pick = (): string => forms[Math.floor(r() * forms.length)];
+    let changed = 0;
+    for (let i = 0; i < 6000; i += 1) {
+      let text = '';
+      for (let k = 0; k <= r() * 6; k += 1) {
+        const form = pick();
+        const cut = Math.floor(r() * form.length);
+        text += [
+          form, form.slice(cut), form.slice(0, cut), `${form.slice(0, cut)}\n${form.slice(cut)}`, `${form.slice(0, cut)}\r\n\n${form.slice(cut)}`,
+          ' words 단어 ', '\n', `[secret:${ENTRIES[i % ENTRIES.length].name}]`,
+        ][Math.floor(r() * 8)];
+      }
+      const want = plainly(text, ENTRIES);
+      if (want !== text) changed += 1;
+      expect(redactStoredSecrets(text)).toBe(want);
+    }
+    expect(changed).toBeGreaterThan(3000);
+  });
+
+  it('follows the values: one added, one taken away, two sources', () => {
+    const text = 'walnut-garden-58 and copper-lantern-7';
+    setRedactedSecrets([{ name: 'A', value: 'walnut-garden-58' }]);
+    expect(redactStoredSecrets(text)).toBe('[secret:A] and copper-lantern-7');
+    setRedactedAccountVault([{ name: 'V', value: 'copper-lantern-7' }]);
+    expect(redactStoredSecrets(text)).toBe('[secret:A] and [secret:V]');
+    setRedactedSecrets([]);
+    expect(redactStoredSecrets(text)).toBe('walnut-garden-58 and [secret:V]');
+    setRedactedAccountVault([]);
+    expect(redactStoredSecrets(text)).toBe(text);
+  });
+});

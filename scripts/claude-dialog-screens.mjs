@@ -150,12 +150,15 @@ const CASES = {
     },
   },
   two: { questions: [size, license], runs: { all: ['2', '1', '1'] } },
+  /** A header Claude cuts in the tab bar; on a narrow pane its review puts every answer under its header. */
+  header: { questions: [{ ...license, header: 'A rather long header for one tab' }, size], runs: { all: ['1', '2', '1'] } },
   named: { questions: [size], args: ['--name', 'my-session'], runs: { show: [] } },
 
   // Permission dialogs and the plan. Nothing here runs: no key says yes to a command.
   'bash-short': { calls: [bash('npm publish --dry-run', 'Try the publish step')], args: manual, runs: { down: [DOWN, DOWN, DOWN] } },
   'bash-named': { calls: [bash('npm publish --dry-run', 'Try the publish step')], args: [...manual, '--name', 'my-session'], runs: { show: [] } },
   'bash-long': { calls: [bash(longCommand, 'Check the build folders and make a list')], args: manual, runs: { show: [] } },
+  'bash-blank': { calls: [bash('set -e\n\necho "first part"\n\n\necho "second part"\nnpm publish --dry-run', 'Try the publish step')], args: manual, runs: { show: [] } },
   'bash-danger': { calls: [bash(dangerousRm, 'Clear the stage folder')], files: stage, args: ['--permission-mode', 'auto'], runs: { down: [DOWN] } },
   /** Taller than 40 rows: the title scrolls off, then the top of the command. */
   'bash-tall': { calls: [bash(tallCommand(16), 'Clear the stage folder')], files: stage, args: ['--permission-mode', 'auto'], runs: { show: [] } },

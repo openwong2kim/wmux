@@ -1738,6 +1738,36 @@
     "Claude Code"
    ]
   },
+  "claude-dialogs/2.1.358/claude-ask-header-all-44x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-ask-header-all-60x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
   "claude-dialogs/2.1.358/claude-ask-korean-digit-60x40.json": {
    "steps": [
     [
@@ -1887,6 +1917,26 @@
       "agent": "Claude Code",
       "status": "running",
       "message": "Agent started"
+     }
+    ]
+   ],
+   "lastAgent": "Claude Code",
+   "active": [
+    "Claude Code"
+   ]
+  },
+  "claude-dialogs/2.1.358/claude-bash-blank-show-44x40.json": {
+   "steps": [
+    [
+     {
+      "agent": "Claude Code",
+      "status": "running",
+      "message": "Agent started"
+     },
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
      }
     ]
    ],
@@ -2069,6 +2119,13 @@
    "active": [
     "Claude Code"
    ]
+  },
+  "claude-dialogs/2.1.358/claude-plan-editor-feedback-44x40.json": {
+   "steps": [
+    []
+   ],
+   "lastAgent": null,
+   "active": []
   },
   "claude-dialogs/2.1.358/claude-plan-editor-feedback-60x40.json": {
    "steps": [

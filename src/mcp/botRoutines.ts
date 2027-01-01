@@ -27,6 +27,7 @@ const SCHEDULE = z
       hour: z.number().int().min(0).max(23),
       minute: z.number().int().min(0).max(59),
       weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional().describe('0 = Sunday; omit for every day.'),
+      month_day: z.number().int().min(1).max(31).optional().describe('Monthly on this day instead; 31 = the last day.'),
     }),
     z.object({
       kind: z.literal('once'),
@@ -39,7 +40,7 @@ const SCHEDULE = z
       endings: z.array(z.string().regex(/^[A-Za-z0-9]{1,12}$/)).min(1).max(20).optional().describe('e.g. ["pdf"]'),
     }),
   ])
-  .describe('Every N minutes, daily at a local time, once at a date and time, or when new files come.');
+  .describe('Every N minutes, daily or monthly at a local time, once at a date and time, or when new files come.');
 
 const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
@@ -49,12 +50,13 @@ const QUIET_HOURS = z
 
 type ScheduleArg = z.infer<typeof SCHEDULE>;
 
-function scheduleParam(s: ScheduleArg): Record<string, unknown> {
+export function scheduleParam(s: ScheduleArg): Record<string, unknown> {
   return s.kind === 'interval'
     ? { kind: 'interval', everyMs: s.every_minutes * 60_000 }
     : s.kind === 'once' ? { kind: 'once', at: s.at }
       : s.kind === 'files' ? { kind: 'files', folder: s.folder, ...(s.endings ? { endings: s.endings } : {}) }
-        : { kind: 'daily', hour: s.hour, minute: s.minute, ...(s.weekdays ? { weekdays: s.weekdays } : {}) };
+        // An older wmux would run a daily one with a month_day every day.
+        : { ...(s.month_day === undefined ? { kind: 'daily' } : { kind: 'monthly', day: s.month_day }), hour: s.hour, minute: s.minute, ...(s.weekdays ? { weekdays: s.weekdays } : {}) };
 }
 
 registerToolModule({

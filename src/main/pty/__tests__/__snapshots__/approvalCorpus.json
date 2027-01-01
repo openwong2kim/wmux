@@ -1,7 +1,7 @@
 {
  "rules": {
   "claude.line.proceed": {
-   "captureHits": 52,
+   "captureHits": 53,
    "synthHits": 3,
    "negativeHits": 4,
    "nearMissRejects": 2
@@ -73,19 +73,19 @@
    "nearMissRejects": 1
   },
   "claude.onScreen.boxRule": {
-   "captureHits": 222,
+   "captureHits": 226,
    "synthHits": 4,
    "negativeHits": 15,
    "nearMissRejects": 2
   },
   "claude.onScreen.boxPrompt": {
-   "captureHits": 310,
+   "captureHits": 317,
    "synthHits": 6,
    "negativeHits": 9,
    "nearMissRejects": 2
   },
   "claude.onScreen.choiceRow": {
-   "captureHits": 406,
+   "captureHits": 417,
    "synthHits": 14,
    "negativeHits": 6,
    "nearMissRejects": 2
@@ -14228,6 +14228,152 @@
     ]
    }
   },
+  "claude-dialogs/2.1.358/claude-ask-header-all-44x40.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "A rather long header fo…",
+       "answered": false
+      },
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": true,
+     "askHeader": true,
+     "cutIn": 44,
+     "question": "Which license?",
+     "options": [
+      {
+       "key": "1",
+       "label": "MIT",
+       "cursor": true,
+       "more": [
+        "Permissive"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Apache-2.0",
+       "cursor": false,
+       "more": [
+        "Patent grant"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "headless": {
+    "refused": "not-single-select"
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.358/claude-ask-header-all-60x40.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "A rather long header fo…",
+       "answered": false
+      },
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": true,
+     "askHeader": true,
+     "cutIn": 60,
+     "question": "Which license?",
+     "options": [
+      {
+       "key": "1",
+       "label": "MIT",
+       "cursor": true,
+       "more": [
+        "Permissive"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Apache-2.0",
+       "cursor": false,
+       "more": [
+        "Patent grant"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "headless": {
+    "refused": "not-single-select"
+   },
+   "detector": {}
+  },
   "claude-dialogs/2.1.358/claude-ask-korean-digit-60x40.json": {
    "prompt": null,
    "plan": null,
@@ -15435,6 +15581,142 @@
     "refused": "not-single-select"
    },
    "detector": {}
+  },
+  "claude-dialogs/2.1.358/claude-bash-blank-show-44x40.json": {
+   "prompt": {
+    "parsed": {
+     "title": "Bash command",
+     "commandLines": [
+      "set -e",
+      "echo \"first part\"",
+      "echo \"second part\"",
+      "npm publish --dry-run"
+     ],
+     "commandRows": [
+      "set -e",
+      "echo \"first part\"",
+      "echo \"second part\"",
+      "npm publish --dry-run"
+     ],
+     "descriptionRows": [
+      "Try the publish step"
+     ],
+     "commandText": "set -e · echo \"first part\" · echo \"second part\" · npm publish --dry-run",
+     "commandFull": "set -e echo \"first part\" echo \"second part\" npm publish --dry-run",
+     "question": "Do you want to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "Yes, and don't ask again for set -e and npm publish * commands in /tmp/tmp.H5QVjslr7j/claude-screens-ga 4R73/proj",
+       "selected": false
+      },
+      {
+       "key": "3",
+       "label": "Yes, and switch to auto mode · auto mode handles these prompts for you",
+       "selected": false
+      },
+      {
+       "key": "4",
+       "label": "No",
+       "selected": false
+      }
+     ],
+     "fingerprint": "e4fef435d7730b01a99e0cb98ee8b67d",
+     "topRuleFound": true,
+     "truncated": false,
+     "cut": false,
+     "bodyCut": false,
+     "active": true,
+     "commandBoxed": true
+    },
+    "answer": {
+     "answerable": true,
+     "choices": [
+      {
+       "key": "1",
+       "label": "Yes"
+      },
+      {
+       "key": "4",
+       "label": "No"
+      }
+     ]
+    },
+    "presses": [
+     {
+      "key": "1",
+      "decision": "approve",
+      "bytes": "1",
+      "win32Bytes": "1",
+      "onScreen": true
+     },
+     {
+      "key": "4",
+      "decision": "deny",
+      "bytes": "4",
+      "win32Bytes": "4",
+      "onScreen": true
+     }
+    ],
+    "tool": "Bash",
+    "unsandboxed": false,
+    "matchesBash": false,
+    "matchesOther": false,
+    "question": "changed"
+   },
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": {
+     "text": "Doyouwanttoproceed?",
+     "message": "Approval requested"
+    },
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {
+    "claude": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ],
+    "openclaude": [
+     {
+      "agent": "OpenClaude",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
   },
   "claude-dialogs/2.1.358/claude-bash-danger-down-120x40.json": {
    "prompt": {
@@ -17050,6 +17332,92 @@
      }
     ]
    }
+  },
+  "claude-dialogs/2.1.358/claude-plan-editor-feedback-44x40.json": {
+   "prompt": null,
+   "plan": {
+    "parsed": {
+     "commandLines": [],
+     "commandRows": [],
+     "descriptionRows": [],
+     "commandText": "",
+     "commandFull": "",
+     "question": "Would you like to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes, and use auto mode",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "Yes, manually approve edits",
+       "selected": false
+      },
+      {
+       "key": "3",
+       "label": "Tell Claude what to change",
+       "selected": false
+      }
+     ],
+     "fingerprint": "a5fb79eafb279ff81d74d147bd46cc7f",
+     "topRuleFound": true,
+     "truncated": false,
+     "cut": false,
+     "bodyCut": false,
+     "active": true,
+     "plan": {
+      "approve": {
+       "key": "2",
+       "label": "Yes, manually approve edits"
+      },
+      "feedback": {
+       "key": "3",
+       "label": "Tell Claude what to change"
+      },
+      "bypass": false,
+      "frameFingerprint": "b6fa6560241a58e92d77ced337eab328"
+     }
+    },
+    "answer": {
+     "answerable": false,
+     "choices": []
+    },
+    "presses": [],
+    "unsandboxed": false,
+    "matchesBash": false,
+    "matchesOther": false,
+    "question": "unprovable"
+   },
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {}
   },
   "claude-dialogs/2.1.358/claude-plan-editor-feedback-60x40.json": {
    "prompt": null,

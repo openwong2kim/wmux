@@ -43,6 +43,8 @@ const RUNS: Array<[string, AskAnswer[]]> = [
   ['wide-other-60x40', [{ keys: [], other: 'only what 급한 일 is about and never after six' }]],
   ['several-all-44x50', [{ keys: ['1'] }, { keys: ['1', '3'], other: TYPED }, { keys: ['2'] }, { keys: ['2'] }]],
   ['two-all-118x43', [{ keys: ['2'] }, { keys: ['1'] }]],
+  ['header-all-60x40', [{ keys: ['1'] }, { keys: ['2'] }]],
+  ['header-all-44x40', [{ keys: ['1'] }, { keys: ['2'] }]],
 ];
 
 describe('the dialog of Claude Code 2.1.339 and later', () => {
@@ -153,6 +155,34 @@ describe('the dialog of Claude Code 2.1.339 and later', () => {
       expect(meets(review.filter((_, i) => i !== size))).toBe(false);
       expect(meets(review.map((row) => row.replace('1. Submit answers', '1. Submit')))).toBe(false);
     });
+  });
+
+  it('reads a review whose first answer ends in a colon', () => {
+    const { questions, frames } = run('header-all-60x40');
+    const review = frames[2]!.screen.map((row) => row.replace(/: {2,}MIT/, ':  only these:'));
+    expect(review).not.toEqual(frames[2]!.screen);
+    expect(askScreenMeets(parseAskPicker(review), { view: 'review' }, questions, [{ keys: [], other: 'only these:' }, { keys: ['2'] }])).toBe(true);
+  });
+
+  it('takes a cut header only for the header it starts, and only when the review has room for it', () => {
+    const { questions, first, frames } = run('header-all-44x40');
+    const untouched = (header: string, rows = first): boolean =>
+      askPickerUntouched(parseAskPicker(rows), [{ ...questions[0]!, header }, questions[1]!]);
+    expect(untouched(questions[0]!.header!)).toBe(true);
+    expect(untouched('A rather long header for another tab')).toBe(true); // drawn the same: the question's own text tells
+    expect(untouched('A rather long heading for one tab')).toBe(false);
+    expect(untouched('A rather long header for one tab that the review would wrap')).toBe(false);
+    expect(untouched(questions[0]!.header!, first.map((row) => row.replace('A rather long header fo…', 'A rather…')))).toBe(false);
+
+    const review = frames[2]!.screen;
+    const answers: AskAnswer[] = [{ keys: ['1'] }, { keys: ['2'] }];
+    const meets = (rows: string[], of = questions): boolean => askScreenMeets(parseAskPicker(rows), { view: 'review' }, of, answers);
+    expect(meets(review)).toBe(true);
+    expect(meets(review, [{ ...questions[0]!, header: 'A rather long header for another tab' }, questions[1]!])).toBe(false);
+    expect(meets(review.map((row) => row.replace('  Medium', '  Large')))).toBe(false);
+    const at = review.findIndex((row) => row.trimEnd() === '  Size:');
+    expect(meets(review.filter((_, i) => i !== at))).toBe(false);
+    expect(meets([...review.slice(1, at), '  MIT', ...review.slice(at)])).toBe(false);
   });
 
   it('takes a cell the read could not see for nothing but itself, and never in the chosen label', () => {

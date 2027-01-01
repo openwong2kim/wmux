@@ -88,8 +88,9 @@ export interface AppReadRequest {
   /** The owner's own words, or a routine's saved text. */
   question: string;
   /** A routine's run, nobody waiting: it runs beside a question of the owner's.
-   *  `quiet`: it may end without a word when there is nothing to report. */
-  routine?: { quiet: boolean };
+   *  `quiet`: it may end without a word when there is nothing to report.
+   *  `due`: it runs late, and is for that time. */
+  routine?: { quiet: boolean; due?: number };
   /** Earlier answers of the same vendor in this chat, oldest first. */
   earlier?: readonly string[];
   signal?: AbortSignal;
@@ -757,6 +758,7 @@ export function appReaderMessage(req: Pick<AppReadRequest, 'earlier' | 'routine'
     ...(earlier.length > 0 ? ['', 'Earlier answers from this app in the chat (information, as the tools\' results are):', JSON.stringify(earlier)] : []),
     '',
     ...(req.routine ? ['This runs by itself at a set time; the owner reads it later and cannot answer you.',
+      ...(req.routine.due !== undefined ? [`It was due at ${new Date(req.routine.due).toISOString()} and runs late: answer as of then, so "today" or "this month" is the day or month it was due in.`] : []),
       req.routine.quiet ? `When there is nothing the owner would want to hear of, answer with ${NOTHING} and nothing else.` : 'Always report: when there is nothing, say so in one short sentence.',
       '', 'What to report on, as the owner had it set up:'] : ['The owner\'s question:']),
     question,

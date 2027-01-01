@@ -17,6 +17,19 @@ import { BOT_SECRET_LIMITS } from '../../shared/botSecret';
 interface Needle { text: string; marker: string }
 
 let needles: Needle[] = [];
+/** The starts of all needles, to tell in one look that a text holds none:
+ *  `flat` is asked about the text without its line breaks, `broken` (of the
+ *  needles that hold a line break themselves) about the text as it is. */
+let starts: { flat: RegExp | null; broken: RegExp | null } = { flat: null, broken: null };
+/** Characters of a needle its start takes (every needle has VALUE_MIN). */
+const START_CHARS = 16;
+
+function startsOf(list: readonly Needle[]): RegExp | null {
+  const all = new Set(list.map((n) => n.text.slice(0, START_CHARS).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  return all.size > 0 ? new RegExp([...all].join('|')) : null;
+}
+
+const LINE_BREAK = /[\r\n]/;
 
 /** A value the store may keep: well-formed Unicode (every form can be built). Pure. */
 export function isRedactableSecretValue(value: string): boolean {
@@ -90,6 +103,7 @@ function rebuildNeedles(): void {
   // Longest first, so a form that contains another is replaced whole.
   next.sort((a, b) => b.text.length - a.text.length);
   needles = next;
+  starts = { flat: startsOf(next.filter((n) => !LINE_BREAK.test(n.text))), broken: startsOf(next.filter((n) => LINE_BREAK.test(n.text))) };
 }
 
 /** Whether any value is being matched. */
@@ -101,22 +115,16 @@ export function hasRedactedSecrets(): boolean {
  *  a line break (\r or \n) cut in two. Identity when nothing matches. */
 export function redactStoredSecrets(text: string): string {
   if (needles.length === 0 || typeof text !== 'string' || text.length === 0) return text;
+  if (!starts.broken?.test(text) && !starts.flat?.test(LINE_BREAK.test(text) ? text.replace(/[\r\n]/g, '') : text)) return text;
   let out = text;
   for (const n of needles) {
     if (out.includes(n.text)) out = out.split(n.text).join(n.marker);
   }
-  if (!/[\r\n]/.test(out)) return out;
+  if (!LINE_BREAK.test(out)) return out;
   // A value wrapped across lines: match on the text without line breaks and
   // cut the matching span out of the original.
+  let { t: stripped, at } = withoutBreaks(out);
   for (const n of needles) {
-    let stripped = '';
-    const at: number[] = [];
-    for (let i = 0; i < out.length; i += 1) {
-      const c = out[i];
-      if (c === '\r' || c === '\n') continue;
-      stripped += c;
-      at.push(i);
-    }
     let from = stripped.indexOf(n.text);
     if (from < 0) continue;
     const spans: Array<[number, number]> = [];
@@ -128,6 +136,7 @@ export function redactStoredSecrets(text: string): string {
       const [s, e] = spans[k];
       out = out.slice(0, s) + n.marker + out.slice(e);
     }
+    ({ t: stripped, at } = withoutBreaks(out));
   }
   return out;
 }
@@ -251,4 +260,5 @@ function walk(value: unknown, depth: number, redact: (text: string) => string): 
 /** Test-only. */
 export function __resetRedactedSecretsForTesting(): void {
   needles = [];
+  starts = { flat: null, broken: null };
 }

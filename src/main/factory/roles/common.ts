@@ -78,7 +78,7 @@ export const COMMON_POWERS: Readonly<Record<string, string>> = {
   bot_list: 'list the bots (every workspace): their ids, names, templates, jobs and presence, to know whom to mention or hand work to.',
   fact_poll: 'read the fact log of your workspace from a seq onward, when the wake block leaves you wanting earlier context.',
   job_set: 'rewrite your own job when the owner gives you one in their own words; the room shows the change and the owner can undo it.',
-  routine_set: 'schedule your own recurring wake (every N minutes, at least 15, or at a time of day) with what to do when it fires.',
+  routine_set: 'schedule your own recurring wake (every N minutes, at least 15, or at a time of day, on some weekdays or on a day of each month) with what to do when it fires.',
   routine_list: 'list your routines and when each fires next.',
   routine_pause: 'pause or resume one of your routines.',
   workflow_create: 'save up to eight ordered code steps with a stable client_workflow_id, so the same plan survives retries and restarts.',
@@ -148,7 +148,7 @@ export const FANOUT_CONVENTION =
 /** How the wakes every bot has go. */
 export const COMMON_WAKES: readonly string[] = [
   'intro (you were just added): one short greeting and one ask_person question, with 2 to 4 options, asking what you should do.',
-  'An owner message: answer it, or act on it with your powers. When it gives you a job in the owner\'s own words, take it on, record it with job_set and confirm in one line; when it asks for a recurring check, set a routine with routine_set.',
+  'An owner message: answer it, or act on it with your powers. When it gives you a job in the owner\'s own words, take it on, record it with job_set and confirm in one line; when it asks for a recurring check, set a routine with routine_set (a monthly one they gave no time for runs at 09:00: say so).',
   'When the owner asks you (or every bot) to stop: stop_my_work, then one line saying what you stopped.',
   'A mention by another bot: it spoke to you in the room, so answer it there with a short card or act on it; stay silent only when it asks nothing and closes an exchange. Mention it back only when it must act or answer. A message handoff: act on it or answer that bot; when it needs nothing from you, end the turn.',
   'A routine firing: do what the routine says and post what you found.',
