@@ -558,6 +558,7 @@ export const ASKED_WHY: ReadonlyMap<string, string> = new Map([
   ['Keep this in my notes, as you asked.', 'room.approval.why.notes'],
   ['Set up this routine you asked for.', 'room.approval.why.routine'],
   ['Remember this about you, for every bot.', 'room.approval.why.profile'],
+  ['Remember this about someone you mentioned, for every bot.', 'room.approval.why.people'],
   ['Learn this skill, as you asked.', 'room.approval.why.skill'],
 ]);
 

@@ -219,7 +219,7 @@ const ACTION_WORDS: Readonly<Record<string, string>> = {
   release: 'Publish a release of',
   pr_close: 'Close without merging',
   skill: 'Load the skill',
-  owner_profile: 'Change the owner\'s profile',
+  owner_profile: 'Change what every bot knows about the owner or their people',
   bot_memory: 'Change the bot\'s notes',
   routine: 'Set up a routine',
   native_tool: 'Run a command or make an edit',

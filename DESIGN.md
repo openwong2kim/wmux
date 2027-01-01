@@ -982,18 +982,31 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   SKILL.md and each reference whole in fences of their own; one too long for
   a card waits in the skill window.
 - **Memory (2026-10-21):** the Memory row (how many entries) opens to what the bot
-  keeps for its later sessions, in two lists: its own notes, and About you
-  (the owner's profile, shared by every bot). Each list's muted title
+  keeps for its later sessions, in three lists: its own notes, About you
+  (the owner's profile) and People (who the owner mentions, one entry each:
+  who they are, what to mind), the last two shared by every bot. Each list's muted title
   carries how much of its limit is used ("312 of 2200 characters"); its
-  entries are main-text lines, each with a muted Remove that acts at once;
-  a list with entries has a muted Clear that asks in place (InlineConfirm,
+  entries are main-text lines, each with a muted Edit and a muted Remove that acts at once;
+  the title line has a muted Add, and
+  a list with entries a muted Clear that asks in place (InlineConfirm,
   the solid red only on its confirm, which says whose sessions start
-  without it). An empty list is one muted line; a muted hint under both
-  says changes apply from the bot's next session; a failure is one red
-  line. There is no Add or Edit: a bot writes its own notes, and a change
-  to About you comes as an approval card (its title "Add this to your
+  without it). An empty list is one muted line; a muted hint under all
+  says changes apply from the bot's next session (on a Hermes bot, that it does
+  not load them, and its notes have no Add); a failure is one red
+  line. Add and Edit (2027-01-01) open one editor per list, no dialog and no
+  confirm: under the entries for a new one, in the entry's own place for an
+  edit. It is a text box over one line: the use of the limit as it would be
+  with these words (muted; "N characters too many" in `--text-sub` as soon as
+  they do not fit), then a ghost Cancel and the primary Save. A refusal takes
+  that line's place in red and says why in plain words; what was typed stays.
+  When a bot changed or removed the entry meanwhile, a `--text-sub` line over
+  the box says so, the newer entry stands in the list, and Save reads "Add as
+  new". While an editor is open its list shows no other Add or Edit; Remove
+  stays, to make room. Unsaved words count as unsaved changes of the page.
+  A bot writes its own notes by itself, and its change
+  to About you or People comes as an approval card (its title "Add this to your
   profile?", "Change this in your profile?" or "Remove this from your
-  profile?", the exact entry fenced, replace showing Now and Becomes),
+  profile?", or the same with "people", the exact entry fenced, replace showing Now and Becomes),
   approved on the card only, as a skill is.
   Under a note the bot saved after it read a folder the owner connected stands
   one muted 11px line, "From your folder Bills · Mark as not private": the last
@@ -1008,7 +1021,7 @@ status bar badges, `fleet_triage` or the phone's sidebar.
 - **Memory upkeep (2026-12-07):** a row of its own: the
   Switch "Tidy its notes at night" (on by default for the subscription,
   off for a Claude API key), its line the cost, and behind Details a muted hint (the 3–6 AM window, one short
-  call, rules and approved notes never touched, the latest tidy-up undoable;
+  call, rules and notes the owner wrote or approved never touched, the latest tidy-up undoable;
   after auto-off, a muted line saying so instead), then a muted "Last
   tidied {time} · N changes" with a muted Review text button, and a
   secondary "Tidy now" ("Tidying…" while it runs). An applied tidy-up is
@@ -1023,7 +1036,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   "Undo tidy-up" and the primary Done, with focus on Done. No colour: the
   change is words.
 - **Notes history (2026-12-08):** the bot's notes list carries a muted
-  History text button beside Clear (About you has none). It opens a Dialog
+  History text button beside Clear (About you and People have none). The
+  owner's own adds and edits are rows like the bot's ("You") and can be undone. It opens a Dialog
   "Notes history" built as the tidy-up review: the last 30 days of changes,
   newest first, under muted day labels (Today, Yesterday, a date), each day
   one grouped list. A row is the 13px change ("Added a note", "Replaced a

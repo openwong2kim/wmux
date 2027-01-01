@@ -1976,8 +1976,8 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_SKILL_IPC.libraryKeep, req) as Promise<import('../shared/botSkill').SkillKeepResult>,
       libraryRemove: (id: string) => ipcRenderer.invoke(BOT_SKILL_IPC.libraryRemove, { id }) as Promise<import('../shared/botSkill').SkillLibraryResult>,
     },
-    // A bot's notes and the owner's profile (renderer/components/Bots/
-    // BotMemory.tsx): read, and the owner's Remove and Clear; changes arrive
+    // A bot's notes, the owner's profile and people (renderer/components/Bots/
+    // BotMemory.tsx): read, and the owner's Save, Remove and Clear; changes arrive
     // as BOT_EVENT {type:'memory-changed'}.
     // Which connected folders a bot's saved words come from (shared/botSavedFrom.ts).
     savedFrom: {
@@ -1987,6 +1987,8 @@ const electronAPI = {
     } satisfies SavedFromBridge as SavedFromBridge,
     memory: {
       read: (botId: string) => ipcRenderer.invoke(BOT_MEMORY_IPC.read, { botId }) as Promise<import('../shared/botMemory').MemoryReadResult>,
+      save: (req: import('../shared/botMemory').MemorySaveRequest) =>
+        ipcRenderer.invoke(BOT_MEMORY_IPC.save, req) as Promise<import('../shared/botMemory').MemorySaveResult>,
       remove: (req: import('../shared/botMemory').MemoryRemoveRequest) =>
         ipcRenderer.invoke(BOT_MEMORY_IPC.remove, req) as Promise<import('../shared/botMemory').MemorySimpleResult>,
       clear: (req: import('../shared/botMemory').MemoryClearRequest) =>

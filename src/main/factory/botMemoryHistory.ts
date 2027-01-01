@@ -12,7 +12,9 @@
 //   - what the owner removes is not even named: their Remove keeps a count
 //     only, and purges its hash, and the hash of every note linked to it,
 //     from every row (purgeOwnerRemoval); their Clear and the bot's deletion
-//     delete the file.
+//     delete the file;
+//   - what the owner adds or edits by hand is a row like the bot's own: both
+//     sides named, and undone like one.
 // Rows are kept HISTORY_LIMITS.KEEP_MS, as long as a removed note is, so a
 // row is never offered for Undo past the text it would put back.
 //
@@ -391,7 +393,7 @@ export function planUndo(
   const at = rows.findIndex((r) => r.id === id);
   if (at < 0) return { ok: false, why: 'not_found' };
   const row = rows[at];
-  if (row.by.kind === 'owner') return { ok: false, why: 'owner' };
+  if (row.by.kind === 'owner' && row.added.length + row.removed.length === 0) return { ok: false, why: 'owner' };
   if (row.capped) return { ok: false, why: 'too_many' };
   if (row.addedCount || row.removedCount) return { ok: false, why: 'purged' };
   const later = new Set(rows.slice(at + 1).flatMap((r) => [...r.added, ...r.removed]));

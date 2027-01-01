@@ -99,11 +99,11 @@ describe('BotMemoryHistory', () => {
   it("opens from the notes list's History", async () => {
     const memory: BotMemoryPort = {
       available: true,
-      read: async () => ({ ok: true, memory: { target: 'memory', entries: [], used: 0, limit: 2200 }, user: { target: 'user', entries: [], used: 0, limit: 1400 } }),
+      read: async () => ({ ok: true, memory: { target: 'memory', entries: [], used: 0, limit: 2200 }, user: { target: 'user', entries: [], used: 0, limit: 1400 }, people: { target: 'people', entries: [], used: 0, limit: 1400 } }),
       remove: async () => ({ ok: true }),
       clear: async () => ({ ok: true }),
     };
-    const row = { bot: { id: BOT, name: 'Dev' } } as unknown as FactoryBotRow;
+    const row = { bot: { id: BOT, name: 'Dev', engine: { kind: 'claude-sdk' } } } as unknown as FactoryBotRow;
     await act(async () => root.render(<BotMemory row={row} t={t} port={memory} historyPort={fakePort([])} />));
     expect($('[data-testid="bot-memory-history-user"]')).toBeNull();
     await act(async () => $('[data-testid="bot-memory-history-memory"]')!.click());
