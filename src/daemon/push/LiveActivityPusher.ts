@@ -146,7 +146,8 @@ export class LiveActivityPusher {
   }
 
   get enabled(): boolean {
-    return this.deps.transport.enabled;
+    // Once the relay's service has ended, only a notification asks it again.
+    return this.deps.transport.enabled && this.deps.transport.serviceEndedSince === null;
   }
 
   /**

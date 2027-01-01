@@ -10,6 +10,7 @@ import {
   type LiveActivityCounts,
   type LiveActivityTarget,
 } from '../LiveActivityPusher';
+import { PushRelayState } from '../PushRelayState';
 import { RelayTransport } from '../RelayTransport';
 
 const START = 'a'.repeat(64);
@@ -563,6 +564,24 @@ describe('LiveActivityPusher — a relay that is not there', () => {
     expect(pusher.enabled).toBe(false);
     pusher.onApprovalsChanged();
     await pusher.flush();
+  });
+
+  it('is inert once the relay said its service has ended', async () => {
+    const state = new PushRelayState();
+    const fetchImpl = vi.fn();
+    const pusher = new LiveActivityPusher({
+      transport: new RelayTransport({ relayUrl: 'https://relay.example', state, fetchImpl }),
+      targets: () => [withActivity()],
+      counts: () => counts({ pendingApprovals: 1 }),
+      forgetLiveActivityToken: () => undefined,
+      forgetPushToStartToken: () => undefined,
+    });
+    expect(pusher.enabled).toBe(true);
+    state.noteServiceEnded('https://relay.example');
+    expect(pusher.enabled).toBe(false);
+    pusher.onApprovalsChanged();
+    await pusher.flush();
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('carries the device APNs stage, and omits it when the device named none', async () => {

@@ -11,6 +11,7 @@ import {
   decodePushEnvelopeFromRelay,
   openPushEnvelope,
   rawFromPublicKey,
+  type PushPayload,
 } from '../../../shared/push/pushEnvelope';
 
 const RELAY = 'https://relay.example';
@@ -63,14 +64,14 @@ const START = 1753420800000;
 function makeSender(
   replies: Array<number | 'throw' | (() => Response)>,
   targets: PushTarget[],
-  over: { relayUrl?: string; relaySecret?: string; state?: PushRelayState; clock?: { now: number } } = {},
+  over: { relayUrl?: string; relaySecret?: string; state?: PushRelayState; stillWanted?: (p: PushPayload) => boolean } = {},
 ): Harness {
   const calls: Array<{ url: string; init: RequestInit }> = [];
   const forgotten: string[] = [];
   const logs: string[] = [];
   let current = targets;
   let i = 0;
-  const clock = over.clock ?? { now: START };
+  const clock = { now: START };
   const later: Harness['later'] = [];
 
   const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -79,7 +80,8 @@ function makeSender(
     i += 1;
     if (reply === 'throw') throw new Error('network down');
     if (typeof reply === 'function') return reply();
-    return new Response('', { status: reply });
+    // What the relay sends with Apple's yes; any other bare status has no header.
+    return new Response('', { status: reply, headers: reply === 200 ? { 'x-wmux-relay-stage': 'apns' } : {} });
   }) as unknown as typeof fetch;
 
   const sender = new PushSender({
@@ -93,6 +95,7 @@ function makeSender(
     sleep: async () => undefined,
     schedule: (run, ms) => later.push({ ms, run }),
     ...(over.state ? { state: over.state } : {}),
+    ...(over.stillWanted ? { stillWanted: over.stillWanted } : {}),
   });
 
   return {
@@ -604,12 +607,66 @@ describe('PushSender — a busy relay', () => {
     }
   });
 
+  it('★ stays when the later push did not reach that phone', async () => {
+    const h = makeSender([limited(), 'throw', 'throw', 200], [device('d1').target]);
+    await h.sender.deliver(payload, { collapseId: 'ap-1' });
+    await h.sender.deliver(payload, { collapseId: 'ap-1' });
+    await runLater(h);
+    expect(h.calls).toHaveLength(4);
+  });
+
+  it('a later push to another phone does not take it from this one', async () => {
+    const h = makeSender([limited(), 200], [device('a').target, device('b').target]);
+    await h.sender.deliver(payload, { collapseId: 'ap-1', deviceIds: ['a'] });
+    await h.sender.deliver(payload, { collapseId: 'ap-1', deviceIds: ['b'] });
+    await runLater(h);
+    expect(h.calls).toHaveLength(3);
+  });
+
+  it('★ is given up when its time comes too late, or nobody waits any more', async () => {
+    const slept = makeSender([limited(), 200], [device('d1').target]);
+    await slept.sender.deliver(payload);
+    slept.pass(8 * 3_600_000);
+    await runLater(slept);
+    expect(slept.calls).toHaveLength(1);
+
+    let wanted = true;
+    const answered = makeSender([limited(), 200], [device('d1').target], { stillWanted: () => wanted });
+    await answered.sender.deliver(payload);
+    wanted = false;
+    await runLater(answered);
+    expect(answered.calls).toHaveLength(1);
+  });
+
+  it('never takes the place of a waiting notification', async () => {
+    const h = makeSender([limited(), 200], [device('d1').target]);
+    await h.sender.deliver(payload);
+    // One in flight, and a full queue behind it.
+    for (let n = 0; n <= PUSH_QUEUE_CAP; n++) h.sender.notify(payload);
+    await runLater(h);
+    expect(h.calls).toHaveLength(1 + 1 + PUSH_QUEUE_CAP);
+    expect(h.logs.some((l) => l.includes('queue full'))).toBe(false);
+  });
+
   it('a 429 from Apple, or from something before the relay, is not tried again', async () => {
     for (const reply of [answer(429, 'apns', 'TooManyRequests'), 429]) {
       const h = makeSender([reply], [device('d1').target]);
       await h.sender.deliver(payload);
       expect(h.later).toEqual([]);
     }
+  });
+});
+
+describe('PushSender — a 200 that is not Apple\'s', () => {
+  it('★ is not a delivery, and changes nothing that is known', async () => {
+    const state = new PushRelayState({ now: () => START });
+    const d1 = device('d1').target;
+    const page = () => new Response('<html>hello</html>', { status: 200 });
+    const h = makeSender([page], [d1], { state });
+    expect(await h.sender.deliver({ title: 't', body: 'b' })).toEqual([{ deviceId: 'd1', result: 'failed', status: 200 }]);
+    expect(h.logs.some((l) => l.includes('relay answered 200'))).toBe(true);
+    state.noteServiceEnded(RELAY);
+    expect(state.serviceEndedSince(RELAY)).toBe(START);
   });
 });
 
@@ -689,7 +746,7 @@ describe('PushSender — the relay says its service has ended', () => {
   });
 
   it('a relay that is gone, or a page in its place, is asked once a day too', async () => {
-    for (const reply of ['throw' as const, 404]) {
+    for (const reply of ['throw' as const, 404, () => new Response('<html>for sale</html>', { status: 200 })]) {
       const h = makeSender([ended, reply], [device('d1').target]);
       await h.sender.deliver(payload);
       h.pass(PUSH_SERVICE_ENDED_RECHECK_MS);

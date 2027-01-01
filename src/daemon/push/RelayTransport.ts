@@ -11,7 +11,7 @@
 // This module knows URLs, statuses and a bearer secret. It never knows what a
 // body means.
 
-import { isRelayReceipt } from './PushRelayState';
+import { PushRelayState, isRelayReceipt } from './PushRelayState';
 
 /** Give up on the relay rather than hold a slot indefinitely. */
 export const RELAY_TIMEOUT_MS = 5_000;
@@ -41,6 +41,8 @@ export interface RelayTransportDeps {
   relayUrl?: string;
   /** The deployment-wide secret, for a relay that requires one. Absent = none is sent. */
   relaySecret?: string;
+  /** What is kept about the relay, shared by every sender. Absent = in memory only. */
+  state?: PushRelayState;
   log?: (level: 'info' | 'warn' | 'error', message: string) => void;
   /** Injected for tests. */
   now?: () => number;
@@ -64,6 +66,9 @@ export function relayFromEnv(env: NodeJS.ProcessEnv): { relayUrl?: string; relay
   return relayUrl && relaySecret ? { relayUrl, relaySecret } : {};
 }
 
+/** The relay's word that it no longer runs (with `stage: relay`). */
+const SERVICE_ENDED_REASON = 'service-ended';
+
 /** Plain HTTP is only permitted for local relay development. */
 function isSafeRelayUrl(value: string | undefined): boolean {
   if (!value) return false;
@@ -78,6 +83,7 @@ function isSafeRelayUrl(value: string | undefined): boolean {
 
 export class RelayTransport {
   private readonly deps: RelayTransportDeps;
+  readonly state: PushRelayState;
   private readonly now: () => number;
   private readonly fetchImpl: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -107,6 +113,7 @@ export class RelayTransport {
   constructor(deps: RelayTransportDeps) {
     this.deps = deps;
     this.now = deps.now ?? Date.now;
+    this.state = deps.state ?? new PushRelayState({ now: this.now });
     this.fetchImpl = deps.fetchImpl ?? globalThis.fetch;
     this.sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.tag = deps.tag ?? '[push]';
@@ -134,11 +141,16 @@ export class RelayTransport {
    * allowed to wait on a network round trip, least of all the hook path.
    *
    * `onDropped` is called instead of `run` when a full queue gives this entry
-   * up, so a caller that reports a result always has one.
+   * up, so a caller that reports a result always has one. `spare` marks an
+   * entry older than it looks (a second try): it never costs another its place.
    */
-  enqueue(run: () => Promise<void>, opts: { yields?: boolean; onDropped?: () => void } = {}): void {
+  enqueue(run: () => Promise<void>, opts: { yields?: boolean; spare?: boolean; onDropped?: () => void } = {}): void {
     const yields = opts.yields === true;
     const yielding = this.queue.filter((item) => item.yields).length;
+    if (opts.spare && (this.queue.length >= RELAY_QUEUE_CAP || (yields && yielding >= RELAY_YIELDING_CAP))) {
+      opts.onDropped?.();
+      return;
+    }
     if ((yields && yielding >= RELAY_YIELDING_CAP) || this.queue.length >= RELAY_QUEUE_CAP) {
       // A yielding entry goes first; a yielding newcomer never pushes out
       // anything else.
@@ -245,16 +257,51 @@ export class RelayTransport {
    * Not retried: 4xx. A rejected token or a refused secret does not get better
    * by being sent again, and hammering the relay with it is the behaviour the
    * rate limit exists to stop.
+   *
+   * A relay that said its service has ended is asked once a day; null in
+   * between.
    */
   async post(routePath: string, body: Record<string, unknown>): Promise<number | null> {
     if (!isSafeRelayUrl(this.deps.relayUrl)) return null;
-    if (process.env.WMUX_PUSH === '0') return null;
-    const first = await this.postOnce(routePath, body);
-    if (first !== null && first < 500) return first;
-    await this.sleep(
-      RELAY_RETRY_BASE_MS + Math.floor(jitterSeed(this.now()) * RELAY_RETRY_JITTER_MS),
-    );
-    return this.postOnce(routePath, body);
+    if (process.env.WMUX_PUSH === '0' || !this.mayAsk) return null;
+    this.state.noteAsked(this.relayUrl);
+    let status = await this.postOnce(routePath, body);
+    if (status === null || status >= 500) {
+      await this.sleep(
+        RELAY_RETRY_BASE_MS + Math.floor(jitterSeed(this.now()) * RELAY_RETRY_JITTER_MS),
+      );
+      status = await this.postOnce(routePath, body);
+    }
+    this.noteService(status);
+    return status;
+  }
+
+  get relayUrl(): string {
+    return this.deps.relayUrl ?? '';
+  }
+
+  /** False while the relay's service has ended and it was asked today. */
+  get mayAsk(): boolean {
+    return this.state.mayAsk(this.relayUrl);
+  }
+
+  /** Since when the relay says its service has ended, or null. */
+  get serviceEndedSince(): number | null {
+    return this.state.serviceEndedSince(this.relayUrl);
+  }
+
+  private noteService(status: number | null): void {
+    const answer = this.answerFor(status);
+    // Without its header it may be anything in front of the relay.
+    if (!answer?.stage) return;
+    if (!saysServiceEnded(answer)) {
+      this.state.noteServiceAnswers(this.relayUrl);
+      return;
+    }
+    if (this.serviceEndedSince === null) {
+      this.deps.log?.('warn', `${this.tag} the relay says its service has ended; it is asked again once a day`);
+    }
+    this.state.noteServiceEnded(this.relayUrl);
   }
 
   /** One attempt. Returns the HTTP status, or null when it never got an answer. */
@@ -284,6 +331,10 @@ export class RelayTransport {
       return null;
     }
   }
+}
+
+export function saysServiceEnded(answer: RelayAnswer | null): boolean {
+  return answer?.stage === 'relay' && answer.status !== 200 && answer.reason === SERVICE_ENDED_REASON;
 }
 
 /** Longest error body worth reading. The relay's are a few dozen bytes. */
