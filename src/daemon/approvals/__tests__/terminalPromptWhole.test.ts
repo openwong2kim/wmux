@@ -205,36 +205,34 @@ describe('a dialog in a small pane', () => {
   });
 });
 
-describe('a plan the transcript wrote without its text', () => {
+describe('a plan and the call it is for', () => {
   const r = run('plan-feedback-60x40');
   const rows = r.frames[0]!.screen;
   const plan = r.calls[1]!.input.content!;
+  const call = (id: string, input: Record<string, unknown>) => ({ id, name: 'ExitPlanMode', input, unanswered: 1 });
 
-  it('is shown from the hook and answered for it', async () => {
-    const t = make({ rows }, { id: 'toolu_01', name: 'ExitPlanMode', input: {}, unanswered: 1 });
-    const record = await ask(t, 'ExitPlanMode', { plan });
-    expect(record.form).toMatchObject({ kind: 'plan' });
-    expect(t.registry.terminalPromptDetail(record.id)).toMatchObject({ command: plan });
+  // Measured on 2.1.283, 2.1.311, 2.1.339 and 2.1.358: the transcript's call carries the whole plan, as the hook does.
+  it('is not offered for a transcript call without its text', async () => {
+    await informational(ask(make({ rows }, call('toolu_01', {})), 'ExitPlanMode', { plan }), 'not-bound');
   });
 
-  it.each([['another plan', { plan: `${plan}\n3. One more` }], ['no plan either', {}]])('is not answered once another call with %s waits', async (_what, input) => {
-    const t = make({ rows }, { id: 'toolu_01', name: 'ExitPlanMode', input: {}, unanswered: 1 });
+  it('is answered once the transcript has the call the hook named', async () => {
+    const t = make({ rows });
     const record = await ask(t, 'ExitPlanMode', { plan });
     t.h.now += 3_000;
-    t.h.pending = { id: 'toolu_02', name: 'ExitPlanMode', input, unanswered: 1 };
+    t.h.pending = call('toolu_01', { plan });
+    expect(await approvePlan(t, record)).toMatchObject({ ok: true });
+    expect(t.h.writes).toEqual(['2']);
+  });
+
+  it.each([['with another plan', { plan: `${plan}\n3. One more` }], ['without a plan', {}]])('is not answered over a call %s', async (_what, input) => {
+    const t = make({ rows });
+    const record = await ask(t, 'ExitPlanMode', { plan });
+    t.h.now += 3_000;
+    t.h.pending = call('toolu_02', input);
     expect(await approvePlan(t, record)).toMatchObject({ ok: false, reason: 'prompt-changed' });
     await logged(/outcome=prompt-changed:call/);
     expect(t.h.writes).toEqual([]);
-  });
-
-  it.each([['from the start', true], ['only once the card is there', false]])('is answered while that call waits, in the transcript %s', async (_when, early) => {
-    const call = { id: 'toolu_01', name: 'ExitPlanMode', input: {}, unanswered: 1 };
-    const t = make({ rows }, early ? call : null);
-    const record = await ask(t, 'ExitPlanMode', { plan });
-    t.h.now += 3_000;
-    t.h.pending = call;
-    expect(await approvePlan(t, record)).toMatchObject({ ok: true });
-    expect(t.h.writes).toEqual(['2']);
   });
 });
 
