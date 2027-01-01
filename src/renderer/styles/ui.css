@@ -935,7 +935,7 @@ details[open] > .wmux-chatv2-tool-line .wmux-chatv2-chevron { transform: rotate(
 .wmux-chatv2-field-value[data-kind="add"] { background: color-mix(in srgb, var(--accent-green) 8%, transparent); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent-green) 50%, transparent); }
 .wmux-chatv2-field-value[data-kind="del"] { background: color-mix(in srgb, var(--accent-red) 8%, transparent); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent-red) 50%, transparent); }
 .wmux-chatv2-card-subject:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent-blue); }
-.wmux-chatv2-card-below { display: block; margin-top: 6px; color: var(--text-main); font-size: var(--cv2-small); }
+.wmux-chatv2-quiet.wmux-chatv2-card-below { display: block; margin-top: 6px; color: var(--text-main); font-size: var(--cv2-small); }
 .wmux-chatv2-card-failed { flex-shrink: 0; }
 .wmux-chatv2-card-warning { display: flex; align-items: flex-start; gap: 7px; margin-top: 10px; color: var(--cv2-danger); font-size: var(--cv2-small); line-height: 20px; }
 .wmux-chatv2-card-warning > svg { flex-shrink: 0; margin-top: 2px; }
