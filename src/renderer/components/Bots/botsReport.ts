@@ -249,7 +249,7 @@ function ofCards(report: TaskReport, check: ReportCheck): { head: ReportHead; sa
   const body = why ? '' : (last?.body ?? '').replace(GATE_EXIT, '').trim();
   // Main puts both marks around the words of a task it lists as done.
   const merged = MERGED.test(body) || report.cards.some((x) => x.notice?.code === 'task.merged');
-  const split = code === 'task.done' && (check.state !== 'passed' || (merged && body.endsWith('[forced: merged]'))) ? splitForced(body) : { words: body };
+  const split: ReturnType<typeof splitForced> = code === 'task.done' && (check.state !== 'passed' || (merged && body.endsWith('[forced: merged]'))) ? splitForced(body) : { words: body };
   // What the worker reported, where that line is kept: a done line may carry
   // the words of whoever completed it.
   const reported = code === 'task.done' ? [...report.cards].reverse().find((c) => c.notice?.code === 'task.reported')?.body : undefined;
