@@ -84,7 +84,7 @@ function reads(b: BotProfile, threadId: ThreadId, ws = 'ws1'): string[] | string
   expect(whole, 'the whole room').toEqual(titles);
   // A search is of the bot's own room only.
   if (b.workspaceId === ws) {
-    const found = (handleRoomSearch({ query: 'plum', limit: 50 }, as(b), deps()) as { hits: Array<{ title: string; threadId: string }> }).hits.filter((h) => h.threadId === threadId).map((h) => h.title).reverse();
+    const found = (handleRoomSearch({ query: 'plum', limit: 50 }, as(b), deps()) as { hits: Array<{ cardId: string; threadId: string }> }).hits.filter((h) => h.threadId === threadId).map((h) => getRoomWriter()!.get('ws1', h.cardId)?.title).reverse();
     expect(found, 'a search').toEqual(titles.filter((t) => t.includes('plum')));
   }
   return r.ok ? titles : r.message!;

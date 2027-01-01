@@ -1235,7 +1235,7 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       await noteConversationSaved(b.id, ['connectedRead'], ['/docs']);
       const card = s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: b.id }, title: 'Acme figures' })!;
       expect(card.marks).toMatchObject({ connectedRead: ['/docs'] });
-      for (const read of [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'figures' }, asBot(a), s.deps)]) {
+      for (const read of [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'figures', outside: true }, asBot(a), s.deps)]) {
         startConversation(a.id, clean, { fresh: true });
         disk = false;
         expect(await read()).toMatchObject({ ok: false });
@@ -1281,7 +1281,7 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       startConversation(a.id, clean, { ofWake: true, routine: true });
       markConversation(a.id, 'tainted');
       await handleRoomPost({ kind: 'status', title: 'Three releases', body: 'words from a page', threadId: 'general' }, asBot(a), s.deps);
-      const reads = [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'releases' }, asBot(a), s.deps)];
+      const reads = [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'releases', outside: true }, asBot(a), s.deps)];
       for (const read of reads) {
         startConversation(a.id, clean, { fresh: true });
         setConversationMarkSaver(async () => { throw new Error('disk full'); });
@@ -1321,7 +1321,7 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       expect(handleRoomRead({ threadId: 'general' }, asBot(b), s.deps)).toMatchObject({ ok: true, cards: [{ title: 'What the page said' }] });
       expect(conversationMarks(b.id)).toEqual(clean);
       // The bot itself, in a new conversation, is marked by reading or finding it.
-      for (const read of [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'page' }, asBot(a), s.deps)]) {
+      for (const read of [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'page', outside: true }, asBot(a), s.deps)]) {
         endConversation(a.id);
         startConversation(a.id, clean, { fresh: true });
         expect(JSON.stringify(read())).not.toContain('"marks"');
@@ -1597,7 +1597,8 @@ describe('whose thread a bot reads', () => {
     const say = (threadId: ThreadId, title: string, by: BotProfile | null = null, refs?: RoomCard['refs']) => s.writer.append({ workspaceId: 'ws1', threadId, kind: by ? 'status' : 'human', actor: by ? as(by) : human, title, ...(refs ? { refs } : {}) })!;
     const main = (threadId: ThreadId, title: string, refs: RoomCard['refs']) => s.writer.append({ workspaceId: 'ws1', threadId, kind: 'fact', actor: { kind: 'system' }, title, refs })!;
     const all = (b: BotProfile, ws?: string) => titles(handleRoomRead(ws ? { workspaceId: ws } : {}, asBot(b), s.deps));
-    const find = (b: BotProfile) => titles(handleRoomSearch({ query: 'plum' }, asBot(b), s.deps));
+    // Which cards it finds; the words of some are left out (outside).
+    const find = (b: BotProfile) => (handleRoomSearch({ query: 'plum' }, asBot(b), s.deps) as { hits: Array<{ cardId: string }> }).hits.map((h) => s.writer.get('ws1', h.cardId)?.title);
     const read = (b: BotProfile, threadId: ThreadId, more: Record<string, unknown> = {}) => handleRoomRead({ threadId, ...more }, asBot(b), s.deps);
     return { s, out, one, two, hq, live, group, say, main, all, find, read };
   }
