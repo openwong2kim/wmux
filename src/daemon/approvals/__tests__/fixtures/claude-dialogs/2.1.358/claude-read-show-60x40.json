@@ -1,0 +1,61 @@
+{
+ "version": "Claude Code 2.1.358",
+ "cols": 60,
+ "rows": 40,
+ "buffer": "alternate",
+ "case": "read",
+ "calls": [
+  {
+   "tool": "Read",
+   "input": {
+    "file_path": "/etc/hostname"
+   }
+  }
+ ],
+ "frames": [
+  {
+   "screen": [
+    "",
+    " ▐▛███▛█   Claude Code v2.1.358",
+    "▝▜██████▀  Opus 5.6 · API Usage Billing",
+    " ▝▝   ▝▝   ~/proj",
+    "",
+    "",
+    "❯ case read                                                 ",
+    "",
+    "● One moment.",
+    "",
+    "  Reading /etc/hostname",
+    "  ⎿  /etc/hostname",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "────────────────────────────────────────────────────────────",
+    " Read file",
+    "",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " Read(/etc/hostname)",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "",
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. Yes, allow reading from /etc during this session",
+    "   3. No",
+    "",
+    " tab to amend · esc to cancel"
+   ]
+  }
+ ]
+}

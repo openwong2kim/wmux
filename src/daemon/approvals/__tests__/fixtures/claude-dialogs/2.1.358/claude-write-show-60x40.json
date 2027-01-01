@@ -1,0 +1,62 @@
+{
+ "version": "Claude Code 2.1.358",
+ "cols": 60,
+ "rows": 40,
+ "buffer": "alternate",
+ "case": "write",
+ "calls": [
+  {
+   "tool": "Write",
+   "input": {
+    "file_path": "notes.txt",
+    "content": "one\ntwo\n"
+   }
+  }
+ ],
+ "frames": [
+  {
+   "screen": [
+    "",
+    " ▐▛███▛█   Claude Code v2.1.358",
+    "▝▜██████▀  Opus 5.6 · API Usage Billing",
+    " ▝▝   ▝▝   ~/proj",
+    "",
+    "",
+    "❯ case write                                                ",
+    "",
+    "● One moment.",
+    "",
+    "● Write(notes.txt)",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "────────────────────────────────────────────────────────────",
+    " Create file",
+    " notes.txt",
+    "",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "  1 one",
+    "  2 two",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "",
+    " Do you want to create notes.txt?",
+    " ❯ 1. Yes",
+    "   2. Yes, and switch to accept edits (auto-approve file ",
+    "      edits and common file commands) for this session",
+    "      (shift+tab)",
+    "   3. No",
+    "",
+    " tab to amend · esc to cancel"
+   ]
+  }
+ ]
+}

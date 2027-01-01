@@ -1407,8 +1407,14 @@ above and gives the same record; only what the rows must spell differs:
 | `Read file` | `Read` | the path | `Read(<path>)` in the dashed box | `Do you want to proceed?` | `1. Yes`, `3. No` |
 | `Tool use` (2.1.296), with the box starting `Web Search(` | `WebSearch` | the query, then `(only allowing domains: <domain>)` when the call has one | `Web Search("<query>")` in the dashed box, the query verbatim; one allowed domain adds `, only allowing domains: <domain>` before the `)` | `Do you want to proceed?` | `1. Yes` only: deny with `/decline` (Esc) |
 
-The Fetch dialog draws no `Esc to cancel` footer: it is active when nothing but
-blank rows follows its options, and a narrow pane wraps its question over two
+The key row under the options reads `Esc to cancel · Tab to amend`, from Claude
+Code 2.1.339 `tab to amend · esc to cancel`; with any other row there the
+dialog is not active and the record is informational. In a session with a name
+Claude draws it in a rule under that row, which is not part of the dialog. A
+dialog taller than the pane scrolls, with `↑ 11 more lines` over the key row: its
+top is off the screen, so it binds only as described above. The
+Fetch dialog draws no such footer: it is active when nothing but blank rows (from
+2.1.339 `enter to confirm · esc to cancel`) follows its options, and a narrow pane wraps its question over two
 rows (read as one). Fetch and Read dialogs bind only with their title on screen,
 never with the top scrolled off. Their option 2 (`Yes, and don't ask again for
 <host>`, `Yes, allow reading from <dir> during this session`) is never a
@@ -1451,7 +1457,8 @@ itself when nobody answers — a dangerous-removal safety check in a bypass or
 auto-mode session (120 s by default), or auto mode's fallback after repeated
 classifier denials — draws, as the last rows of its reason, `⚠ Claude Code
 will automatically deny this request in 1:58, to avoid blocking progress on an
-unattended session`, redrawn every second. That sentence is neither in
+unattended session` (newer versions: `… automatically block this request in
+1:58, to avoid holding up an unattended session`), redrawn every second. That sentence is neither in
 `reason` nor in `promptFingerprint`, so the fingerprint you were shown stays
 valid while it ticks. An answerable record carries `autoDenyAt` instead: the
 shown time added to the moment the daemon read the screen (good to about a second:

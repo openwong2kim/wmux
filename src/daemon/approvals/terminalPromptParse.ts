@@ -60,10 +60,12 @@
 //    ⚠ Claude Code will automatically deny this request in 1:58, to avoid blocking progress on an
 //    unattended session
 //
-// It is read off (`autoDenyRemainingMs`) and kept out of the reason and the
-// fingerprint: a hash that took it would change every second, so an answer
-// to the card a phone was shown could never match the screen. Only that exact
-// sentence, as the reason's trailing rows, is dropped (see AUTO_DENY_LINE).
+// (Claude Code 2.1.358 says "… automatically block this request in 1:58, to
+// avoid holding up an unattended session".) It is read off
+// (`autoDenyRemainingMs`) and kept out of the reason and the fingerprint: a
+// hash that took it would change every second, so an answer to the card a phone
+// was shown could never match the screen. Only that exact sentence, as the
+// reason's trailing rows, is dropped (see AUTO_DENY_LINE).
 //
 // Claude Code's screen-reader layout (2.1.316) draws the same dialog as plain
 // rows with no cursor, ended by a key row (`screenReaderKeyRow`). A grid that
@@ -75,6 +77,7 @@
 // order parses to null.
 
 import crypto from 'node:crypto';
+import { withoutSessionName } from './askPicker';
 import { screenReaderKeyRow, type ScreenReaderKeyRow } from './screenReaderKeyRow';
 
 /** One grid row: plain text, or a text snapshot row with its soft-wrap flag. */
@@ -187,7 +190,15 @@ const GUTTER = /^[│┃]\s?/;
 const RULE_ROW = /^[╭╰┌└]?[─━═╌╍┄┅]+[╮╯┐┘]?$/;
 /** Without the grid's width, how long a column-0 rule row must be. */
 const RULE_MIN_CHARS_WITHOUT_COLS = 40;
-const FOOTER_ROW = /^Esc to (?:cancel|exit|close|go back|dismiss)\b/i;
+/** The footer: `Esc to cancel · Tab to amend`, from 2.1.339 `tab to amend · esc to cancel`. */
+const FOOTER_ROW = /^(?:tab to amend · )?Esc to (?:cancel|exit|close|go back|dismiss)\b/i;
+/** The Fetch dialog's footer from 2.1.339. Other menus draw the same row, so it counts there only (isActive). */
+const CONFIRM_FOOTER_ROW = /^enter to confirm · esc to cancel$/i;
+/**
+ * From 2.1.339 a dialog taller than the pane scrolls, and this row stands over
+ * its footer: its top is off the screen, whatever the rows above look like.
+ */
+const SCROLLED_ROW = /^↑ \d{1,5} more lines?$/;
 const BOX_EDGE = /^[│║┃]\s?|\s?[│║┃]$/g;
 /** Ink marks a row it had to cut with an ellipsis at the end. */
 const CUT_ROW = /…\s*$/;
@@ -197,7 +208,7 @@ const CUT_ROW = /…\s*$/;
  * accessibility rendering. The fixed wording on both sides of the time, so a
  * reason row that merely mentions it stays in the hash.
  */
-const AUTO_DENY_LINE = /^\u26A0\uFE0F? Claude Code will automatically deny this request in (?:(\d{1,4}):([0-5]\d)|about \d{1,4} (?:minute|second)s?), to avoid blocking progress on an unattended session$/;
+const AUTO_DENY_LINE = /^\u26A0\uFE0F? Claude Code will automatically (?:deny|block) this request in (?:(\d{1,4}):([0-5]\d)|about \d{1,4} (?:minute|second)s?), to avoid (?:blocking progress on|holding up) an unattended session$/;
 /** Rows the countdown may take once a narrow pane wraps it (four at 40 columns). */
 const AUTO_DENY_MAX_ROWS = 12;
 
@@ -334,11 +345,14 @@ export function parseTerminalPrompt(
   // one and nothing but blank rows follows its options.
   let f = after;
   if (f < lines.length && !lines[f]!.trim()) f++;
+  const scrolled = f < lines.length && SCROLLED_ROW.test(lines[f]!.trim());
+  if (scrolled) f++;
   const footerBelow = f < lines.length && FOOTER_ROW.test(lines[f]!.trim());
-  const blankAfterFooter = footerBelow && lines.slice(f + 1).every((line) => !line.trim());
+  const blankAfterFooter = withoutSessionName(lines).slice(f + 1).every((line) => !line.trim());
   const activity: Activity = {
     withFooter: selectedCount === 1 && footerBelow && blankAfterFooter,
-    footerless: selectedCount === 1 && lines.slice(after).every((line) => !line.trim()),
+    footerless: selectedCount === 1 && (lines.slice(after).every((line) => !line.trim())
+      || (f < lines.length && CONFIRM_FOOTER_ROW.test(lines[f]!.trim()) && blankAfterFooter)),
   };
 
   // The dialog body: up from the question to its top rule, or the grid top.
@@ -346,11 +360,11 @@ export function parseTerminalPrompt(
   for (let i = questionStart - 1; i >= 0; i--) {
     if (isTopRule(lines[i]!)) { top = i + 1; break; }
   }
-  const topRuleFound = top >= 0;
+  const topRuleFound = top >= 0 && !scrolled;
   // Claude Code 2.1.289 boxes the command: a dashed rule, gutter rows, a
   // dashed rule, then the reason, all at the prose indent. The rule found
   // above is then the box's LOWER edge, not the dialog's top.
-  const boxed = topRuleFound ? boxedCommand(lines, top - 1, questionStart, isTopRule) : null;
+  const boxed = top >= 0 ? boxedCommand(lines, top - 1, questionStart, isTopRule, scrolled) : null;
   if (boxed) return parseBoxedPrompt(grid, boxed, questionStart, fullQuestion, fullOptions, activity);
   const drawn = lines.slice(topRuleFound ? top : 0, questionStart).filter((line) => line.trim().length > 0);
   const autoDeny = trailingAutoDeny(grid, topRuleFound ? top : 0, questionStart, indentOf(lines[questionStart]!));
@@ -451,13 +465,14 @@ function promptFingerprint(
 interface Activity {
   /** One cursor, the footer right under the options, blank rows after it. */
   withFooter: boolean;
-  /** One cursor and nothing but blank rows after the options. */
+  /** One cursor and nothing but blank rows after the options, or CONFIRM_FOOTER_ROW and blank rows. */
   footerless: boolean;
 }
 
 /**
  * Tools whose dialog Claude Code draws with no `Esc to …` footer (2.1.292:
- * the Fetch dialog ends at its last option, `3. No, … (esc)`). Only a dialog
+ * the Fetch dialog ends at its last option, `3. No, … (esc)`; from 2.1.339 with
+ * `enter to confirm · esc to cancel` under it). Only a dialog
  * whose title names one of these may read as active without the footer.
  */
 const FOOTERLESS_TOOLS: ReadonlySet<string> = new Set(['WebFetch']);
@@ -471,7 +486,7 @@ function isActive(activity: Activity, title: string | undefined): boolean {
 const DASHED_RULE = /^[╌╍┄┅]+$/;
 
 /** Where a boxed command sits: the dialog's solid top rule (-1 when it has
- *  scrolled off), the box's upper and lower dashed edges. */
+ *  scrolled off), the box's upper (-1 likewise) and lower dashed edges. */
 interface BoxedCommand { top: number; upper: number; lower: number }
 
 /**
@@ -480,14 +495,17 @@ interface BoxedCommand { top: number; upper: number; lower: number }
  * dashed rule up are all gutter rows (at least one), and a solid full-width
  * rule sits above that, or nothing does (the dialog's top scrolled off: the
  * record then binds only by the pane's own call, as any top-cut dialog).
- * Anything else (an Edit dialog's dashed diff edges, a dashed rule with no
- * gutter rows inside) is not this layout: null.
+ * In a `scrolled` dialog the upper edge may be off too: then every row above the
+ * lower one is a gutter row, the command's last rows. Anything else (an Edit
+ * dialog's dashed diff edges, a dashed rule with no gutter rows inside) is not
+ * this layout: null.
  */
 function boxedCommand(
   lines: readonly string[],
   lower: number,
   q: number,
   isTopRule: (line: string) => boolean,
+  scrolled: boolean,
 ): BoxedCommand | null {
   if (lower < 0 || lower >= q || !DASHED_RULE.test(lines[lower]!.trim())) return null;
   let upper = lower - 1;
@@ -500,12 +518,13 @@ function boxedCommand(
     rows++;
     if (GUTTER.test(text)) gutter++;
   }
-  if (upper < 0 || rows === 0) return null;
+  if (rows === 0) return null;
+  if (upper < 0) return scrolled && gutter === rows ? { top: -1, upper, lower } : null;
   // Gutter rows are the command whatever surrounds them. A short command is
   // drawn without the gutter: then only the "<Tool> command" title says the
   // box holds a command (an Edit dialog's dashed edges hold its diff).
   const allGutter = gutter === rows;
-  for (let i = upper - 1; i >= 0; i--) {
+  for (let i = scrolled ? -1 : upper - 1; i >= 0; i--) {
     const line = lines[i]!;
     if (!isTopRule(line)) continue;
     if (DASHED_RULE.test(line.trim())) return null;
@@ -544,7 +563,7 @@ function parseBoxedPrompt(
   // With the top cut off, rows above the box may be anything the screen still
   // shows: only a "<Tool> command" row there reads as the title, and only the
   // rows after it as the description.
-  let head = nonBlank(box.top + 1, box.upper);
+  let head = box.upper < 0 ? [] : nonBlank(box.top + 1, box.upper);
   if (!topRuleFound) {
     const t = head.findIndex((line) => toolFromDialogTitle(normalizePromptText(line)) !== undefined);
     head = t >= 0 ? head.slice(t) : [];
@@ -596,7 +615,7 @@ function parseBoxedPrompt(
     cut,
     bodyCut,
     active: isActive(activity, fullTitle),
-    commandBoxed: true,
+    ...(box.upper >= 0 ? { commandBoxed: true as const } : {}),
   };
 }
 
@@ -743,6 +762,8 @@ function parseScreenReaderPrompt(key: ScreenReaderKeyRow): ParsedTerminalPrompt 
 const PLAN_QUESTION = /\bWould you like to proceed\?$/i;
 const PLAN_FEEDBACK_HINT = /^shift\+tab to approve with this feedback$/i;
 const PLAN_FOOTER = /^ctrl\+g to edit\b/i;
+/** The whole footer from 2.1.339 when no editor is set; with one it ends `… · esc to cancel`. */
+const PLAN_CANCEL_FOOTER = /^esc to cancel$/i;
 const PLAN_APPROVE = /\bmanually approve\b/i;
 const PLAN_BYPASS = /\bbypass permissions\b/i;
 /** Options that change the session's permission mode: display only. */
@@ -829,7 +850,7 @@ export function parsePlanPrompt(
   // plan path may wrap), and blank rows to the bottom.
   const tail = lines.slice(after).filter((line) => line.trim());
   // A footer the TUI wrapped ends its plan path on the next row.
-  const tailClean = tail.length === 0
+  const tailClean = tail.length === 0 || (tail.length === 1 && PLAN_CANCEL_FOOTER.test(tail[0]!.trim()))
     || (PLAN_FOOTER.test(tail[0]!.trim()) && (tail.length === 1
       || (tail.length === 2 && !PLAN_FOOTER_END.test(tail[0]!) && PLAN_FOOTER_END.test(tail[1]!))));
   const active = selectedCount === 1 && tailClean;

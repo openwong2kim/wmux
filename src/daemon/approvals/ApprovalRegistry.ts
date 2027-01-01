@@ -1476,6 +1476,30 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       });
       return;
     }
+    if (stillStale()) await this.logUnanswerable(note, id);
+  }
+
+  /**
+   * Why a permission record stayed without an answer a phone can give, from one
+   * more look: what failed and the screen as shapes, never its text.
+   */
+  private async logUnanswerable(note: TerminalPromptNote, id: string): Promise<void> {
+    const screen = await this.readPromptScreenSafely(note.sessionId);
+    if (!screen) return;
+    const opts = screen.cols ? { cols: screen.cols } : {};
+    const parsed = parseTerminalPrompt(screen.rows, opts) ?? parsePlanPrompt(screen.rows, opts);
+    const binding = this.bindingFor(note.sessionId, note);
+    const why = !parsed ? 'no-dialog'
+      : !parsed.active ? 'not-active'
+        : !binding ? 'no-call'
+          : !identityOf(this.buildTerminalPrompt(note, { parsed, mark: screen.mark, ...opts, height: screen.rows.length }, binding))?.matched
+            ? 'not-bound' : 'not-offered';
+    this.deps.log?.(
+      'info',
+      `[approvals] terminal prompt screen shape outcome=${why} record=${id} session=${note.sessionId} `
+        + (parsed ? `plan=${!!parsed.plan} top=${parsed.topRuleFound} boxed=${parsed.commandBoxed === true} cut=${parsed.cut} ` : '')
+        + `drawn=${screen.rows.length} cols=${screen.cols ?? '-'} tail=[${askScreenShape(screen.rows, ASK_SHAPE_LOG_ROWS)}]`,
+    );
   }
 
   /**
@@ -1967,7 +1991,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         && evidence.mark.keyInputRevision === mark.keyInputRevision
         && evidence.mark.incarnation === mark.incarnation);
     const inputHash = planCall ? toolInputHash(binding.input) : undefined;
-    const answerable = bound && parsed.active && !parsed.cut && !!plan.approve && !!plan.feedback && !plan.bypass
+    // The phone shows the plan from the call (Claude puts the text of its plan
+    // file there): without it there is nothing a person could approve.
+    const answerable = bound && !!planText?.trim() && parsed.active && !parsed.cut && !!plan.approve && !!plan.feedback && !plan.bypass
       && this.decisionChannels().stepwise;
     const fingerprint = answerable ? bindFingerprint(parsed.fingerprint, binding?.id, mark.keyInputRevision, inputHash) : undefined;
     const record: WithIdentity = {
