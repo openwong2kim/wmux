@@ -17,7 +17,7 @@ import { OutputModeTracker } from '../../util/outputModeTracker';
 import { parseAskPicker } from '../askPicker';
 import { questionOnScreen } from '../approvalKeystrokes';
 import { parsePlanPrompt, parseTerminalPrompt, terminalPromptAnswerability } from '../terminalPromptParse';
-import { DECISION_V2_WEB_ANSWER, TERMINAL_PROMPT_WEB_ANSWER, TERMINAL_PROMPT_WEB_DECLINE } from '../types';
+import { DECISION_V2_WEB_ANSWER, type ApprovalRequest, TERMINAL_PROMPT_WEB_ANSWER, TERMINAL_PROMPT_WEB_DECLINE } from '../types';
 
 const DIR = path.join(__dirname, 'fixtures', 'claude-dialogs', '2.1.358');
 interface Run { cols: number; calls: Array<{ tool: string; input: Record<string, string> }>; frames: Array<{ screen: string[] }> }
@@ -62,6 +62,11 @@ const ask = async (t: ReturnType<typeof make>, tool: string, input: Record<strin
   await t.registry.noteTerminalPrompt({ sessionId: 'pty-a', agent: 'claude', source: 'hook', toolName: tool, toolInput: input, hookSessionId: 'session-1' });
   return t.registry.list().pending.find((r) => r.kind === 'terminal_prompt')!;
 };
+
+const approvePlan = (t: ReturnType<typeof make>, record: ApprovalRequest) => t.registry.resolve({
+  id: record.id, decision: 'approve', resolvedBy: 'device Test phone (dev-1)', decisionV2Answer: DECISION_V2_WEB_ANSWER,
+  decisionAnswer: { formFingerprint: record.formFingerprint!, clientAnswerId: 'answer-00000000001', action: 'approve-manual' },
+});
 
 describe('a dialog whose title scrolled off', () => {
   const COMMAND = Array.from({ length: 45 }, (_, i) => `echo "step ${i + 1}"`);
@@ -193,26 +198,22 @@ describe('a plan the transcript wrote without its text', () => {
     const record = await ask(t, 'ExitPlanMode', { plan });
     expect(record.form).toMatchObject({ kind: 'plan' });
     expect(t.registry.terminalPromptDetail(record.id)).toMatchObject({ command: plan });
-    const answer = () => t.registry.resolve({
-      id: record.id, decision: 'approve', resolvedBy: 'device Test phone (dev-1)',
-      decisionV2: { ticket: DECISION_V2_WEB_ANSWER, requestId: '01J00000000000000000000000', formFingerprint: record.formFingerprint!, action: 'approve-manual' },
-    } as Parameters<typeof t.registry.resolve>[0]);
+  });
+
+  it.each([['another plan', { plan: `${plan}\n3. One more` }], ['no plan either', {}]])('is not answered once another call with %s waits', async (_what, input) => {
+    const t = make({ rows }, { id: 'toolu_01', name: 'ExitPlanMode', input: {}, unanswered: 1 });
+    const record = await ask(t, 'ExitPlanMode', { plan });
     t.h.now += 3_000;
-    for (const input of [{ plan: `${plan}\n3. One more` }, {}]) {
-      t.h.pending = { id: 'toolu_02', name: 'ExitPlanMode', input, unanswered: 1 };
-      expect(await answer()).toMatchObject({ ok: false });
-      expect(t.h.writes).toEqual([]);
-    }
+    t.h.pending = { id: 'toolu_02', name: 'ExitPlanMode', input, unanswered: 1 };
+    expect(await approvePlan(t, record)).toMatchObject({ ok: false, reason: 'prompt-changed' });
+    expect(t.h.writes).toEqual([]);
   });
 
   it('is answered while that call is the one waiting', async () => {
     const t = make({ rows }, { id: 'toolu_01', name: 'ExitPlanMode', input: {}, unanswered: 1 });
     const record = await ask(t, 'ExitPlanMode', { plan });
     t.h.now += 3_000;
-    expect(await t.registry.resolve({
-      id: record.id, decision: 'approve', resolvedBy: 'device Test phone (dev-1)',
-      decisionV2: { ticket: DECISION_V2_WEB_ANSWER, requestId: '01J00000000000000000000000', formFingerprint: record.formFingerprint!, action: 'approve-manual' },
-    } as Parameters<typeof t.registry.resolve>[0])).toMatchObject({ ok: true });
+    expect(await approvePlan(t, record)).toMatchObject({ ok: true });
     expect(t.h.writes).toEqual(['2']);
   });
 });
@@ -295,11 +296,11 @@ describe('a dialog with cells the read could not see', () => {
     const record = await ask(t, 'ExitPlanMode', plan);
     t.h.now += 3_000;
     t.h.screen = { rows, unknown };
-    expect(await t.registry.resolve({
-      id: record.id, decision: 'approve', resolvedBy: 'device Test phone (dev-1)',
-      decisionV2: { ticket: DECISION_V2_WEB_ANSWER, requestId: '01J00000000000000000000000', formFingerprint: record.formFingerprint!, action: 'approve-manual' },
-    } as Parameters<typeof t.registry.resolve>[0])).toMatchObject({ ok: false });
+    expect(await approvePlan(t, record)).toMatchObject({ ok: false });
     expect(t.h.writes).toEqual([]);
+    t.h.screen = { rows };
+    expect(await approvePlan(t, record)).toMatchObject({ ok: true });
+    expect(t.h.writes).toEqual(['2']);
   });
 
   // Claude's fullscreen view draws no blank that is there already, so after
