@@ -243,8 +243,8 @@ const rmRecursiveForce = flagsOnLine(/\brm\s+/gi, (line) => {
 // `git push a; tail -f log` pushes without force, so these rows stop where the
 // command does.
 
-/** Where a simple command ends. The `&` of `2>&1` and `&>file` ends none. */
-const COMMAND_END = /[;|\n\r\u2028\u2029]|(?<!>)&(?!>)/;
+/** Where a simple command ends. The `&` of `2>&1` and `&>file` ends none, nor does a line end after a backslash. */
+const COMMAND_END = /[;|\u2028\u2029]|(?<!\\\r?)[\n\r]|(?<!>)&(?!>)/;
 
 /** A rule for `command` with `argument` anywhere after it in the same command, and no `unless` there. One look at each part, from its first `command` on. */
 function argumentOf(command: RegExp, argument: RegExp, unless?: RegExp): (text: string) => boolean {
@@ -252,15 +252,32 @@ function argumentOf(command: RegExp, argument: RegExp, unless?: RegExp): (text: 
     const at = command.exec(part);
     if (at === null) return false;
     const args = part.slice(at.index + at[0].length);
-    return argument.test(args) && !unless?.test(args);
+    // A dry run that is only mentioned in a comment is none.
+    return argument.test(args) && !unless?.test(args.split(/\s#/, 1)[0]);
   });
 }
 
 /** `-f` in any group of short flags (`-fdx`, `-xfd`) or `--force`; a dry run deletes nothing. What follows an `e` in a group is its value. */
 const gitCleanForce = argumentOf(/git\s+clean(?=\s)/i, /\s(?:-[a-dg-z]*f|--force\b)/i, /\s(?:-[a-df-mo-z]*n|--dry-run\b)/i);
-const gitPushShortForce = argumentOf(/git\s+push(?=\s)/i, /\s-f\b/i);
+/** `-f` alone or in a group (`-uf`). What follows an `o` in a group is its value. */
+const gitPushShortForce = argumentOf(/git\s+push(?=\s)/i, /\s-[dnquv46]*f[dnquv46]*\b/i);
 /** Any device but those that keep nothing or are not one (`/dev/null`, `/dev/shm/…`). */
 const ddToDevice = argumentOf(/\bdd(?=\s)/i, /\sof=["']?\/dev\/(?!(?:null|zero|full|stdout|stderr|tty|fd|shm)\b)/i);
+
+// Cloud storage: whole trees, and a sync that deletes what the source lacks. Up
+// to four options may stand before the subcommand; a fixed number keeps the
+// look linear. A dry run deletes nothing.
+const AWS_S3 = String.raw`\baws(?:\s+--[\w-]+(?:=\S+|\s+(?!-|s3\b)\S+)?){0,4}\s+s3\s+`;
+const AWS_DRY = /\s--dryrun(?!\S)/i;
+const awsSyncDelete = argumentOf(new RegExp(`${AWS_S3}sync(?=\\s)`, 'i'), /\s--delete(?!\S)/i, AWS_DRY);
+const awsRmRecursive = argumentOf(new RegExp(`${AWS_S3}rm(?=\\s)`, 'i'), /\s--recursive(?!\S)/i, AWS_DRY);
+const gsutilRmRecursive = argumentOf(/\bgsutil(?:\s+-\S+(?:\s+(?!-|rm\b)\S+)?){0,4}\s+rm(?=\s)/i, /\s-[afi]*r[afir]*(?!\S)/i);
+/** With a path or a remote after it, so a sentence about `rclone sync` is none. */
+const rcloneDelete = argumentOf(
+  /\brclone(?:\s+-\S+(?:\s+(?!-|(?:sync|delete|purge)\b)\S+)?){0,4}\s+(?:sync|delete|purge)(?=\s)/i,
+  /\s["']?(?:[\w.-]+:|[./~$])/,
+  /\s(?:-[ipquvx]*n[ipquvx]*|--dry-run)(?!\S)/i,
+);
 
 export const CRITICAL_PATTERNS: CriticalPattern[] = [
   { test: gitForcePush,                                 riskLevel: 'critical', label: 'git push --force' },
@@ -277,6 +294,10 @@ export const CRITICAL_PATTERNS: CriticalPattern[] = [
   { test: ddToDevice,                                   riskLevel: 'critical', label: 'dd to a device' },
   // Not the arrow of a listing (`root -> /dev/sda1`).
   { regex: /(?<![-=])>\|?\s*["']?\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|r?disk)/i, riskLevel: 'critical', label: 'write to a raw disk' },
+  { test: awsSyncDelete,                                riskLevel: 'critical', label: 'aws s3 sync --delete' },
+  { test: awsRmRecursive,                               riskLevel: 'critical', label: 'aws s3 rm --recursive' },
+  { test: gsutilRmRecursive,                            riskLevel: 'critical', label: 'gsutil rm -r' },
+  { test: rcloneDelete,                                 riskLevel: 'critical', label: 'rclone sync/delete/purge' },
   { regex: /\bDROP\s+(?:TABLE|DATABASE|SCHEMA)\b/i,     riskLevel: 'critical', label: 'DROP TABLE/DATABASE' },
   { regex: /\bDELETE\s+FROM\b/i,                        riskLevel: 'review',   label: 'DELETE FROM' },
   { regex: /\bTRUNCATE\s+TABLE\b/i,                     riskLevel: 'critical', label: 'TRUNCATE TABLE' },
