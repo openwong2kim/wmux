@@ -219,6 +219,48 @@ describe('a routine that reads apps', () => {
     expect(r.cards.at(-1)!.notice?.code).toBe('app.reportLate');
   });
 
+  it('the owner\'s run of a monthly report stands in for the month\'s own only while that has not come', async () => {
+    const r = rig();
+    r.set({ schedule: { kind: 'monthly', day: 31, hour: 7, minute: 0 } });
+    const row = () => r.live.store.list()[0];
+    const { id, nextDueAt } = row();
+    const due = nextDueAt!;
+    const boot = async () => { await r.live.store.flush(); r.live.store.dispose(); r.live.runner.dispose(); r.dropTimers(); r.boot(); };
+    const parked = () => { r.live.store.pauseFor(ADA, 'park'); const at = row().nextDueAt; r.live.store.resumeFor(ADA, 'park'); return at; };
+    r.state.turns = 50;
+    // It waits to try again when the owner presses Run.
+    r.state.answer = () => bad('unavailable');
+    await r.pass(due - clock + MIN);
+    expect(r.live.store.runNow(ADA, id).ok).toBe(true);
+    expect(parked()).toBe(due);
+    // No report came at all: the same, also after a quit.
+    r.state.answer = () => bad('sign_in');
+    await r.pass(2 * MIN);
+    expect(row().lastRun?.ended).toBe('failed');
+    await boot();
+    expect(r.live.store.runNow(ADA, id).ok).toBe(true);
+    await boot();
+    expect(parked()).toBe(due);
+    // It came: one the owner starts now is none of the month's.
+    r.state.answer = () => ok();
+    await r.pass(2 * MIN);
+    expect(row().lastRun?.ended).toBe('report');
+    const next = row().nextDueAt!;
+    expect(next).toBeGreaterThan(due);
+    clock += 24 * HOUR;
+    expect(r.live.store.runNow(ADA, id).ok).toBe(true);
+    expect(parked()).toBe(next);
+    // Cut short by a quit and too old to bring: no month was missed.
+    expect(r.live.store.runNow(ADA, id).ok).toBe(true);
+    await r.live.store.flush();
+    r.live.store.dispose(); r.live.runner.dispose(); r.dropTimers();
+    clock += 5 * 24 * HOUR;
+    const asked = r.asked.length;
+    r.boot();
+    await r.pass(5 * MIN);
+    expect([r.asked.length, r.cards.filter((c) => c.title.startsWith('Routine missed')).length, row().nextDueAt]).toEqual([asked, 0, next]);
+  });
+
   it('a monthly report that is read after midnight is for the month before', async () => {
     const r = rig();
     r.set({ schedule: { kind: 'monthly', day: 31, hour: 23, minute: 59 } });

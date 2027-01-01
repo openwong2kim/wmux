@@ -940,19 +940,81 @@ describe('monthly routines', () => {
     expect(again.get(made.routine.id)?.nextDueAt).toBe(at(2026, 12, 1));
   });
 
-  it('a park that takes back a run the owner started leaves the month as it was', () => {
-    const r = rig();
-    const made = set(r, A, { schedule: on(1) });
-    if (!made.ok) throw new Error(made.message);
-    clock = at(2026, 11, 1);
-    expect(r.store.tick()).toHaveLength(1);
-    r.queued.at(-1)!.state = 'done';
-    clock = at(2026, 11, 10);
-    expect(r.store.runNow(A, made.routine.id).ok).toBe(true);
-    onBotLifecycle(r.store, A, 'parked');
-    onBotLifecycle(r.store, A, 'resumed');
-    expect(r.store.tick()).toEqual([]);
-    expect(r.store.get(made.routine.id)?.nextDueAt).toBe(at(2026, 12, 1));
+  describe.each([['', false], [', with a quit in between', true]])('a park that takes back a waiting run%s', (_when, quit) => {
+    const begin = () => {
+      const r = rig();
+      const made = set(r, A, { schedule: on(1) });
+      if (!made.ok) throw new Error(made.message);
+      const { id } = made.routine;
+      let store = r.store;
+      const between = async () => {
+        if (!quit) return;
+        await store.flush();
+        store = r.make();
+        store.load();
+      };
+      const park = () => { onBotLifecycle(store, A, 'parked'); onBotLifecycle(store, A, 'resumed'); };
+      return { ...r, id, between, park, now: () => store, next: () => store.get(id)?.nextDueAt, due: () => (r.wakes.at(-1)?.reason as { dueAt: number }).dueAt, end: () => { r.queued.at(-1)!.state = 'done'; } };
+    };
+    const slot = at(2026, 11, 1);
+    const later = at(2026, 12, 1);
+
+    it('one the owner started, in a month that ran: the month stays as it was', async () => {
+      const r = begin();
+      clock = slot;
+      expect(r.now().tick()).toHaveLength(1);
+      r.end();
+      // Also on the day itself.
+      for (const when of [slot + HOUR, at(2026, 11, 15)]) {
+        clock = when;
+        expect(r.now().runNow(A, r.id).ok).toBe(true);
+        await r.between();
+        r.park();
+        expect(r.now().tick()).toEqual([]);
+        expect(r.next()).toBe(later);
+      }
+    });
+
+    it('the month\'s own: it comes back, also when the owner had started one before it, or in another time zone', async () => {
+      const r = begin();
+      clock = slot - 30 * MIN;
+      expect(r.now().runNow(A, r.id).ok).toBe(true);
+      clock = slot;
+      expect(r.now().tick()).toHaveLength(1);
+      await r.between();
+      r.park();
+      expect(r.next()).toBe(slot);
+      expect(r.now().tick()).toHaveLength(1);
+      expect([r.due(), r.next()]).toEqual([slot, later]);
+      // It was queued 14 hours east of here.
+      (r.queued.at(-1)!.reason as { dueAt: number }).dueAt -= 14 * HOUR;
+      await r.between();
+      r.park();
+      expect(r.next()).toBe(slot);
+    });
+
+    it('one the owner started for a month whose own could not start: that month comes back, once', async () => {
+      const r = begin();
+      clock = slot;
+      expect(r.now().tick()).toHaveLength(1);
+      clock += 25 * HOUR;
+      r.queued.at(-1)!.state = 'dropped';
+      r.now().couldNotStart({ ...r.queued.at(-1)!, workspaceId: 'ws-1', attempts: 0, dropped: { code: 'expired' } } as never);
+      await r.between();
+      expect(r.now().runNow(A, r.id).ok).toBe(true);
+      expect(r.due()).toBe(slot);
+      await r.between();
+      r.park();
+      expect(r.now().tick()).toHaveLength(1);
+      expect([r.due(), r.next()]).toEqual([slot, later]);
+      r.end();
+      clock += HOUR;
+      expect(r.now().runNow(A, r.id).ok).toBe(true);
+      expect(r.due()).toBe(clock);
+      await r.between();
+      r.park();
+      expect(r.next()).toBe(later);
+    });
   });
 
   it('a slot that waits for its bot does not keep the timer busy, and is missed in the end', () => {
