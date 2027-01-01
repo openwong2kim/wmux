@@ -399,6 +399,16 @@ describe('open bot tasks', () => {
     expect(respawn).toHaveBeenCalledWith(expect.objectContaining({ permissionMode: 'acceptEdits', line: `claude --resume ${UUID} ${permissionFlagFor('acceptEdits')}` }));
   });
 
+  it('a worker that waited for input when the daemon restarted is recorded for Resume too', async () => {
+    const r = await rig([row('input_required')], [respawned()]);
+    expect(await createDeadPaneSweep(r.ports).pass()).toEqual({ closed: 0, recorded: 1 });
+    // As the next start of the app reads it.
+    const store = new ReclaimedWorkers(path.join(dir, 'reclaimed.json'));
+    store.load();
+    expect(reclaimedWorkerState(store.get('wtask-abc-12345678'))).toBe('resumable');
+    expect((await resumeWorker(resumePorts(store, r.sessions), 'wtask-abc-12345678', { kind: 'owner' })).ok).toBe(true);
+  });
+
   it('does not overwrite a worker resumed while its panes were read', async () => {
     const rows = [row('review_requested')];
     const r = await rig(rows, [respawned()], {

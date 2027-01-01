@@ -490,6 +490,22 @@ export class HandoffRouter {
       void this.reconcile();
     });
     await this.reconcile();
+    await this.serial(async () => this.settleCards());
+  }
+
+  /** What a quit left between a question's line and its card: an open question
+   *  gets its card, the card of a closed one closes. */
+  private settleCards(): void {
+    if (!this.opts.rooms()) return;
+    for (const h of [...this.records.values()]) {
+      if (h.kind !== 'ask_person') continue;
+      if (!isOpenAsk(h)) this.closeQuestionCard(h);
+      else if (h.status === 'delivered' && !this.questionCardId(h)) {
+        const ws = partyWorkspace(h.from);
+        const d = this.decisionOf(h);
+        if (ws && d) this.markRaised(h, ws, d);
+      }
+    }
   }
 
   dispose(): void {
@@ -1725,6 +1741,11 @@ export class HandoffRouter {
     });
   }
 
+  /** The tasks with an open question about their stop. */
+  askedAbout(): string[] {
+    return [...this.records.values()].flatMap((h) => (h.taskStop && isOpenAsk(h) && h.payload.refs?.taskId ? [h.payload.refs.taskId] : []));
+  }
+
   /** Raise a queued ask in its thread when the thread is free. */
   private async tryRaise(h: Handoff): Promise<{ decision?: WorkspaceDecision; busyWith?: string }> {
     const ws = partyWorkspace(h.from);
@@ -1954,8 +1975,12 @@ export class HandoffRouter {
     for (const h of asks.filter((a) => a.status === 'delivered')) {
       const ws = partyWorkspace(h.from) as string;
       const d = this.decisionOf(h);
-      if (d && d.status === 'resolved') {
-        if (this.finalizeAnswer(h, d.resolution ?? '', d.dismissed === true)) {
+      // Answered in chat, but not closed (a stop or a failed write between the
+      // two): it closes with that answer.
+      const stored = this.storedAnswer(h.id);
+      if (stored || d?.status === 'resolved') {
+        const dismissed = stored ? stored.payload.body === DISMISSED_ANSWER : d?.dismissed === true;
+        if (this.finalizeAnswer(h, stored?.payload.body ?? d?.resolution ?? '', dismissed) && d) {
           await this.opts.decisions.clear(ws, h.threadId, d.id).catch(() => false);
         }
       } else if (!d) {

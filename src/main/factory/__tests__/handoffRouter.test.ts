@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { factDedupeKey, type Fact, type FactDraft } from '../../../shared/facts';
 import { HANDOFF_LIMITS } from '../../../shared/handoff';
@@ -530,6 +530,24 @@ describe('crash and write-failure boundaries', () => {
     await h.router.reconcile();
     expect(h.router.get('h-ask')!.status).toBe('answered');
     expect(h.wakes).toHaveLength(1);
+  });
+
+  it('a question and its card agree after a quit between the two, either way', async () => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    vi.spyOn(h.rooms, 'append').mockReturnValue(null);
+    const asked = await h.router.askPerson(binding(lead), { title: 'Which?', body: '', threadId: 'task:t1' });
+    if (!asked.ok) throw new Error('ask failed');
+    expect(h.router.get(asked.handoffId)!.status).toBe('delivered');
+    h.router.dispose();
+    const cards = (x: Harness) => x.rooms.read('ws1').cards.filter((c) => c.kind === 'question');
+    const h2 = await harness([lead]);
+    expect(cards(h2)).toMatchObject([{ state: 'open', refs: { handoffId: asked.handoffId, decisionId: loadThreadDecision('ws1', 'task:t1', dir)!.id } }]);
+    vi.spyOn(h2.rooms, 'setState').mockReturnValue(null as never);
+    await h2.router.answer(asked.handoffId, 'this one');
+    expect(cards(h2)).toMatchObject([{ state: 'open' }]);
+    h2.router.dispose();
+    expect(cards(await harness([lead]))).toMatchObject([{ state: 'resolved' }]);
   });
 
   it('a decision left behind by a closed question is cleared so the thread frees', async () => {
