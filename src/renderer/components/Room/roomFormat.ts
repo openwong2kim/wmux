@@ -256,7 +256,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['handoff.sent', false], ['thread.finished', false], ['thread.stopped', false],
   ['bot.error', false], ['bot.signedOut', false], ['worker.startFailed', false],
   ['skill.archived', true], ['skill.toRead', true],
-  ['memory.tidied', false], ['memory.tidyOff', false],
+  ['memory.tidied', false], ['memory.tidyOff', false], ['memory.digest', true],
   ['secret.deleted', true], ['secret.declined', true],
   ['secret.allowed', false], ['secret.refused', false],
   ['command.long', true], ['command.hidden', true], ['command.key', true], ['edit.long', true], ['edit.key', true],

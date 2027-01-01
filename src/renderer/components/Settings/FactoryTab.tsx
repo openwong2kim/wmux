@@ -27,7 +27,7 @@ import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import { BOT_JOB_MAX, BOT_NAME_MAX, TEMPLATE_LEGACY_ROLE, isCoordinatorBot, normalizeBotJob, normalizeBotName, type BotProfile, type BotRole, type BotTemplate } from '../../../shared/bot';
 import { TEAM_TEMPLATES, teamTemplatesPresent, type FactoryBotAvatarPickResult, type FactoryBotRepoSuggestion } from '../../../shared/botCreate';
-import { COMPANY_MAX_WORKING_MAX, COMPANY_MAX_WORKING_MIN, DEFAULT_COMPANY_MAX_WORKING, FACTORY_LANE_DAILY_CAP_MAX } from '../../../shared/factorySettings';
+import { memoryDigestOn, COMPANY_MAX_WORKING_MAX, COMPANY_MAX_WORKING_MIN, DEFAULT_COMPANY_MAX_WORKING, FACTORY_LANE_DAILY_CAP_MAX } from '../../../shared/factorySettings';
 import type { FactoryTaskFolderUsage } from '../../../shared/botTask';
 import { getLocale } from '../../i18n';
 import { refreshRoomStatus } from '../../hooks/useRoomSync';
@@ -1001,6 +1001,8 @@ export function FactoryTab({ settingsPort, botPort, pickFolder, claudeAuthPort }
       if (p.enabled === false) toastStoppedWork(next, t, useStore.getState(), botsStopPort(bPort));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      // Main may hold the change though it did not reach the disk: show what is so.
+      void sPort.get().then((s) => { if (s) setSettings(s); }, () => undefined);
     }
     if ('enabled' in p) void refreshRoomStatus();
   };
@@ -1092,6 +1094,9 @@ export function FactoryTab({ settingsPort, botPort, pickFolder, claudeAuthPort }
         <FolderChangesOpen t={t} wrap={(children) => <SettingRow id="factoryfolderchanges" label={t('room.folderChange.openLabel')} description={t('room.folderChange.openDesc')} layout="stacked">{children}</SettingRow>} />
         <SettingRow id="factorycommandreviewer" label={t('bots.commands.reviewerSetting')}>
           <Switch checked={settings?.botCommandReviewer !== false} disabled={off} onCheckedChange={(v) => void patch({ botCommandReviewer: v })} data-testid="factory-command-reviewer" aria-label={t('bots.commands.reviewerSetting')} />
+        </SettingRow>
+        <SettingRow id="factorymemorydigest" label={t('bots.memoryDigest.switch')} description={t('bots.memoryDigest.cost')}>
+          <Switch checked={memoryDigestOn(settings)} disabled={off} onCheckedChange={(v) => void patch({ memoryDigest: v })} data-testid="factory-memory-digest" aria-label={t('bots.memoryDigest.switch')} />
         </SettingRow>
         <SettingRow id="factoryengine" label={t('settings.factory.engine')} description={t('settings.factory.engineDesc')}>
           <span data-testid="factory-engine" className="text-[13px] text-[var(--text-main)]">{t('settings.factory.engineSdk')}</span>

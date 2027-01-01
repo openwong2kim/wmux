@@ -113,6 +113,7 @@ export function mergeFactorySettings(base: FactorySettings, raw: unknown): Facto
     out.laneDailyCap = r.laneDailyCap as number;
   }
   if (typeof r.botCommandReviewer === 'boolean') out.botCommandReviewer = r.botCommandReviewer;
+  if (typeof r.memoryDigest === 'boolean') out.memoryDigest = r.memoryDigest;
   // Only the API key is written; the subscription is the default.
   if (r.claudeAuth === 'apiKey') out.claudeAuth = 'apiKey';
   else if (r.claudeAuth === 'subscription') delete out.claudeAuth;
