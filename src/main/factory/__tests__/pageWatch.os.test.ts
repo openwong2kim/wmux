@@ -601,7 +601,9 @@ describe('PageWatch', () => {
     for (let i = 0; i < PAGE_WATCH.WAKES_A_DAY; i++) {
       await r.after(HOUR);
       await r.turn(`A\nB\nNews ${'abcdef'[i]}`);
-      await r.end(i < PAGE_WATCH.WAKES_A_DAY - 1 ? 'done' : 'interrupted');
+      const last = i === PAGE_WATCH.WAKES_A_DAY - 1;
+      if (!last) told.push((r.wakes.at(-1)!.reason as { dueAt: number }).dueAt);
+      await r.end(last ? 'interrupted' : 'done');
     }
     expect(r.wakes).toHaveLength(PAGE_WATCH.WAKES_A_DAY);
     await r.after(PAGE_WATCH.AGAIN_MS);
@@ -1054,7 +1056,7 @@ describe('PageWatch', () => {
   });
 
   it('a watch that cannot go on is said after three rounds, once: what is kept cannot be written, or what it asks fails', async () => {
-    const stuck = (r: ReturnType<typeof rig>) => [r.said, (r.w.view(ID) as { stuck?: string }).stuck !== undefined];
+    const stuck = (r: ReturnType<typeof rig>) => [r.said, (r.w.view(ID) as { stuck?: string }).stuck ? true : undefined];
     const r = rig();
     const full = vi.spyOn(fsp, 'mkdir').mockRejectedValue(new Error('no space left'));
     try {
@@ -1438,6 +1440,7 @@ describe('PageWatch', () => {
     await r.w.look();
     await r.turn('A\nB\nFirst');
     const first = (r.wakes[0].reason as { dueAt: number }).dueAt;
+    posts.push(first);
     await r.end();
     await r.turn('A\nB\nFirst\nSecond');
     const second = (r.wakes[1].reason as { dueAt: number }).dueAt;
