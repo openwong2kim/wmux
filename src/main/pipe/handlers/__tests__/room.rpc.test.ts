@@ -166,15 +166,21 @@ describe('room.post', () => {
     expect(await handleRoomPost({ kind: 'status', title: 'g', threadId: 'general' }, asBot(lead), s.deps)).toMatchObject({ card: { threadId: 'general' } });
   });
 
-  it('the owner\'s message in a pull request\'s thread goes to the room\'s bots while its group chat has none', async () => {
+  it.each([['repaired', { repaired: true }], ['whose bots were deleted', {}]])('while the group chat has no bots (%s), the owner\'s message in a pull request\'s or an issue\'s thread goes to the room\'s, and one in a thread of its work to none', async (_name, kind) => {
     const [a, b] = [bot('ws1', 'lead'), bot('ws1', 'verifier')];
     const s = setup([a, b]);
     let members: string[] = [];
-    s.ports.groups = { byThread: (_ws, t) => (t === 'general' ? { id: 'grp-0000cafe', workspaceId: 'ws1', name: 'Repaired', threadId: 'general', createdAt: 1, updatedAt: 1, memberIds: members } as never : null), roomGroupUntil: () => null };
-    const say = async (title: string) => { s.wakes.length = 0; await handleRoomPost({ workspaceId: 'ws1', kind: 'human', title, threadId: 'pr:github.com/acme/app#5' }, OPERATOR, s.deps); return s.wakes.map((w) => w.botId); };
-    expect(await say('What about this one?')).toEqual([a.id, b.id]);
+    s.ports.groups = { byThread: (_ws, t) => (t === 'general' ? { id: 'grp-0000cafe', workspaceId: 'ws1', name: 'Launch', threadId: 'general', createdAt: 1, updatedAt: 1, memberIds: members, ...(members.length > 0 ? {} : kind) } as never : null), roomGroupUntil: () => null };
+    const say = async (threadId: string) => {
+      s.wakes.length = 0;
+      expect(await handleRoomPost({ workspaceId: 'ws1', kind: 'human', title: `What about this one? ${members.length}`, threadId: threadId as ThreadId }, OPERATOR, s.deps)).toMatchObject({ ok: true });
+      return s.wakes.map((w) => w.botId);
+    };
+    const threads = ['pr:github.com/acme/app#5', 'issue:github.com/acme/app#7', 'handoff:h-1', 'task:a'];
+    const woken = async () => { const out = []; for (const t of threads) out.push(await say(t)); return out; };
+    expect(await woken()).toEqual([[a.id, b.id], [a.id, b.id], [], []]);
     members = [b.id];
-    expect(await say('And now?')).toEqual([b.id]);
+    expect(await woken()).toEqual([[b.id], [b.id], [b.id], [b.id]]);
   });
 
   it('naming a bot in a card wakes nobody', async () => {

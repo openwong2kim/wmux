@@ -307,6 +307,15 @@ describe('repair of a damaged list', () => {
     expect(readers(store, 'solo', 'group:grp-0000beef', 1)).toEqual([SOLO, HELPER]);
   });
 
+  it('waits for a save that is running: what it copies aside is the list as it was last saved', async () => {
+    const store = broken({ version: 1, migrated: true, groups: [SHIP, { ...SHARED, memberIds: 'x' }] });
+    expect(updateGroup({ id: SHIP.id, name: 'Renamed just now', memberIds: [A, B] }, { store: () => store })).toMatchObject({ ok: true });
+    expect(await repair(store)).toEqual({ ok: true });
+    const files = kept().map((text) => JSON.parse(text) as { groups: Array<Record<string, unknown>> });
+    expect(files.some((f) => f.groups.some((g) => g.name === 'Renamed just now') && f.groups.some((g) => g.memberIds === 'x'))).toBe(true);
+    expect(shown(await reloaded(store))).toEqual([['talked', 'own', 'Renamed just now', 2], ['talked', 'general', 'Shared chat (repaired)', 0]]);
+  });
+
   it('a file broken or removed by hand before the repair does not bring back an older list, nor open anything', async () => {
     const older = { version: 1, migrated: true, groups: [{ ...SHIP, memberIds: [A, B, C] }] };
     for (const now of ['{"version":1,', null]) {
