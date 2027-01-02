@@ -44,7 +44,8 @@ const running = new Set<Promise<void>>();
 
 /**
  * Resolves once no persister has a write running, including writes scheduled
- * while waiting. A test awaits it before removing the folder its stores write
+ * while waiting. Quitting awaits it (factoryHost.ts dispose), so a change made
+ * just before is not lost. A test awaits it before removing the folder its stores write
  * to: a fire-and-forget save that is still on its way would otherwise land in
  * (or fail on) a folder being deleted.
  */
