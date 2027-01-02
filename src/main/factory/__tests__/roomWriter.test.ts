@@ -284,6 +284,9 @@ describe('thread summaries', () => {
     expect(w.summary('ws1', 'task:t1').unread).toBe(1);
     expect(w.markRead('ws1', 'task:t1', 1)).toBe(false);
     expect(writer().summary('ws1', 'task:t1').unread).toBe(1);
+    // What a bot found nothing in is no news.
+    w.append({ workspaceId: 'ws1', threadId: 'task:t1', kind: 'status', actor: SYS, title: 'd', notice: { code: 'page.nothing', args: { routine: 'Notices' } } });
+    expect(w.summary('ws1', 'task:t1').unread).toBe(1);
     // A thread position never moves another.
     expect(w.summary('ws1', 'general').unread).toBeNull();
   });

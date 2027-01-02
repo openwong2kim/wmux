@@ -166,6 +166,19 @@ describe('connected folders', () => {
     expect(await ask('Read', { file_path: path.join(docs, 'a.md') })).toMatchObject({ permissionDecision: 'deny' });
   });
 
+  it('in a turn that a changed page started: no tool of the engine but the web search, whatever the bot has', async () => {
+    running = wake({ kind: 'routine', routineId: 'r-1', dueAt: 1, page: true });
+    const o = await botOptions({ exec: true, repoRoot: path.join(docs, 'app'), connected: () => list });
+    // The gate stands ahead of each tool's own check.
+    const pre = (o.hooks as { PreToolUse: Array<{ hooks: Hook[] }> }).PreToolUse[0].hooks[0];
+    for (const [tool, input] of [['Read', { file_path: path.join(docs, 'a.md') }], ['Glob', { pattern: '*', path: docs }], ['Write', { file_path: path.join(work, 'n.md'), content: 'x' }], ['Bash', { command: 'ls' }]] as const) {
+      expect(decision(await pre({ tool_name: tool, tool_input: input })), tool).toMatchObject({ permissionDecision: 'deny' });
+      expect(await canUse(o)(tool, input), tool).toMatchObject({ behavior: 'deny', message: expect.stringContaining('a changed page started this turn') });
+    }
+    const search = await canUse(o)('WebSearch', { query: 'x' });
+    expect(JSON.stringify(search)).not.toContain('a changed page started this turn');
+  });
+
   it('in a turn that new files started: Read and Grep in their folder only, Glob in every connected one, and no other tool', async () => {
     const other = path.join(path.dirname(docs), 'other');
     fs.mkdirSync(other);

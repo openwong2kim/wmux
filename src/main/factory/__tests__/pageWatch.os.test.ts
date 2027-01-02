@@ -243,6 +243,7 @@ describe('PageWatch', () => {
     const said: string[] = [];
     const paused: string[] = [];
     const asked: Array<{ url: string; at: number; mayFollow: (u: string) => boolean }> = [];
+    const given = new Set<number>();
     const make = () => {
       const w = new PageWatch({
         dir, routines: () => rows, allowed: () => state.allowed, pause: (id) => { paused.push(id); rows[0].active = false; },
@@ -252,14 +253,19 @@ describe('PageWatch', () => {
           return true;
         },
         wakes: () => ({ enqueue: () => null, list: () => wakes }) as never,
-        unparsed: () => new Set(), posted: () => false,
-        tell: (_id, what) => said.push(what.kind === 'unreadable' ? what.why : what.kind),
+        unparsed: () => new Set(),
+        // A turn that had the words and ended told its owner (pageRoutine.os.test.ts has the others).
+        posted: (_id, dueAts) => wakes.some((x) => x.state === 'done' && given.has((x.reason as { dueAt: number }).dueAt) && dueAts.includes((x.reason as { dueAt: number }).dueAt)),
+        // The first look has tests of its own (pageRoutine.os.test.ts).
+        tell: (_id, what) => { if (what.kind !== 'first') said.push(what.kind === 'unreadable' ? what.why : what.kind); },
         secret: (url) => url.includes('hunter2'),
         fetch: (async (url: string, d: { mayFollow: (u: string) => boolean }) => { asked.push({ url, at: clock, mayFollow: d.mayFollow }); return state.page; }) as never,
         now: () => clock, ...over,
       });
       // Rounds are run by hand here, so its own timer never starts.
       all.push(w);
+      const words = w.forWake.bind(w);
+      w.forWake = (id, dueAt) => { const told = words(id, dueAt); if (told.ok) given.add(dueAt); return told; };
       return w;
     };
     const w = make();
@@ -370,13 +376,13 @@ describe('PageWatch', () => {
     expect([empty.said, empty.w.view(ID)?.lines]).toEqual([['scripts'], undefined]);
   });
 
-  it('a part tells what it said before and says now; a word tells its line', async () => {
+  it('a part tells what differs and says now; a word tells its line', async () => {
     const part = rig({ ...whole, part: 'Deadline' });
     part.state.page = page('Deadline\nJan 5');
     await part.w.look();
     expect(part.w.view(ID)?.part).toEqual(['Deadline', 'Jan 5']);
     await part.turn('Deadline\nJan 9');
-    expect(await part.end()).toMatchObject({ fresh: ['Jan 9'], before: ['Deadline', 'Jan 5'], now: ['Deadline', 'Jan 9'] });
+    expect(await part.end()).toMatchObject({ fresh: ['Jan 9'], differs: ['\u2212 Jan 5', '+ Jan 9'], now: ['Deadline', 'Jan 9'] });
     another();
     const word = rig({ ...whole, word: 'in stock' });
     await word.w.look();
@@ -476,7 +482,7 @@ describe('PageWatch', () => {
     }
     expect(part.wakes).toHaveLength(5);
     for (let i = 0; i < 24; i++) await part.after(HOUR);
-    expect(await part.end()).toMatchObject({ fresh: ['Jan 7', 'Jan 8', 'Jan 9'], before: ['Deadline', 'Jan 6'], now: ['Deadline', 'Jan 9'] });
+    expect(await part.end()).toMatchObject({ fresh: ['Jan 7', 'Jan 8', 'Jan 9'], differs: ['\u2212 Jan 6', '+ Jan 9'], now: ['Deadline', 'Jan 9'] });
   });
 
   const MENU = [...'abcdef'].map((c) => `Menu ${c}`).join('\n');
@@ -537,7 +543,7 @@ describe('PageWatch', () => {
     expect(r.w.view(ID)?.part).toEqual(['Prices', 'Seats left: 12', 'Budget $90']);
     await r.after(HOUR);
     await r.after(PAGE_WATCH.CONFIRM_MS);
-    expect(await r.end()).toMatchObject({ fresh: ['Seats left: 8'], before: ['Prices', 'Seats left: 12', 'Budget $90'] });
+    expect(await r.end()).toMatchObject({ fresh: ['Seats left: 8'], differs: ['\u2212 Seats left: 12', '+ Seats left: 8'] });
   });
 
   it('a redirect is a request too: it waits its minute and is then followed, and one without an end is said', async () => {
@@ -595,7 +601,9 @@ describe('PageWatch', () => {
     for (let i = 0; i < PAGE_WATCH.WAKES_A_DAY; i++) {
       await r.after(HOUR);
       await r.turn(`A\nB\nNews ${'abcdef'[i]}`);
-      await r.end(i < PAGE_WATCH.WAKES_A_DAY - 1 ? 'done' : 'interrupted');
+      const last = i === PAGE_WATCH.WAKES_A_DAY - 1;
+      if (!last) told.push((r.wakes.at(-1)!.reason as { dueAt: number }).dueAt);
+      await r.end(last ? 'interrupted' : 'done');
     }
     expect(r.wakes).toHaveLength(PAGE_WATCH.WAKES_A_DAY);
     await r.after(PAGE_WATCH.AGAIN_MS);
@@ -1048,7 +1056,7 @@ describe('PageWatch', () => {
   });
 
   it('a watch that cannot go on is said after three rounds, once: what is kept cannot be written, or what it asks fails', async () => {
-    const stuck = (r: ReturnType<typeof rig>) => [r.said, (r.w.view(ID) as { stuck?: true }).stuck];
+    const stuck = (r: ReturnType<typeof rig>) => [r.said, (r.w.view(ID) as { stuck?: string }).stuck ? true : undefined];
     const r = rig();
     const full = vi.spyOn(fsp, 'mkdir').mockRejectedValue(new Error('no space left'));
     try {
@@ -1081,7 +1089,7 @@ describe('PageWatch', () => {
       await r.w.look();
       await r.turn('A\nB\nNews');
       for (let i = 0; i < 30; i++) await r.after(MIN);
-      expect([r.said, r.w.view(ID)?.stuck]).toEqual([['stuck'], true]);
+      expect([r.said, r.w.view(ID)?.stuck !== undefined]).toEqual([['stuck'], true]);
       another();
     }
     const late = rig();
@@ -1093,18 +1101,108 @@ describe('PageWatch', () => {
     expect([late.said, late.wakes.length, late.w.view(ID)?.stuck]).toEqual([[], 1, undefined]);
   });
 
+  it('a card that is written although telling it throws has one key, also after a quit, and is not written for each round', async () => {
+    const keys: string[] = [];
+    let throws = 4;
+    const tell: PageWatchDeps['tell'] = (_id, what) => { keys.push(`${what.kind}:${what.at}`); if (throws-- > 0) throw new Error('after the card'); };
+    const r = rig({ ...whole, part: 'P' }, { tell });
+    r.state.page = down('missing');
+    await r.w.look();
+    await r.after(MIN);
+    // The third round is another wmux on the same folder.
+    const again = r.make();
+    for (let i = 0; i < 5; i++) await r.after(MIN, again);
+    expect(keys.filter((k) => k.startsWith('unreadable'))).toHaveLength(5);
+    expect(new Set(keys.filter((k) => k.startsWith('unreadable'))).size).toBe(1);
+  });
+
+  it('what is kept and cannot be read, and that a page began anew, are said also when the first try fails', async () => {
+    const first = rig();
+    await first.w.look();
+    for (const [text, want] of [[JSON.stringify({ version: 2 }), 'newer'], ['{"version":1,"rule":', 'anew']] as const) {
+      fs.writeFileSync(file(), text);
+      fs.rmSync(`${file()}.bak`, { force: true });
+      const said: string[] = [];
+      let fails = 1;
+      const r = rig(whole, { tell: (_id, what) => {
+        if (what.kind === 'first') return;
+        if (fails-- > 0) throw new Error('no room yet');
+        said.push(what.kind === 'unreadable' ? what.why : what.kind);
+      } });
+      for (let i = 0; i < 8; i++) await r.after(MIN);
+      expect(said).toEqual([want]);
+    }
+  });
+
+  it('a bot that cannot run now is no refusal: nothing is counted or put off, and its change goes out when it can', async () => {
+    let runs = false;
+    const r = rig(whole, { mayRun: () => runs } as Partial<PageWatchDeps>);
+    r.state.fires = false;
+    await r.w.look();
+    await r.turn('A\nB\nNews');
+    for (let i = 0; i < 60; i++) await r.after(2 * MIN);
+    expect([r.said, r.w.view(ID)?.stuck, r.w.view(ID)?.waiting, (JSON.parse(fs.readFileSync(file(), 'utf8')) as { woke: number[] }).woke]).toEqual([[], undefined, true, []]);
+    runs = true;
+    r.state.fires = true;
+    await r.after(MIN);
+    expect(r.wakes).toHaveLength(1);
+  });
+
+  it('a round that only waits for the site is no better one: what fails after each request is said', async () => {
+    const r = rig(whole, { secret: (url) => { if (url.endsWith('/next')) throw new Error('locked'); return false; } });
+    (r.w as unknown as { deps: PageWatchDeps }).deps.fetch = (async (_url: string, d: { mayFollow: (u: string) => boolean }) => { d.mayFollow('https://example.com/next'); return r.state.page; }) as never;
+    for (let i = 0; i < 12; i++) await r.after(PAGE_WATCH.TICK_MS);
+    expect([r.said, r.w.view(ID)?.stuck !== undefined]).toEqual([['stuck'], true]);
+  });
+
+  it('what is kept of a routine deleted just before a quit is swept after it, also with no routine left', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const first = rig();
+      await first.w.look();
+      expect(fs.existsSync(file())).toBe(true);
+      let up = false;
+      const r = rig(whole, { routines: () => [], ready: () => up });
+      r.w.start();
+      await vi.advanceTimersByTimeAsync(PAGE_WATCH.START_MS);
+      up = true;
+      for (const until = Date.now() + 4_000; Date.now() < until && fs.existsSync(file());) { await vi.advanceTimersByTimeAsync(PAGE_WATCH.TICK_MS); await new Promise((d) => setImmediate(d)); }
+      expect(fs.existsSync(file())).toBe(false);
+      r.w.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says what it is that goes wrong: the disk, the queue, or the cards', async () => {
+    const why = async (r: ReturnType<typeof rig>, page?: string): Promise<unknown> => {
+      await r.w.look();
+      if (page) await r.turn(page);
+      for (let i = 0; i < 40; i++) await r.after(2 * MIN);
+      return r.w.view(ID)?.stuck;
+    };
+    const at = (name: string): { dir: string } => ({ dir: path.join(dir, name) });
+    const full = rig(whole, at('a'));
+    full.state.fires = false;
+    expect(await why(full, 'A\nB\nNews')).toBe('queue');
+    const cards = rig(whole, { ...at('b'), tell: () => { throw new Error('the room\'s cards cannot be read'); } });
+    expect(await why(cards)).toBe('cards');
+    fs.writeFileSync(path.join(dir, 'c'), 'no folder');
+    expect(await why(rig(whole, at('c')))).toBe('save');
+  });
+
   it('rounds that follow each other at once are a moment, not three rounds', async () => {
     const r = rig(whole, { secret: () => { throw new Error('locked'); } });
     for (let i = 0; i < 6; i++) await r.w.look();
     expect([r.said, r.w.view(ID)?.stuck]).toEqual([[], undefined]);
     await r.after(MIN);
-    expect([r.said, r.w.view(ID)?.stuck]).toEqual([['stuck'], true]);
+    expect([r.said, r.w.view(ID)?.stuck !== undefined]).toEqual([['stuck'], true]);
   });
 
   it('what could not be said is said the next time', async () => {
     const said: string[] = [];
     let up = false;
-    const tell: PageWatchDeps['tell'] = (_id, what) => { if (!up) throw new Error('no room'); said.push(what.kind); };
+    const tell: PageWatchDeps['tell'] = (_id, what) => { if (what.kind === 'first') return; if (!up) throw new Error('no room'); said.push(what.kind); };
     const r = rig(whole, { tell });
     r.state.page = down('status');
     await r.w.look();
@@ -1342,6 +1440,7 @@ describe('PageWatch', () => {
     await r.w.look();
     await r.turn('A\nB\nFirst');
     const first = (r.wakes[0].reason as { dueAt: number }).dueAt;
+    posts.push(first);
     await r.end();
     await r.turn('A\nB\nFirst\nSecond');
     const second = (r.wakes[1].reason as { dueAt: number }).dueAt;

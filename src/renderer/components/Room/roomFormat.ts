@@ -1,5 +1,6 @@
 // Pure display helpers for rooms and bot chats: labels, times and the one
 // state word a card may colour.
+import { PAGE_CARD_WORDS, PAGE_FIRSTS, PAGE_STUCK, PAGE_TROUBLES, PAGE_UNTOLD } from '../../../shared/botRoutine';
 import { BOT_ROLES, botTemplate, type BotRole, type BotTemplate } from '../../../shared/bot';
 import type { Party } from '../../../shared/handoff';
 import type { CardKind, RoomCard, ThreadId, ThreadSummary } from '../../../shared/room';
@@ -118,6 +119,12 @@ function routineScheduleLine(line: string, t: T): string | null {
   const once = /^once on (\d{4})-(\d\d)-(\d\d) at (\d\d):(\d\d)$/.exec(m[1]);
   const monthly = /^monthly on (?:the last day|day (\d+)(?: \(or the last day\))?) at (\d\d:\d\d)$/.exec(m[1]);
   const files = /^when new (?:([a-z0-9]{1,12}(?:, [a-z0-9]{1,12})*) )?files come into (.+)$/.exec(m[1]);
+  const page = /^when (?:something new is on|(the part from|) ?("(?:[^"\\]|\\.)*") (on changes on|comes on|is gone from)) (\S+), looked at (every \d+ (?:min|h))$/.exec(m[1]);
+  if (page) {
+    const words = page[2] ? String(JSON.parse(page[2])) : '';
+    const key = !page[2] ? 'page' : page[1] ? 'pagePart' : page[3] === 'comes on' ? 'pageWord' : 'pageGone';
+    return `${t(`schedules.routines.${key}`, { page: page[4], words })} · ${routineScheduleLine(page[5], t)}${m[2] ? ` · ${t('room.routine.card.quiet', { from: m[2], to: m[3] })}` : ''}`;
+  }
   const said = files ? t(files[1] ? 'schedules.routines.filesOf' : 'schedules.routines.files', { folder: files[2], endings: files[1] ?? '' })
     : monthly ? describeMonthly(Number(monthly[1] ?? 31), monthly[2])
     : every ? t(every[2] === 'h' ? 'schedules.routines.everyHours' : 'schedules.routines.everyMinutes', { count: Number(every[1]) })
@@ -146,7 +153,9 @@ export function routineCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>,
     if (key === 'moved' && ROUTINE_MOVED[line]) return t(`room.routine.card.moved.${ROUTINE_MOVED[line]}`);
     const stop = key === 'paused' && i === 0 ? ROUTINE_FILES_STOPS.find(([start]) => line.startsWith(start)) : undefined;
     if (stop) return t(`schedules.routines.paused.files.${stop[1]}`);
+    if (key === 'paused' && i === 0 && line.startsWith('The bot may not use the web any more')) return t('schedules.routines.paused.web');
     if (i > 0 && line.startsWith(ROUTINE_FILES_MAY)) return t('schedules.newFiles.may');
+    if (i > 0 && line.startsWith('wmux opens the page by itself, ')) return t('schedules.routines.pageMay');
     const apps = i > 0 ? /^Reads: (.+)$/.exec(line) : null;
     if (apps) return t('room.routine.card.reads', { apps: apps[1] });
     return (i === 0 ? routineScheduleLine(line, t) : null) ?? line;
@@ -257,6 +266,7 @@ const NOTICE_CODES: ReadonlyMap<string, boolean> = new Map([
   ['budget.exhausted', true], ['budget.held', true], ['bot.usageLimit', false], ['workers.full', true], ['workers.off', true], ['key.ask', true], ['start.ask', true], ['message.ask', true], ['resume.ask', true], ['files.ask', true],
   ['task.done', false], ['task.reported', false], ['task.failed', false], ['task.cancelled', false],
   ['task.apart', false], ['task.apartEmpty', false], ['task.apartWaiting', false], ['task.apartUnknown', false], ['wake.apart', false], ['routine.workersDropped', false],
+  ['page.first', false], ['page.unreadable', false], ['page.busy', true], ['page.busyAll', true], ['page.anew', true], ['page.stuck', false], ['page.untold', false], ['page.nothing', false], ['page.added', false],
   ['task.stoppedByOwner', false], ['task.inputRequired', false], ['task.keptFolderCleaned', true],
   ['verify.passed', false], ['verify.killed', false], ['verify.failed', false], ['verify.skipped', false],
   ['verify.busy', true], ['verify.refused', false],
@@ -458,6 +468,22 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
     const why = args.why === 'sign_in' ? 'room.notice.app.routineFailed.signIn' : `room.notice.app.notAnswered.${args.why}`;
     return { title: t('room.notice.app.routineFailed', vars), body: APP_NOT_ANSWERED.includes(String(args.why)) ? t(why, vars) : (card.body ?? '') };
   }
+  // A watched page (main/factory/pageCards.ts); a reason this build does not
+  // know stays as written.
+  if (notice.code === 'page.unreadable') {
+    return { title: t('room.notice.page.unreadable', vars), body: (PAGE_TROUBLES as readonly string[]).includes(String(args.why)) ? t(`room.notice.page.why.${args.why}`) : (card.body ?? '') };
+  }
+  if (notice.code === 'page.stuck' && (PAGE_STUCK as readonly string[]).includes(String(args.why))) {
+    return { title: t('room.notice.page.stuck', vars), body: t(`room.notice.page.stuck.${args.why}`) };
+  }
+  if (notice.code === 'page.untold' && (PAGE_UNTOLD as readonly string[]).includes(String(args.why))) {
+    const lines = (card.body ?? '').indexOf('\n\n');
+    return { title: t('room.notice.page.untold', vars), body: `${t(`room.notice.page.untold.${args.why}`)} ${Number(args.more) > 0 ? t('room.notice.page.untold.changedMore', { count: Number(args.more) }) : t('room.notice.page.untold.changed')}${lines < 0 ? '' : (card.body ?? '').slice(lines)}` };
+  }
+  if (notice.code === 'page.first' && (PAGE_FIRSTS as readonly string[]).includes(String(args.what))) {
+    const lines = (card.body ?? '').indexOf('\n\n');
+    return { title: t('room.notice.page.first', vars), body: `${t(`room.notice.page.first.${args.what}`, vars)}${args.cut === 1 ? ` ${t('room.notice.page.first.cut')}` : ''}${lines < 0 ? '' : (card.body ?? '').slice(lines)}` };
+  }
   // A hop says what it carried: one template per kind, forwarded by wmux
   // for a coordinator's relay.
   if (notice.code === 'handoff.sent') {
@@ -500,6 +526,13 @@ const NOTICE_LINES: ReadonlyMap<string, readonly string[]> = new Map([
   ['wake.apart', ['bot']], ['routine.workersDropped', ['bot']],
   ['budget.turns', ['bot', 'time']], ['budget.hours', ['bot', 'time']], ['budget.heldAt', ['bot', 'time']], ['budget.heldManual', ['bot']],
   ['app.declinedKept', ['app']], ['turn.unsettled', []],
+  ['page.first.lines', ['routine', 'count']], ['page.first.part', ['routine']],
+  ['page.first.comes', ['routine', 'word']], ['page.first.comesThere', ['routine', 'word']],
+  ['page.first.goes', ['routine', 'word']], ['page.first.goesMissing', ['routine', 'word']],
+  ['page.unreadable', ['routine', 'reason']],
+  ['page.busy', ['routine']], ['page.busyAll', ['bot']], ['page.anew', ['routine']], ['page.nothing', ['routine']], ['page.added', ['line']],
+  ['page.stuck.save', ['routine']], ['page.stuck.queue', ['routine']], ['page.stuck.cards', ['routine']], ['page.stuck.other', ['routine']],
+  ['page.untold.stopped', ['routine']], ['page.untold.silent', ['routine']],
   ['wake.refused.routineBotWritten', []], ['wake.refused.routineOutsideDm', []], ['wake.refused.routineCleanUnknown', []],
   ['wake.refused.routineTainted', []], ['wake.refused.roomDirtyPaused', []], ['wake.refused.notOwnerMessage', []],
   ['wake.refused.outsideDm', []], ['wake.refused.notAttended', []], ['wake.refused.roomUnreadable', []], ['wake.refused.roomDirty', []],
@@ -514,9 +547,20 @@ function noticeLineKey(code: string, args: Readonly<Record<string, string | numb
       return args.limit === 'turns_hour' || args.limit === 'turns_day' ? 'budget.turns' : args.limit === 'worker_hours_day' ? 'budget.hours' : '';
     case 'budget.held': return timed ? 'budget.heldAt' : 'budget.heldManual';
     case 'wake.refused': return `wake.refused.${args.refusal}`;
+    case 'page.first': return `page.first.${args.what}`;
+    case 'page.stuck': case 'page.untold': return `${code}.${args.why}`;
     case 'task.inputRequired': return args.why === 'launchFailed' ? 'task.notLaunched' : INPUT_REQUIRED_WHY.has(String(args.why)) ? 'task.asks' : '';
     default: return code;
   }
+}
+
+/** Why a page cannot be read, as the end of a sentence: the first one of what
+ *  its card says. What to do about it is behind Details. */
+function pageReason(code: string, why: unknown, t: T): { reason?: string } {
+  if (code !== 'page.unreadable' || !(PAGE_TROUBLES as readonly unknown[]).includes(why)) return {};
+  const said = t(`room.notice.page.why.${String(why)}`);
+  const first = /^.*?(?:。|\.(?=\s|$))/.exec(said)?.[0] ?? said;
+  return { reason: first.charAt(0).toLowerCase() + first.slice(1) };
 }
 
 /** A notice as the one plain sentence a chat shows (DESIGN.md › Bots ›
@@ -526,7 +570,7 @@ export function noticeLine(card: Pick<RoomCard, 'actor' | 'notice'>, t: T, now: 
   if (!notice) return null;
   const args = notice.args ?? {};
   const key = noticeLineKey(notice.code, args);
-  const vars: Record<string, string | number> = { ...args, ...(typeof args.until === 'number' ? { time: formatNoticeTime(args.until, now) } : {}) };
+  const vars: Record<string, string | number> = { ...args, ...(typeof args.until === 'number' ? { time: formatNoticeTime(args.until, now) } : {}), ...pageReason(notice.code, args.why, t) };
   // A card written before it named its subject keeps its title.
   return NOTICE_LINES.get(key)?.every((name) => vars[name] !== undefined) ? t(`botsPage.notice.${key}`, vars) : null;
 }
@@ -563,6 +607,7 @@ export function skillCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t
 const MEMORY_CARD_KEYS: ReadonlyMap<string, string> = new Map([
   ...Object.entries(MEMORY_CARD_WORDS).map(([key, line]): [string, string] => [line, `room.approval.memory.${key}`]),
   ['Save this routine?', 'room.approval.why.routineTitle'],
+  ...Object.entries(PAGE_CARD_WORDS).map(([key, line]): [string, string] => [line, `room.approval.page.${key}`]),
 ]);
 
 /** Why main asks, on a card the owner's own message led to
@@ -588,7 +633,8 @@ function askedLine(line: string, t: T, own = false): string {
 /** wmux's own line on such a card in the app's language, or null. What Approve
  *  does and who reads the entry are two sentences of one line. */
 function savingLine(line: string, t: T): string | null {
-  if (line === SKILL_CARD_LINES.signedIn || line === SKILL_CARD_LINES.yourAsk || line === SKILL_CARD_LINES.ownerAsked) return t(SKILL_CARD_LINE_KEYS.get(line) ?? '');
+  if (line === SKILL_CARD_LINES.signedIn || line === SKILL_CARD_LINES.yourAsk || line === SKILL_CARD_LINES.ownerAsked || line === SKILL_CARD_LINES.address || line === SKILL_CARD_LINES.addressPasted || line === SKILL_CARD_LINES.message) return t(SKILL_CARD_LINE_KEYS.get(line) ?? '');
+  if (line.startsWith('wmux opens the page by itself, ')) return t('schedules.routines.pageMay');
   const cut = line.startsWith('Approve to ') ? line.indexOf('. ') + 1 : 0;
   const keys = (cut > 0 ? [line.slice(0, cut), line.slice(cut + 1)] : [line]).map((s) => MEMORY_CARD_KEYS.get(s));
   return keys.every((k) => k !== undefined) ? keys.map((k) => t(k as string)).join(' ') : null;

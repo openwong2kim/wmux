@@ -5475,6 +5475,15 @@ worded (the values listed); a value not listed means the English `title`.
 | `task.apartUnknown` | — | `This bot was not told of some of its work: wmux could not check whether it used a signed-in connection. Look at its workers.` | — |
 | `wake.apart` | `bot` string | `{bot} was not sent this: its conversation may hold signed-in data, and it goes to the web by itself. Start a new conversation with it.` | The body, when there is one, is what it was not told. |
 | `routine.workersDropped` | `bot` string | `{bot} did not start the workers that were waiting for a free slot: their routine was paused or removed.` | — |
+| `page.first` | `routine` string, `what` string, `count` number, `word` string, `cut` number | `The page is watched: {routine}` | The first look at a page a routine watches. `what`: `lines`, `part`, `comes`, `comesThere`, `goes` or `goesMissing`; `cut` is 1 when only its first part is read. Some of its lines follow in `body`, fenced: they are the page's own words. |
+| `page.unreadable` | `routine` string, `why` string | `The page cannot be read: {routine}` | `why` in words in `body`: `elsewhere`, `redirects`, `sign_in`, `missing`, `status`, `not_text`, `timeout`, `private`, `unreachable`, `scripts`, `no_part`, `replaced`, `long`, `address`, `kept` or `newer`. Said once, until it could be read again. |
+| `page.busy` | `routine` string | `The page changes often: {routine}` | It woke the bot often enough for that day; what else is new is told with the next wake. |
+| `page.busyAll` | `bot` string | `The pages of {bot} change often` | The same for all pages of a bot together. |
+| `page.anew` | `routine` string | `The page is watched from now on: {routine}` | What was remembered of it was lost. |
+| `page.stuck` | `routine` string, `why` string | `The page is not watched now: {routine}` | `why` in words in `body`, several times in a row: `save` (what was found could not be saved), `queue` (the bot's queue did not take it), `cards` (the room's cards could not be read or written) or `other`. |
+| `page.nothing` | `routine` string | `Nothing for you: {routine}` | The bot looked at a change of the page and found nothing for the owner; its one line is the `body`, fenced. Quiet: it is not counted in `unread` and never pushed. Fold consecutive ones of a thread into one line ("looked at 3 changes, nothing for you"). |
+| `page.added` | `routine` string, `line` string | `The bot added: {routine}` | Words the bot ended a page's run with, under its report; whole in `body`, fenced, and their start in `line`. Quiet like `page.nothing`. |
+| `page.untold` | `routine` string, `why` string, `more` number | `Not told by the bot: {routine}` | A change of the page the bot did not tell. `why`: `stopped` (the owner stopped its turn) or `silent` (it said nothing, twice). `more`: lines that did not fit, or 0. The address and the lines that changed follow in `body`, fenced: they are the page's own words. |
 | `task.failed` | `title` string | `Task failed: {title}` | — |
 | `task.cancelled` | `title` string | `Task cancelled: {title}` | — |
 | `task.stoppedByOwner` | `title` string | `Task cancelled · stopped by owner: {title}` | — |

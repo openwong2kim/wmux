@@ -13,8 +13,9 @@ import { METHOD_CAPABILITY, isAlwaysEnforcedMethod, type RequiredCapability } fr
 import { isLocalExternalWireContext } from '../mcp/rpcProvenance';
 import { noteCommanderTokenUse, resolveCommanderToken } from '../deck/commanderTrust';
 import { COMMANDER_TEARDOWN_DENY } from '../../shared/commanderSurface';
-import { FILES_SAFE_RPC, FILES_TURN_SURFACE_REFUSAL, GUEST_SAFE_RPC, GUEST_TURN_SURFACE_REFUSAL, LOOK_SAFE_RPC, LOOK_TURN_SURFACE_REFUSAL, botSurfaceRefusal, type BotRefusal } from '../../shared/botSurface';
-import { filesTurn, guestGateProvenance, lookGate } from '../factory/wakeTaint';
+import { FILES_SAFE_RPC, FILES_TURN_SURFACE_REFUSAL, GUEST_SAFE_RPC, GUEST_TURN_SURFACE_REFUSAL, LOOK_SAFE_RPC, LOOK_TURN_SURFACE_REFUSAL, PAGE_CHAT_RPC, PAGE_SAFE_RPC, PAGE_TURN_SURFACE_REFUSAL, botSurfaceRefusal, type BotRefusal } from '../../shared/botSurface';
+import { filesTurn, guestGateProvenance, lookGate, pageTurn } from '../factory/wakeTaint';
+import { noteChatRead } from '../factory/webAddresses';
 import type { EnforcementMode } from '../mcp/enforcementMode';
 import type { ApprovalQueue } from '../mcp/ApprovalQueue';
 import {
@@ -500,6 +501,16 @@ export class RpcRouter {
             error: `method ${request.method}: ${FILES_TURN_SURFACE_REFUSAL}`,
           };
         }
+        // One that a changed page started, or that comes from such a run.
+        if (!PAGE_SAFE_RPC.has(request.method) && pageTurn(binding.bot.botId)) {
+          this.notifyBotRefused({ at: Date.now(), bot: { ...binding.bot }, method: request.method, reason: 'page' });
+          return {
+            id: request.id,
+            ok: false,
+            error: `method ${request.method}: ${PAGE_TURN_SURFACE_REFUSAL}`,
+          };
+        }
+        if (PAGE_CHAT_RPC.has(request.method) && pageTurn(binding.bot.botId)) noteChatRead(binding.bot.botId);
       }
       if (COMMANDER_TEARDOWN_DENY.has(request.method)) {
         return {

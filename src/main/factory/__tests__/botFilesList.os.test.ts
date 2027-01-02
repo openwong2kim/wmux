@@ -90,7 +90,7 @@ describe('the list', () => {
     const run = (wakeId: string) => ({ routineRun: { routineId: 'r1', wakeId, title: 'Morning report' } });
     const rows = cardRows([
       card('a', 1, { ...run('w1'), body: 'starting' }), card('b', 2, { ...run('w1'), body: 'all quiet' }), card('q', 3, { ...run('w1'), kind: 'question', body: 'may I?' }),
-      card('c', 4, { ...run('w2'), body: 'two mails' }), card('d', 5, { body: 'a chat answer' }), card('e', 6, { ...run('w3'), kind: 'report' }),
+      card('c', 4, { ...run('w2'), body: 'two mails' }), card('d', 5, { body: 'a chat answer' }), card('n', 5, { ...run('w4'), actor: { kind: 'system' }, refs: { botId: BOT }, notice: { code: 'page.nothing' } }), card('e', 6, { ...run('w3'), kind: 'report' }),
     ]);
     expect(rows.map((r) => [r.file.name, r.ref])).toEqual([
       ['Morning report', { kind: 'report', workspaceId: 'ws', cardId: 'b' }], ['Morning report', { kind: 'report', workspaceId: 'ws', cardId: 'c' }], ['Morning report', { kind: 'report', workspaceId: 'ws', cardId: 'e' }]]);

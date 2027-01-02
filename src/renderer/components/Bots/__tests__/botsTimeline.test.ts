@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { setLocale } from '../../../i18n';
 import type { RoomCard } from '../../../../shared/room';
 import type { RoomEntry } from '../botsModel';
-import { LIVE_ARRIVAL_MS, RUN_WINDOW_MS, SEPARATOR_GAP_MS, buildTimeline, clockTime, elapsed, fullTime, liveNewAfter, mainEvent, separatorLabel, splitThreads, threadCards, unreadCount } from '../botsTimeline';
+import { arrivals, LIVE_ARRIVAL_MS, RUN_WINDOW_MS, SEPARATOR_GAP_MS, buildTimeline, clockTime, elapsed, fullTime, liveNewAfter, mainEvent, nothingLine, separatorLabel, splitThreads, threadCards, unreadCount } from '../botsTimeline';
 
 let seq = 0;
 function card(p: Partial<RoomCard> = {}): RoomCard {
@@ -101,6 +101,48 @@ describe('buildTimeline', () => {
   });
 });
 
+describe('what a bot found nothing in', () => {
+  const nothing = (at: number, routine = 'Notices') => card({ at, kind: 'status', threadId: 'dm:b1', actor: { kind: 'system' }, notice: { code: 'page.nothing', args: { routine } }, refs: { routineId: `r-${routine}`, botId: 'b1' } });
+  const notice = (at: number) => card({ at, kind: 'status', threadId: 'dm:b1', actor: { kind: 'system' }, notice: { code: 'page.busy', args: { routine: 'Notices' } } });
+
+  it('folds into the newest, over hours and days; a message or another notice between them parts them', () => {
+    const [a, b, c] = [nothing(T0), nothing(T0 + 3 * SEPARATOR_GAP_MS), nothing(T0 + 30 * SEPARATOR_GAP_MS)];
+    const items = buildTimeline(entries([a, b, c]), { waits: never });
+    expect(items.map((i) => i.kind)).toEqual(['day', 'system']);
+    expect(items[0].kind === 'day' && items[0].at).toBe(c.at);
+    expect(items[1].kind === 'system' && items[1].cards).toEqual([a, b, c]);
+    const said = card({ at: T0 + 1, threadId: 'dm:b1' });
+    expect(buildTimeline(entries([a, said, b]), { waits: never }).filter((i) => i.kind === 'system')).toHaveLength(2);
+  });
+
+  it('is not new, does not count as unread, and never speaks for the notices beside it', () => {
+    const a = nothing(T0 + 5);
+    expect(buildTimeline(entries([card({ at: T0 }), a]), { waits: never, newAfter: T0 }).some((i) => i.kind === 'new')).toBe(false);
+    expect(liveNewAfter([a, card({ at: T0 + 20 })], T0, T0 + 10, true, T0 + 30)).toBe(T0 + 20);
+    expect(unreadCount([a], 0)).toBe(0);
+    const busy = notice(T0);
+    expect(mainEvent([busy, a])).toBe(busy);
+    expect(nothingLine([busy, a], t)).toBeNull();
+  });
+
+  it('words the bot added after it fold with it; those under a report stand alone', () => {
+    const added = (at: number) => card({ at, kind: 'status', threadId: 'dm:b1', actor: { kind: 'system' }, notice: { code: 'page.added', args: { routine: 'Notices', line: 'Done.' } }, refs: { routineId: 'r-Notices', botId: 'b1' } });
+    const [a, a2, b, b2] = [nothing(T0), added(T0 + 1), nothing(T0 + 3 * SEPARATOR_GAP_MS), added(T0 + 3 * SEPARATOR_GAP_MS + 1)];
+    const groups = (cards: RoomCard[]) => buildTimeline(entries(cards), { waits: never }).flatMap((i) => (i.kind === 'system' ? [i.cards] : []));
+    expect(groups([a, a2, b, b2])).toEqual([[a, a2, b, b2]]);
+    expect(nothingLine([a, a2, b, b2], t)).toBe('botsPage.chat.nothing.one(Notices|2)');
+    expect(nothingLine([a, a2], t)).toBe('botsPage.notice.page.nothing(Notices)');
+    const report = card({ at: T0 - 5, threadId: 'dm:b1', kind: 'report' });
+    expect(groups([report, a2, b])).toEqual([[a2], [b]]);
+    expect([arrivals([report, a, a2], 0), unreadCount([a2], 0)]).toEqual([1, 0]);
+  });
+
+  it('says how many, and of which routine when it is one', () => {
+    expect(nothingLine([nothing(1), nothing(2), nothing(3)], t)).toBe('botsPage.chat.nothing.one(Notices|3)');
+    expect(nothingLine([nothing(1), nothing(2, 'Prices')], t)).toBe('botsPage.chat.nothing.all(2)');
+  });
+});
+
 describe('splitThreads', () => {
   it('keeps General, each thread\'s root and any waiting card in the main timeline; counts the replies', () => {
     const root = card({ threadId: 'pr:x#1', at: T0 });
@@ -172,6 +214,10 @@ describe('time and counts', () => {
     expect(mainEvent([budget, newest])).toBe(budget);
     expect(mainEvent([asks, budget])).toBe(asks);
     expect(mainEvent([refusal, asks, budget])).toBe(refusal);
+    for (const code of ['page.unreadable', 'page.stuck']) {
+      const page = card({ kind: 'status', notice: { code } });
+      expect(mainEvent([page, newest, budget])).toBe(page);
+    }
   });
 
   it('counts bot messages after the read time as unread, never the owner\'s or system lines', () => {

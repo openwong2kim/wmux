@@ -1240,7 +1240,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   says wmux. A refusal's kind word is red, a budget's yellow, and a refusal's
   short reason stays beside it. Consecutive ones of one thread merge into one
   line: the one that matters most, whole (a refusal, what waits on the owner, a
-  spent limit, else the newest), then "and N more"; a press opens them all. A 1:1
+  spent limit, else the newest), then "and N more"; a press opens them all. A change of a
+  watched page in which the bot found nothing for the owner is the quietest: no
+  "New", no unread, and those that follow each other, hours and days apart, are
+  one line at the newest ("looked at 3 changes, nothing for you"). What the
+  bot writes after its report of such a page is as quiet, a line under it. A 1:1
   holds the notices of its own thread; from before 1:1 threads (and, for a lone
   bot, from the room too) those naming the bot or its task. Those of work the
   conversation started are steps of its work card (Threads), not lines.

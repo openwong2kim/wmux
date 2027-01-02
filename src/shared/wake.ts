@@ -13,8 +13,10 @@ import type { ThreadId } from './room';
  *  the wake that ran it. What such a run starts carries it, so that its
  *  results come back into a conversation of their own too (BotRuntime.ts).
  *  `notes`: what the conversation that started it had done by then
- *  (conversationMarks.ts ConversationNote); the next one goes on with it. */
-export interface RoutineRun { routineId: string; wakeId: string; notes?: RunNote[] }
+ *  (conversationMarks.ts ConversationNote); the next one goes on with it.
+ *  `dueAt`: of a run that a changed page started, its wake's, by which the
+ *  bot's cards tell that this change was told (pageWatch.ts). */
+export interface RoutineRun { routineId: string; wakeId: string; dueAt?: number; notes?: RunNote[] }
 export type RunNote = 'connectedRead' | 'noSearch';
 export const RUN_NOTES: readonly RunNote[] = ['connectedRead', 'noSearch'];
 
@@ -24,7 +26,7 @@ export function sanitizeRoutineRun(raw: unknown): RoutineRun | undefined {
   const r = raw as Partial<RoutineRun> | null | undefined;
   const notes = Array.isArray(r?.notes) ? RUN_NOTES.filter((n) => r.notes?.includes(n)) : [];
   return typeof r?.routineId === 'string' && RUN_ID.test(r.routineId) && typeof r.wakeId === 'string' && RUN_ID.test(r.wakeId)
-    ? { routineId: r.routineId, wakeId: r.wakeId, ...(notes.length > 0 ? { notes } : {}) } : undefined;
+    ? { routineId: r.routineId, wakeId: r.wakeId, ...(Number.isSafeInteger(r.dueAt) ? { dueAt: r.dueAt } : {}), ...(notes.length > 0 ? { notes } : {}) } : undefined;
 }
 
 export type WakeReason =
@@ -57,7 +59,7 @@ export type WakeReason =
   | { kind: 'manual'; by: 'human' }
   /** One firing of the bot's own routine (shared/botRoutine.ts). `dueAt`
    *  is the slot it fired for (a missed slot fires once, at its latest). */
-  | { kind: 'routine'; routineId: string; dueAt: number; files?: true }
+  | { kind: 'routine'; routineId: string; dueAt: number; files?: true; page?: true }
   /** Another bot's room card named this bot in `mentions`
    *  (RoomPostParams). Main routes it as a handoff `to:{kind:'bot', botId}`
    *  so the chain's runId / depth / per-run caps apply; `handoffId` is that
