@@ -189,6 +189,16 @@ describe('the phone wire — work cards and approval actions over a real room', 
     expect((replies.cards as PhoneRoomCardsReply).cards.at(-1)).toMatchObject({ title: 'Settled on 2 Dec', body: 'Settled on 2 Dec, see [the page](https://example.com/a)' });
   });
 
+  it('what the owner approves stands on their phone word for word; a guest gets the label there too', () => {
+    const { writer } = room();
+    const body = 'Saves: see [the rule](wmux:message/c-1)';
+    writer.append({ workspaceId: 'ws-1', threadId: DM, kind: 'approval', actor: { kind: 'bot', workspaceId: 'ws-1', botId: LEAD.id }, title: 'Save a note?', body, refs: { approvalId: 'apr-aaaaaaaa2' } });
+    const p = botsPorts(writer);
+    const cards = { workspaceId: 'ws-1', threadId: DM, limit: 50 };
+    expect((handlePhoneRoomCommand('workspaces.roomCards', cards, p, { owner: true }) as PhoneRoomCardsReply).cards.at(-1)).toMatchObject({ body });
+    expect((handleGuestCards(cards, p, () => true) as PhoneRoomCardsReply).cards.at(-1)).toMatchObject({ body: 'Saves: see the rule' });
+  });
+
   it('a guest\'s read is answered only in a guest workspace, refused while that cannot be told', () => {
     const { writer } = room();
     const p = botsPorts(writer);

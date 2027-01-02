@@ -78,6 +78,15 @@ describe('ROOM_MESSAGE', () => {
     expect(get(room.id)).toMatchObject({ ok: true, conversation: null });
     expect(get(room.id, WS, { soleBot: () => BOT })).toMatchObject({ conversation: { kind: 'bot', id: BOT } });
     expect(get(room.id, WS, { soleBot: () => BOT, generalGroup: () => GROUP })).toMatchObject({ conversation: { kind: 'group', id: GROUP } });
+    // Several bots and no group chat in the room: as in the chats, a message
+    // stands in the 1:1 of the bot that wrote it, or that it was for.
+    const other = 'bot-0000000b';
+    const wrote = say('general', 'by a bot', { kind: 'status', actor: { kind: 'bot', workspaceId: WS, botId: other } });
+    const told = say('general', 'to a bot', { refs: { botId: other } });
+    for (const card of [wrote, told]) {
+      expect(get(card.id)).toMatchObject({ conversation: { kind: 'bot', id: other } });
+      expect(get(card.id, WS, { generalGroup: () => GROUP })).toMatchObject({ conversation: { kind: 'group', id: GROUP } });
+    }
   });
 
   it('shows a message as the chat does now: a value stored as a secret since is masked', () => {
@@ -103,6 +112,12 @@ describe('ROOM_MESSAGE', () => {
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"title":"mine"', '"title:mine'));
     writer = open();
     expect(titles(get(mine.id))).toBe('unreadable');
+    // One written since then was not in the damaged part.
+    clock = Date.now() - 1000;
+    fs.appendFileSync(file, '{"torn\n');
+    writer = open();
+    expect(titles(get(`c-${Date.now().toString(36)}0123456789`))).toBe('gone');
+    expect(titles(get(`c-${(clock - DAY).toString(36)}0123456789`))).toBe('unreadable');
     fs.rmSync(file);
     fs.mkdirSync(file);
     writer = open();
