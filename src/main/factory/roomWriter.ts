@@ -1677,9 +1677,10 @@ export class RoomWriter {
    *  last, beyond the limit; the paging does not count them.
    *
    *  Yields after each slice of SEARCH_SLICE_MS, for the caller to let others
-   *  run, and ends after SEARCH_MAX_MS of its own work: `reached` is then how far back it got,
-   *  and `nextBefore` goes on from there. Where others ran, the hits are made
-   *  again at the end: what the bot reads and what is masked may have changed. */
+   *  run, and ends after SEARCH_MAX_MS of its own work, or SEARCH_WHOLE_MS in
+   *  all: `reached` is then how far back it got, and `nextBefore` goes on from
+   *  there. Where others ran, the hits are made again at the end: what the bot
+   *  reads and what is masked may have changed. */
   *searchFor(botId: string, workspaceId: string, words: readonly SearchWord[], opts: { before?: number; limit?: number; turnThread?: () => ThreadId | null; clock?: () => number } = {}): Generator<void, RoomSearchPage> {
     const clock = opts.clock ?? (() => performance.now());
     const began = clock();

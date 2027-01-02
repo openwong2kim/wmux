@@ -129,7 +129,7 @@ describe('no query holds the main process', () => {
   it('a whole query, and a long message with its words', () => {
     for (const query of [`누구${'에서'.repeat(40)}x`, `누구${'에게서'.repeat(40)}x`, '가'.repeat(200), `${'1'.repeat(199)}원`, '은'.repeat(200), `${'하시'.repeat(99)}x`]) {
       within(5000, () => {
-        for (const text of ['가 '.repeat(4096), '1,'.repeat(4096), query.slice(0, -1).repeat(40)]) for (const w of searchWords(query)) { w.near(text); w.typed(text); }
+        for (const text of ['가 '.repeat(4096), '1,'.repeat(4096), `${'가'.repeat(150)}나`.repeat(50), query.slice(0, -1).repeat(40)]) for (const w of searchWords(query)) { w.near(text); w.typed(text); }
       });
     }
   }, 60_000);
