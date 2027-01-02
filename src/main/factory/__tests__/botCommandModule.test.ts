@@ -286,6 +286,34 @@ describe('the Commands IPC', () => {
     expect(rules.rulesFor(BOT)).toEqual([{ argv: ['lint'] }, { argv: ['test'] }]);
   });
 
+  it('a bot removed while its rule is being saved leaves none behind', async () => {
+    const saved = () => new BotCommandRulesStore(botCommandRulesPath(dir)).rulesFor(BOT);
+    for (const before of [[], [{ argv: ['make'] }]]) {
+      await rules.setRules(BOT, before);
+      await Promise.all([rules.setRules(BOT, (now) => [...now, { argv: ['deploy'] }]), rules.forgetBot(BOT)]);
+      expect([rules.rulesFor(BOT), saved()]).toEqual([[], []]);
+    }
+    // Nothing to forget: nothing is written.
+    vi.mocked(atomicWriteJSON).mockClear();
+    await rules.forgetBot(BOT);
+    expect(atomicWriteJSON).not.toHaveBeenCalled();
+  });
+
+  it('what gives a bot less is saved again by itself until it holds', async () => {
+    const quick = new BotCommandRulesStore(botCommandRulesPath(dir), 5);
+    await quick.setRules(BOT, [{ argv: ['make'] }]);
+    full();
+    full();
+    await expect(quick.setCommandsEnabled(BOT, false)).rejects.toThrow('Commands are off now');
+    await vi.waitFor(() => expect(new BotCommandRulesStore(botCommandRulesPath(dir)).commandsEnabled(BOT)).toBe(false), { timeout: 5_000 });
+    // Saved: no further write; and one that gave more is not tried again.
+    vi.mocked(atomicWriteJSON).mockClear();
+    full();
+    await expect(quick.setCommandsEnabled(BOT, true)).rejects.toThrow('does not hold');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(atomicWriteJSON).toHaveBeenCalledTimes(1);
+  });
+
   it('what gives a bot more is not in force when its save fails, and the owner is told', async () => {
     const h = handlers();
     await rules.setRules(BOT, [{ argv: ['make'] }]);
