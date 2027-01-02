@@ -26,7 +26,7 @@
 // (botsWork.ts).
 //
 // Pure; times are local.
-import { isOwnerOnlyCard, type RoomCard, type ThreadId } from '../../../shared/room';
+import { isNothingNotice, isOwnerOnlyCard, isQuietNotice, type RoomCard, type ThreadId } from '../../../shared/room';
 import { isAppReply } from '../../../shared/connectApp';
 import type { RoomEntry } from './botsModel';
 import type { TaskReport } from './botsReport';
@@ -119,7 +119,9 @@ export function buildTimeline(entries: readonly RoomEntry[], opts: {
   let lastAt = -Infinity;
   let newPlaced = opts.newAfter == null;
   const placed = placeWork(entries, opts);
+  const quiet = foldNothing(placed.entries.map((e) => e.card));
   for (const entry of placed.entries) {
+    if (quiet.get(entry.card.id)?.length === 0) continue;
     const at = placed.at.get(entry.card.id) ?? entryAt(entry);
     const d = dayKey(at);
     if (d !== day || at - lastAt >= SEPARATOR_GAP_MS) {
@@ -130,7 +132,7 @@ export function buildTimeline(entries: readonly RoomEntry[], opts: {
     const folded = opts.work?.get(entry.card.id);
     const fresh = folded
       ? folded.all.some((c) => c.actor.kind !== 'human' && c.at > (opts.newAfter as number))
-      : entry.card.actor.kind !== 'human' && at > (opts.newAfter as number);
+      : entry.card.actor.kind !== 'human' && !isQuietNotice(entry.card) && at > (opts.newAfter as number);
     if (!newPlaced && fresh) {
       newPlaced = true;
       out.push({ kind: 'new', key: 'new' });
@@ -161,11 +163,11 @@ export function buildTimeline(entries: readonly RoomEntry[], opts: {
     if (card.actor.kind === 'system' && card.kind !== 'guest' && !isOwnerOnlyCard(card)) {
       const thread = opts.threads?.get(card.id);
       if (prev?.kind === 'system' && prev.cards[0].threadId === card.threadId && prev.cards[0].workspaceId === card.workspaceId) {
-        prev.cards.push(card);
+        prev.cards.push(...quiet.get(card.id) ?? [card]);
         prev.key = `system:${prev.cards[0].id}`;
         if (thread) prev.thread = thread;
       } else {
-        out.push({ kind: 'system', key: `system:${card.id}`, cards: [card], ...(thread ? { thread } : {}) });
+        out.push({ kind: 'system', key: `system:${card.id}`, cards: quiet.get(card.id) ?? [card], ...(thread ? { thread } : {}) });
       }
       continue;
     }
@@ -180,6 +182,23 @@ export function buildTimeline(entries: readonly RoomEntry[], opts: {
     if (item.continuation && (prev?.kind === 'message' || prev?.kind === 'work')) prev.runEnd = false;
     out.push(item);
   }
+  return out;
+}
+
+/** Changes of a page with nothing for the owner that follow each other in a
+ *  thread, hours and days apart, with what the bot added to each: the newest
+ *  carries them all, the others none. Pure. */
+function foldNothing(cards: readonly RoomCard[]): Map<string, RoomCard[]> {
+  const out = new Map<string, RoomCard[]>();
+  let run: RoomCard[] = [];
+  cards.forEach((c, i) => {
+    if (!isNothingNotice(c) && !(run.length > 0 && isQuietNotice(c))) return;
+    run.push(c);
+    const next = cards[i + 1];
+    const goesOn = next !== undefined && isQuietNotice(next) && next.threadId === c.threadId && next.workspaceId === c.workspaceId;
+    out.set(c.id, goesOn ? [] : run);
+    if (!goesOn) run = [];
+  });
   return out;
 }
 
@@ -219,12 +238,23 @@ export function fullTime(at: number, locale: string = getLocale()): string {
   return new Date(at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-const EVENT_WEIGHT = (c: RoomCard): number => (c.kind === 'refusal' ? 3 : c.notice?.code === 'task.inputRequired' || c.notice?.code === 'worker.waiting' ? 2 : c.kind === 'budget' ? 1 : 0);
+const ON_OWNER: ReadonlySet<string> = new Set(['task.inputRequired', 'worker.waiting', 'page.unreadable', 'page.stuck', 'page.untold']);
+const EVENT_WEIGHT = (c: RoomCard): number => (c.kind === 'refusal' ? 3 : ON_OWNER.has(c.notice?.code ?? '') ? 2 : c.kind === 'budget' ? 1 : isQuietNotice(c) ? -1 : 0);
 
 /** Of a folded run of wmux's events, the one its line says whole: a refusal,
  *  what waits on the owner, a spent limit, else the newest. Pure. */
 export function mainEvent(cards: readonly RoomCard[]): RoomCard {
   return cards.reduce((best, c) => (EVENT_WEIGHT(c) >= EVENT_WEIGHT(best) ? c : best));
+}
+
+/** The line of a folded run in which a bot found nothing for the owner, or null
+ *  when the run holds anything else. Pure. */
+export function nothingLine(cards: readonly RoomCard[], t: T): string | null {
+  if (!cards.every(isQuietNotice) || !cards[0] || !isNothingNotice(cards[0])) return null;
+  const count = cards.filter(isNothingNotice).length;
+  if (count === 1) return t('botsPage.notice.page.nothing', { routine: cards[0].notice?.args?.routine ?? '' });
+  const one = new Set(cards.map((c) => c.refs?.routineId)).size === 1 ? cards[cards.length - 1]?.notice?.args?.routine : undefined;
+  return one === undefined ? t('botsPage.chat.nothing.all', { count }) : t('botsPage.chat.nothing.one', { routine: one, count });
 }
 
 /** A separator's label in the reader's language: the date with its weekday
@@ -267,6 +297,11 @@ export function unreadCount(cards: readonly RoomCard[], since: number): number {
   return n;
 }
 
+/** How many of the cards came after `before` from others, for "N new". */
+export function arrivals(cards: readonly RoomCard[], before: number): number {
+  return cards.filter((c) => c.actor.kind !== 'human' && !isQuietNotice(c) && c.at > before).length;
+}
+
 /** A card counts as arriving live only this soon after it was written: a
  *  page of history or a catch-up read brings older cards. */
 export const LIVE_ARRIVAL_MS = 60_000;
@@ -282,6 +317,6 @@ export const LIVE_ARRIVAL_MS = 60_000;
 export function liveNewAfter(cards: readonly RoomCard[], newAfter: number, before: number, inView: boolean, now: number): number {
   if (!inView) return newAfter;
   const live = (c: RoomCard): boolean => c.at > before && now - c.at <= LIVE_ARRIVAL_MS;
-  if (cards.some((c) => c.actor.kind !== 'human' && c.at > newAfter && !live(c))) return newAfter;
+  if (cards.some((c) => c.actor.kind !== 'human' && !isQuietNotice(c) && c.at > newAfter && !live(c))) return newAfter;
   return cards.reduce((m, c) => Math.max(m, c.at), newAfter);
 }

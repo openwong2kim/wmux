@@ -43,7 +43,7 @@ registerFactoryRpcModule('wakeTaint', (_router, deps) => {
         bot: (botId) => getBotDirectory()?.get(botId) ?? null,
         file: path.join(deps.wmuxDir(), 'factory', TAINT_FILENAME),
       });
-      setWakeTaint(taint, runningWake, wakeItemById);
+      setWakeTaint(taint, runningWake, wakeItemById, (botId) => getBotRuntime()?.currentRoutineRun(botId) ?? null);
       // The runtime marks a bot's conversation by the wakes run in it
       // (conversationMarks.ts).
       setBotRuntimePorts({ wakeTainted: (item) => taint.wakeTainted(item), wakeSignedIn: (item) => taint.wakeSignedIn(item), wakeFolders: (item) => taint.wakeFolders(item) });

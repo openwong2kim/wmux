@@ -41,7 +41,7 @@ import { createBotRepoGitServer } from '../factory/botRepoGitServer';
 import { redactStoredSecretsDeep } from '../factory/secretRedaction';
 import { appsPrompt } from '../factory/appAsks';
 import { BOT_WEB_PROMPT, BOT_WEB_SEARCH_TOOL, BotWebGate, noteSearchResults } from '../factory/botWeb';
-import { filesTurn, guestGateProvenance, lookGate, runningWakeAttended } from '../factory/wakeTaint';
+import { filesTurn, guestGateProvenance, lookGate, pageTurn, runningWakeAttended } from '../factory/wakeTaint';
 import { BOT_FILE_TOOLS, botFilesPrompt, decideBotFileTool, isInFolder, sayRoutineRefusal, settleBotCommand, touchesWorkFolders, workPath, type BotFilesContext, type BotFilesDecision } from '../factory/botFiles';
 import { getBotFileRecords, type WriteEnd } from '../factory/botFileRecords';
 import { sweepOwnersVersions } from '../factory/botFileCopies';
@@ -54,7 +54,7 @@ import { botCommandRulesFor, botCommandsEnabled } from '../factory/botCommandRul
 import { claudeNotFoundMessage } from '../factory/engineError';
 import type { BotClaudeAuth } from '../factory/claudeApiKey';
 import type { BotBinding } from '../../shared/bot';
-import { FILES_TURN_SURFACE_REFUSAL, GUEST_SAFE_BUILTIN_TOOLS, GUEST_TURN_SURFACE_REFUSAL, LOOK_SAFE_BUILTIN_TOOLS, LOOK_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../shared/botSurface';
+import { FILES_TURN_SURFACE_REFUSAL, GUEST_SAFE_BUILTIN_TOOLS, GUEST_TURN_SURFACE_REFUSAL, LOOK_SAFE_BUILTIN_TOOLS, LOOK_TURN_SURFACE_REFUSAL, PAGE_TURN_SURFACE_REFUSAL, SHARED_SURFACE } from '../../shared/botSurface';
 import { evaluateCommanderToolPermission } from './commanderToolSandbox';
 import { BotToolGuard, botToolNamingRule } from './botToolGuard';
 import { COMMANDER_MODE_ARG, COMMANDER_TOOL_SURFACE, COMMANDER_ONLY_TOOLS } from '../../shared/commanderSurface';
@@ -1374,6 +1374,8 @@ export class ClaudeSdkAdapter implements BrainAdapter {
       if (lookGate(botId) && !LOOK_SAFE_BUILTIN_TOOLS.has(toolName) && !isBotRepoGitTool(toolName)) return `wmux: ${LOOK_TURN_SURFACE_REFUSAL}`;
       // Started by new files: reads in connected folders only (first(), below).
       if (!LOOK_SAFE_BUILTIN_TOOLS.has(toolName) && filesTurn(botId)) return `wmux: ${FILES_TURN_SURFACE_REFUSAL}`;
+      // Started by a changed page: the web search, which has a gate of its own.
+      if (toolName !== BOT_WEB_SEARCH_TOOL && pageTurn(botId)) return `wmux: ${PAGE_TURN_SURFACE_REFUSAL}`;
       return null;
     };
     const inner = options.canUseTool as ((toolName: string, input: Record<string, unknown>, ...rest: unknown[]) => Promise<unknown>) | undefined;

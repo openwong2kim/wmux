@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../factoryPorts';
 import { setBotSecretPort, type BotSecretPort, type SecretDeclineResult } from '../botSecrets';
 import { OwnerRequestAnswers, isOwnerRequestCard } from '../OwnerRequestAnswers';
+import type { ConnectorView } from '../../../../shared/botConnector';
+import type { BotConnectorPort } from '../botConnectors';
 import { BotSecretsSection } from '../../Settings/BotSecretsSection';
 import { awaitsApproval } from '../../Bots/botsModel';
 import type { RoomCard } from '../../../../shared/room';
@@ -24,10 +26,13 @@ const bot: BotProfile = {
   version: 1, id: 'bot-0000000a', workspaceId: 'ws-1', role: 'lead', name: 'Wmux Dev', engine: { kind: 'claude-sdk' }, triggers: [],
   budget: DEFAULT_BOT_BUDGETS.lead, enabled: true, createdAt: 1, updatedAt: 1,
 };
+const listeners = new Set<() => void>();
+/** What main sends when bots, keys or connections change. */
+const pushBotEvent = () => { for (const fn of [...listeners]) fn(); };
 const botPort: FactoryBotPort = {
   available: true,
   list: async () => [{ bot, status: null } as FactoryBotRow],
-  subscribe: () => () => undefined,
+  subscribe: (fn) => { const one = fn as () => void; listeners.add(one); return () => listeners.delete(one); },
   act: async () => ({ ok: true }),
 };
 
@@ -224,6 +229,74 @@ describe('OwnerRequestAnswers', () => {
     const del = container.querySelector('[data-testid="factory-key-delete-NPM_TOKEN"]') as HTMLButtonElement;
     expect(del.getAttribute('aria-label')).toBe('settings.factory.keyDeleteNamed:{"name":"NPM_TOKEN"}');
     expect(container.querySelector('[data-testid="factory-key-open-NPM_TOKEN"]')).toBeNull();
+  });
+
+  it('Settings › Bots says which key file has lost its line breaks', async () => {
+    const secrets = [{ name: 'NPM_TOKEN', createdAt: 1, updatedAt: 1, usable: true, cut: true as const }, { name: 'GH_TOKEN', createdAt: 1, updatedAt: 1, usable: true }];
+    act(() => root.render(<BotSecretsSection t={t} port={{ ...secretPort, list: async () => ({ ok: true as const, secrets }) }} now={2} />));
+    await flush();
+    expect(container.querySelector('[data-testid="factory-key-cut-NPM_TOKEN"]')?.textContent).toBe('botSecret.keyCut');
+    expect(container.querySelector('[data-testid="factory-key-cut-GH_TOKEN"]')).toBeNull();
+  });
+
+  it('Settings › Bots: Enter again opens the same dialog with what the key is and where it is used, and replaces the value', async () => {
+    const row = { name: 'NPM_TOKEN', label: 'The key of the package registry', createdAt: 1, updatedAt: 1, usable: true, bots: [bot.id], lastUsed: { botId: bot.id, at: 1 } };
+    act(() => root.render(<BotSecretsSection t={t} port={{ ...secretPort, list: async () => ({ ok: true as const, secrets: [row] }) }} now={2} />));
+    await flush();
+    act(() => (container.querySelector('[data-testid="factory-key-again-NPM_TOKEN"]') as HTMLButtonElement).click());
+    const dialog = document.querySelector('[data-testid="secret-request-dialog"]') as HTMLElement;
+    for (const part of ['settings.factory.keyAgainTitle', 'The key of the package registry', 'NPM_TOKEN', 'settings.factory.keyUsed', 'settings.factory.keyBots', 'Wmux Dev']) expect(dialog.textContent).toContain(part);
+    // Nobody asked for it: there is no request to decline.
+    expect(dialog.querySelector('[data-testid="secret-request-decline-dialog"]')).toBeNull();
+    act(() => setInput(dialog.querySelector('[data-testid="secret-request-value"]') as HTMLInputElement, VALUE));
+    await act(async () => { (dialog.querySelector('[data-testid="secret-request-save"]') as HTMLButtonElement).click(); });
+    await flush();
+    expect(sent).toEqual([{ name: 'NPM_TOKEN', value: VALUE }]);
+    expect(document.querySelector('[data-testid="secret-request-dialog"]')).toBeNull();
+  });
+
+  it('Settings › Bots: Enter again on a connection\'s key opens the connection at that key\'s field', async () => {
+    const key = (name: string) => ({ name, createdAt: 1, updatedAt: 1, usable: true, connectorId: 'con-00000001' });
+    const connection = { version: 1, id: 'con-00000001', name: 'gh', transport: 'stdio', stdio: { command: '/usr/bin/true', args: [], env: {} }, secrets: [{ secret: 'GH_A_TOKEN', as: 'env' }, { secret: 'GH_B_TOKEN', as: 'env' }], tools: { mode: 'all', blocked: [] }, scope: { kind: 'all' }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1, missingKeys: [] } as unknown as ConnectorView;
+    let listed = [connection];
+    const saves: Array<{ keyValues?: unknown; done: (r: unknown) => void }> = [];
+    const connectorPort = { available: true, list: async () => ({ ok: true, connectors: listed }), save: (req: { keyValues?: unknown }) => new Promise((done) => saves.push({ keyValues: req.keyValues, done })) } as unknown as BotConnectorPort;
+    act(() => root.render(<BotSecretsSection t={t} connectorPort={connectorPort} port={{ ...secretPort, list: async () => ({ ok: true as const, secrets: [key('GH_A_TOKEN'), key('GH_B_TOKEN'), key('GONE_TOKEN')] }) }} now={2} />));
+    await flush();
+    // One whose connection is gone has nowhere to be entered.
+    expect(container.querySelector('[data-testid="factory-key-again-GONE_TOKEN"]')).toBeNull();
+    act(() => (container.querySelector('[data-testid="factory-key-again-GH_B_TOKEN"]') as HTMLButtonElement).click());
+    await flush();
+    expect(document.querySelector('[data-testid="connection-dialog"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="connection-key-value-0"]')).toBeNull();
+    const field = () => document.querySelector('[data-testid="connection-key-value-1"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(field());
+    const save = () => document.querySelector('[data-testid="connection-save"]') as HTMLButtonElement;
+    // Without the key there is nothing to save: the old one would stay.
+    expect(save().disabled).toBe(true);
+    act(() => setInput(field(), VALUE));
+    await act(async () => { save().click(); });
+    expect(saves[0].keyValues).toEqual({ GH_B_TOKEN: VALUE });
+    await act(async () => { saves[0].done({ ok: false, code: 'command', message: 'not found on PATH' }); });
+    expect([field().value, save().disabled]).toEqual(['', true]);
+    expect(document.querySelector('[data-connection-key-left]')).not.toBeNull();
+    // The dialog stays what it is when the list changes under it.
+    act(() => setInput(field(), VALUE));
+    await act(async () => { save().click(); });
+    listed = [];
+    act(() => pushBotEvent());
+    await flush();
+    expect(document.querySelector('[data-testid="connection-dialog"]')).not.toBeNull();
+    // Closed while it saves, it does not close the one opened since.
+    listed = [connection];
+    act(() => pushBotEvent());
+    await flush();
+    act(() => (document.querySelector('[data-testid="connection-dialog"] [aria-label="botSecret.close"]') as HTMLButtonElement).click());
+    expect(document.querySelector('[data-testid="connection-dialog"]')).toBeNull();
+    act(() => (container.querySelector('[data-testid="factory-key-again-GH_A_TOKEN"]') as HTMLButtonElement).click());
+    await act(async () => { saves[1].done({ ok: true }); });
+    await flush();
+    expect(document.querySelector('[data-testid="connection-key-value-0"]')).not.toBeNull();
   });
 
   it('Settings › Bots says which bots a key is for, and one click opens it to every bot', async () => {

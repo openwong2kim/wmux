@@ -78,14 +78,18 @@ import {
   type RoutineResult,
   type RoutineSchedule,
   type RoutineSetParams,
+  routineTexts,
 } from '../../shared/botRoutine';
 import { localDay } from './morningSchedule';
+import type { PageWatch, WatchedPage } from './pageWatch';
 import { isClientId, oneLine, type RoomWriter } from './roomWriter';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 import type { WakeQueue } from './wakeQueue';
 import { readTimeZone } from '../timeZone';
+import { hasHiddenText } from '../../shared/botTextScan';
 import { ownerAddresses, parseOwnerAddresses, type RoutineWeb, type OwnerAddresses } from './webAddresses';
+import { webAddress } from './webPage';
 import { WAKE_LIMITS, type WakeItem, type WakeState } from '../../shared/wake';
 
 export const ROUTINES_VERSION = 1 as const;
@@ -169,7 +173,7 @@ export function parseRoutineApps(raw: unknown, services: readonly ConnectorServi
   return ids as string[];
 }
 
-const PAUSE_REASONS: readonly RoutinePauseReason[] = ['bot', 'owner', 'stop', 'park', 'off', 'refused', 'files'];
+const PAUSE_REASONS: readonly RoutinePauseReason[] = ['bot', 'owner', 'stop', 'park', 'off', 'refused', 'files', 'web'];
 export const FILES_STOPS: Readonly<Record<RoutineFilesStop, string>> = {
   disconnected: 'Its folder is not connected to the bot any more.',
   switched_off: 'The bot\'s file tools are switched off.',
@@ -177,6 +181,10 @@ export const FILES_STOPS: Readonly<Record<RoutineFilesStop, string>> = {
   newer: 'A newer version of wmux keeps the list of its files, and this one does not write over it.',
 };
 export const FILES_MAY = 'In a run it reads only that folder, sees the names in your other connected folders, writes only to you in your 1:1 chat, and changes nothing there without your approval.';
+export const PAGE_MAY = 'wmux opens the page by itself, without signing in, and wakes the bot only when something is new. In such a run the bot has read outside text: it reads the web and its chats, writes only to you in your 1:1, and starts, sets up or changes nothing.';
+const PAGE_WEB_OFF = 'The bot may not use the web any more, so its page is not looked at.';
+/** Something else than the clock starts it, in the 1:1 with the owner. */
+const isWatched = (s: RoutineSchedule): boolean => s.kind === 'files' || s.kind === 'page';
 const DONE_REASONS: readonly RoutineDoneReason[] = ['fired', 'missed'];
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 /** An ISO 8601 date and time (seconds optional; no offset = local time). */
@@ -229,6 +237,21 @@ export function parseSchedule(raw: unknown, minIntervalMs: number = ROUTINE_LIMI
     if (!Array.isArray(r.endings) || r.endings.length === 0 || r.endings.length > 20 || !r.endings.every((e) => typeof e === 'string' && /^[a-z0-9]{1,12}$/i.test(e))) return 'endings lists 1..20 file endings, as pdf';
     return { kind: 'files', folder: r.folder, endings: [...new Set((r.endings as string[]).map((e) => e.toLowerCase()))] };
   }
+  if (r.kind === 'page') {
+    const url = webAddress(r.url);
+    if (!url) return 'url must be the https address of a public page (no port, no user name)';
+    const every = r.everyMs;
+    if (typeof every !== 'number' || !Number.isSafeInteger(every)) return 'everyMs must be a whole number of milliseconds';
+    if (every < minIntervalMs) return `a page is looked at at most every ${Math.round(minIntervalMs / 60_000)} minutes`;
+    if (every > ROUTINE_MAX_INTERVAL_MS) return 'a page is looked at at least every 30 days';
+    if ([r.part, r.word].some((w) => typeof w === 'string' && hasHiddenText(w))) return 'part and word are words as they stand on the page, with no characters that do not show';
+    const words = (v: unknown): string | undefined => (v === undefined ? undefined : oneLine(v, ROUTINE_LIMITS.PAGE_WORDS_MAX + 1));
+    const [part, word] = [words(r.part), words(r.word)];
+    if ([part, word].some((w) => w === '' || (w ?? '').length > ROUTINE_LIMITS.PAGE_WORDS_MAX)) return `part and word are words that stand on the page (one line, at most ${ROUTINE_LIMITS.PAGE_WORDS_MAX} characters)`;
+    if (part !== undefined && word !== undefined) return 'a page is watched for a part or for a word, not for both';
+    if (r.gone !== undefined && (r.gone !== true || word === undefined)) return 'gone goes with word: true when the word is to go from the page';
+    return { kind: 'page', url, everyMs: every, ...(part !== undefined ? { part } : {}), ...(word !== undefined ? { word } : {}), ...(r.gone === true ? { gone: true as const } : {}) };
+  }
   return 'schedule.kind must be interval, daily or once';
 }
 
@@ -266,8 +289,8 @@ function dayAllowed(at: number, s: Extract<RoutineSchedule, { kind: 'daily' }>):
 }
 
 /** A schedule with times of its own. */
-type Timed = Exclude<RoutineSchedule, { kind: 'files' }>;
-const isTimed = (s: RoutineSchedule): s is Timed => s.kind !== 'files';
+type Timed = Exclude<RoutineSchedule, { kind: 'files' | 'page' }>;
+const isTimed = (s: RoutineSchedule): s is Timed => s.kind !== 'files' && s.kind !== 'page';
 type Monthly = Extract<RoutineSchedule, { kind: 'monthly' }>;
 
 /** Its slot in the month `offset` months from the one `base` is in. */
@@ -309,7 +332,7 @@ export function latestSlot(s: Timed, dueAt: number, now: number): number {
   return dueAt;
 }
 
-/** When it is due next, as a field: a `files` one never is. */
+/** When it is due next, as a field: a `files` or `page` one never is. */
 const dueAfter = (s: RoutineSchedule, after: number): { nextDueAt?: number; dueDay?: string } => (isTimed(s) ? dueOn(s, nextSlot(s, after)) : {});
 /** The day of a daily slot that an older build kept without one. It was due at
  *  its local time, so that time tells how far from UTC it was worked out: here,
@@ -324,7 +347,7 @@ const dueOn = (s: Timed, at: number): { nextDueAt: number; dueDay?: string } => 
 
 /** Whether it stands in routines-more.json: 4.21.0 does not know its kind. */
 const isMore = (s: RoutineSchedule): boolean => !['interval', 'daily', 'once', 'files'].includes(s.kind);
-const KINDS: readonly RoutineSchedule['kind'][] = ['interval', 'daily', 'monthly', 'once', 'files'];
+const KINDS: readonly RoutineSchedule['kind'][] = ['interval', 'daily', 'monthly', 'once', 'files', 'page'];
 
 /** An entry of a file whose kind of schedule this build does not know. */
 function isNewer(raw: unknown): raw is Record<string, unknown> & { id: string; botId: string } {
@@ -341,11 +364,17 @@ function dayAndTime(at: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} at ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+export function everyLabel(ms: number): string {
+  const min = Math.round(ms / 60_000);
+  return min % 60 === 0 && min >= 60 ? `every ${min / 60} h` : `every ${min} min`;
+}
+
 /** The schedule in a few words, e.g. "every 60 min", "daily at 09:00". Pure. */
 export function scheduleLabel(s: RoutineSchedule): string {
-  if (s.kind === 'interval') {
-    const min = Math.round(s.everyMs / 60_000);
-    return min % 60 === 0 && min >= 60 ? `every ${min / 60} h` : `every ${min} min`;
+  if (s.kind === 'interval') return everyLabel(s.everyMs);
+  if (s.kind === 'page') {
+    const what = s.part !== undefined ? `the part from ${JSON.stringify(s.part)} on changes` : s.word === undefined ? 'something new is' : `${JSON.stringify(s.word)} ${s.gone ? 'is gone from' : 'comes'}`;
+    return `when ${what}${s.gone ? '' : ' on'} ${s.url}, looked at ${everyLabel(s.everyMs)}`;
   }
   if (s.kind === 'once') return `once on ${dayAndTime(s.at)}`;
   if (s.kind === 'files') return `when new ${s.endings ? `${s.endings.join(', ')} ` : ''}files come into ${s.folder}`;
@@ -405,7 +434,7 @@ function parseStored(raw: unknown): StoredRoutine | null {
     createdAt: r.createdAt as number,
     updatedAt: r.updatedAt as number,
     ...(Number.isSafeInteger(r.lastFiredAt) ? { lastFiredAt: r.lastFiredAt as number } : {}),
-    ...((r.state === 'active' ? schedule.kind !== 'files' : schedule.kind === 'monthly' && paused?.reason === 'park') && Number.isSafeInteger(r.nextDueAt) ? { ...(isTimed(schedule) ? { nextDueAt: r.nextDueAt as number } : {}), ...(schedule.kind === 'daily' ? { dueDay: typeof r.dueDay === 'string' && /^\d{4}-\d\d-\d\d$/.test(r.dueDay) ? r.dueDay : dayMeant(r.nextDueAt as number, schedule) } : {}) } : {}),
+    ...((r.state === 'active' ? isTimed(schedule) : schedule.kind === 'monthly' && paused?.reason === 'park') && Number.isSafeInteger(r.nextDueAt) ? { ...(isTimed(schedule) ? { nextDueAt: r.nextDueAt as number } : {}), ...(schedule.kind === 'daily' ? { dueDay: typeof r.dueDay === 'string' && /^\d{4}-\d\d-\d\d$/.test(r.dueDay) ? r.dueDay : dayMeant(r.nextDueAt as number, schedule) } : {}) } : {}),
     ...(isClientId(r.clientRoutineId) ? { clientRoutineId: r.clientRoutineId } : {}),
     ...(r.author === 'owner' ? { author: 'owner' as const } : {}),
     ...(web ? { web } : {}),
@@ -425,7 +454,7 @@ function publicCopy(r: StoredRoutine): BotRoutine {
     ...(r.quietHours ? { quietHours: { ...r.quietHours } } : {}),
     ...(r.paused ? { paused: { ...r.paused } } : {}),
     ...(r.done ? { done: { ...r.done } } : {}),
-    ...(r.web ? { web: { hosts: [...r.web.hosts], urls: [...r.web.urls] } } : {}),
+    ...(r.web ? { web: { hosts: [...r.web.hosts], urls: [...r.web.urls], ...(r.web.own ? { own: [...r.web.own] } : {}) } } : {}),
     ...(r.apps ? { apps: [...r.apps] } : {}),
     ...(r.lastRun ? { lastRun: { ...r.lastRun } } : {}),
   };
@@ -443,6 +472,8 @@ function publicCopy(r: StoredRoutine): BotRoutine {
 /** The caller of a routine change: a bot (its binding) or the owner. */
 export type RoutineActor = { kind: 'bot'; botId: string; workspaceId: string } | { kind: 'owner' };
 
+export type PageSchedule = Extract<RoutineSchedule, { kind: 'page' }>;
+
 export interface RoutineStoreDeps {
   file: string;
   now?: () => number;
@@ -454,6 +485,11 @@ export interface RoutineStoreDeps {
   /** Told after every change (fileWatch.ts). `startMissed`: hand over what came
    *  while nobody looked; how many. */
   watch?: { changed: () => void; counts: (routineId: string) => BotRoutine['files']; startMissed: (routineId: string) => number };
+  /** Why a change of that page cannot start a routine of this bot, or null.
+   *  Absent: no such routine is made. */
+  pageRefusal?: (botId: string, s: PageSchedule) => string | null;
+  /** The watch of the pages (pageWatch.ts). */
+  page?: Pick<PageWatch, 'changed' | 'view' | 'lookNow'>;
   bots: () => Pick<BotDirectoryApi, 'get'> | null;
   /** Where a routine's wake is queued; `list` and `drop` let a pause take
    *  back a wake that is still waiting. */
@@ -470,7 +506,7 @@ export interface RoutineStoreDeps {
    *  missing: it may. */
   closedThread?: (bot: Pick<BotProfile, 'id' | 'workspaceId'>, threadId: ThreadId) => keyof typeof ROUTINE_MOVED | null;
   /** The connected folders a routine's words come from (rememberedTexts.ts). */
-  foldersOf?: (r: Pick<BotRoutine, 'botId' | 'title' | 'prompt'>) => string[] | null;
+  foldersOf?: (r: Pick<BotRoutine, 'botId' | 'title' | 'prompt' | 'schedule'>) => string[] | null;
   /** "Run bots" is on. */
   factoryEnabled: () => boolean;
   /** Runs those that read apps. Missing: none is set, and none runs. */
@@ -723,9 +759,10 @@ export class RoutineStore {
     }
     this.arm();
     this.deps.watch?.changed();
+    this.deps.page?.changed();
   }
 
-  /** What waits for a `files` routine of this bot is another number now. */
+  /** What is said of a `files` or `page` routine of this bot is another now. */
   filesCounted(botId: string): void {
     try {
       this.deps.emit?.({ type: 'routines-changed', botId });
@@ -734,10 +771,26 @@ export class RoutineStore {
     }
   }
 
-  /** For a reader: a copy, with what waits of a `files` one. */
+  /** For a reader: a copy, with how the watch of a `files` or `page` one stands. */
   private shown(r: StoredRoutine): BotRoutine {
     const files = r.schedule.kind === 'files' ? this.deps.watch?.counts(r.id) : undefined;
-    return { ...publicCopy(r), ...(files ? { files } : {}) };
+    const page = r.schedule.kind === 'page' ? this.deps.page?.view(r.id) : undefined;
+    return { ...publicCopy(r), ...(files ? { files } : {}), ...(page ? { page } : {}) };
+  }
+
+  /** Every routine that a page starts, for its watch. */
+  pages(): WatchedPage[] {
+    return this.routines.flatMap(({ id, botId, schedule: s, quietHours, state }) => {
+      if (s.kind !== 'page') return [];
+      const { kind: _kind, ...rule } = s;
+      return [{ id, botId, rule, active: state === 'active', ...(quietHours ? { quietHours } : {}) }];
+    });
+  }
+
+  /** The ids of those a newer wmux made; null while the file they are kept in
+   *  cannot be read. */
+  newerIds(): ReadonlySet<string> | null {
+    return this.moreOff !== null ? null : new Set(this.unknown.map((u) => u.raw.id));
   }
 
   // ── reads ──
@@ -763,7 +816,7 @@ export class RoutineStore {
   textsOf(botId: string): string[] {
     if (this.moreOff !== null) throw new Error(`${ROUTINES_MORE_FILENAME} is not read`);
     const unknown = this.unknown.filter((u) => u.raw.botId === botId).flatMap((u) => [u.raw.title, u.raw.prompt]);
-    return [...this.routines.filter((r) => r.botId === botId).flatMap((r) => [r.title, r.prompt]), ...unknown.filter((x): x is string => typeof x === 'string')];
+    return [...this.routines.filter((r) => r.botId === botId).flatMap(routineTexts), ...unknown.filter((x): x is string => typeof x === 'string')];
   }
 
   /** The bot's routines made in these wakes, or by approving these requests. */
@@ -803,6 +856,10 @@ export class RoutineStore {
       const why = this.deps.filesFolder ? this.deps.filesFolder(botId, schedule.folder) : 'schedule.kind must be interval, daily or once';
       if (why !== null) return bad(why);
     }
+    if (schedule.kind === 'page') {
+      const why = this.deps.pageRefusal ? this.deps.pageRefusal(botId, schedule) : 'schedule.kind must be interval, daily or once';
+      if (why !== null) return bad(why);
+    }
     const quietHours = parseQuietHours(p.quietHours);
     if (typeof quietHours === 'string') return bad(quietHours);
     const threadId = p.threadId === undefined ? undefined : parseThreadId(p.threadId);
@@ -812,6 +869,7 @@ export class RoutineStore {
     if (apps.length > 0) {
       // New files wake the bot, and a report from the apps never does.
       if (schedule.kind === 'files') return bad('a routine that new files start reads no app: make two routines');
+      if (schedule.kind === 'page') return bad('a routine that a changed page starts reads no app: make two routines');
       const problem = this.deps.appsProblem ? this.deps.appsProblem(botId, apps) : 'apps are not running yet';
       if (problem) return bad(problem);
       // A shorter one is a live check's (routineMinIntervalMs).
@@ -997,10 +1055,35 @@ export class RoutineStore {
     this.changed([r.botId]);
   }
 
+  /** Its bot may not use the web any more. */
+  pausePage(routineId: string): void {
+    const r = this.routines.find((x) => x.id === routineId);
+    if (r?.schedule.kind !== 'page' || r.state !== 'active') return;
+    this.pauseOne(r, 'web');
+    this.card(r, { kind: 'system' }, 'Routine paused', { why: PAGE_WEB_OFF });
+    this.changed([r.botId]);
+  }
+
   /** New files came: queue its wake `dueAt`. False: not queued. */
   fireFiles(routineId: string, dueAt: number): boolean {
+    return this.fireWatched(routineId, 'files', dueAt);
+  }
+
+  /** Whether its bot runs at all now; no change is handed to one that does not. */
+  mayRun(routineId: string): boolean {
     const r = this.routines.find((x) => x.id === routineId);
-    const bot = r?.schedule.kind === 'files' && r.state === 'active' ? this.botOf(r.botId) : null;
+    const bot = r ? this.botOf(r.botId) : null;
+    return bot !== null && this.canRun(bot);
+  }
+
+  /** Its page changed: the same. */
+  firePage(routineId: string, dueAt: number): boolean {
+    return this.fireWatched(routineId, 'page', dueAt);
+  }
+
+  private fireWatched(routineId: string, kind: 'files' | 'page', dueAt: number): boolean {
+    const r = this.routines.find((x) => x.id === routineId);
+    const bot = r?.schedule.kind === kind && r.state === 'active' ? this.botOf(r.botId) : null;
     if (!r || !bot || !this.canRun(bot) || !this.fire(r, bot, dueAt)) return false;
     r.lastFiredAt = this.now();
     this.changed([r.botId]);
@@ -1051,6 +1134,10 @@ export class RoutineStore {
     if (r.schedule.kind === 'files') {
       if (r.state === 'paused') return bad('this routine is paused; resume it first');
       return this.deps.watch?.startMissed(r.id) ? { ok: true, routine: this.shown(r) } : bad('no file waits; this routine starts by itself when new ones come');
+    }
+    if (r.schedule.kind === 'page') {
+      if (r.state === 'paused') return bad('this routine is paused; resume it first');
+      return this.deps.page?.lookNow(r.id) ? { ok: true, routine: this.shown(r) } : bad('a change of this page is on its way to the bot already, or the page cannot be watched yet');
     }
     // Before the done check: a one-time routine run now is done at once.
     if (this.hasLiveWake(r)) return { ok: false, code: 'already_running', message: 'this routine is already queued or running; run it again once that run ends' };
@@ -1105,8 +1192,8 @@ export class RoutineStore {
     const r = this.routines.find((x) => x.id === routineId);
     // A bot pauses or resumes its own routines, never one the owner wrote.
     if (!r || (actor.kind === 'bot' && (r.botId !== actor.botId || r.author === 'owner'))) return { ok: false, code: 'not_found', message: `you have no routine ${routineId}` };
-    // Paused because My Hermes refused it, or its folder: only the owner resumes it.
-    if (!paused && actor.kind === 'bot' && r.state === 'paused' && (r.paused?.reason === 'refused' || r.paused?.reason === 'files')) {
+    // Paused because My Hermes refused it, or its folder, or the web switch: only the owner resumes it.
+    if (!paused && actor.kind === 'bot' && r.state === 'paused' && (r.paused?.reason === 'refused' || r.paused?.reason === 'files' || r.paused?.reason === 'web')) {
       return { ok: false, code: 'not_authorized', message: 'wmux paused this routine until the owner resumes it' };
     }
     // The owner's pause holds until the owner resumes it.
@@ -1271,6 +1358,8 @@ export class RoutineStore {
     this.timer = null;
     // A done routine is due too: it is pruned DONE_KEEP_MS after it ended.
     const due = this.routines.flatMap((r) => r.state === 'active' && r.nextDueAt !== undefined ? [(r.apps && !this.deps.apps?.()) || this.held(r) ? this.now() + TICK_MAX_MS : r.nextDueAt]
+      // It has no time, and goes with its bot (tick).
+      : isWatched(r.schedule) && isMore(r.schedule) ? [this.now() + TICK_MAX_MS]
       : r.done ? [r.done.at + DONE_KEEP_MS + 1] : []);
     if (due.length === 0) return;
     const wait = Math.min(TICK_MAX_MS, Math.max(TICK_MIN_MS, Math.min(...due) - this.now()));
@@ -1382,7 +1471,7 @@ export class RoutineStore {
       const item = this.deps.wakes()?.enqueue({
         botId: bot.id,
         workspaceId: bot.workspaceId,
-        reason: { kind: 'routine', routineId: r.id, dueAt, ...(r.schedule.kind === 'files' ? { files: true as const } : {}) },
+        reason: { kind: 'routine', routineId: r.id, dueAt, ...(r.schedule.kind === 'files' ? { files: true as const } : r.schedule.kind === 'page' ? { page: true as const } : {}) },
         priority: 2,
         threadId: this.threadOf(r),
       });
@@ -1393,11 +1482,11 @@ export class RoutineStore {
     }
   }
 
-  /** Where a routine runs and is told of. One started by new files talks with
-   *  the owner alone; so does one whose thread is no longer the bot's to post
+  /** Where a routine runs and is told of. One started by new files or a page
+   *  talks with the owner alone; so does one whose thread is no longer the bot's to post
    *  in. */
   private threadOf(r: StoredRoutine): ThreadId {
-    return r.schedule.kind === 'files' || this.closedTo(r) ? dmThreadId(r.botId) : r.threadId ?? GENERAL_THREAD;
+    return isWatched(r.schedule) || this.closedTo(r) ? dmThreadId(r.botId) : r.threadId ?? GENERAL_THREAD;
   }
 
   private closedTo(r: StoredRoutine): keyof typeof ROUTINE_MOVED | null {
@@ -1405,11 +1494,12 @@ export class RoutineStore {
   }
 
   /** Say once in the 1:1 that a routine set elsewhere reports there from now
-   *  on, and why; and once where it was set, when it is back. */
+   *  on, and why; and once where it was set, when it is back. One started by new
+   *  files or a page reported there all along. */
   private tellMoved(r: StoredRoutine): void {
-    const why = r.schedule.kind === 'files' ? null : this.closedTo(r);
+    const why = isWatched(r.schedule) ? null : this.closedTo(r);
     if (!why) {
-      const back = r.schedule.kind !== 'files' && r.movedFrom !== undefined && r.movedFrom === r.threadId;
+      const back = !isWatched(r.schedule) && r.movedFrom !== undefined && r.movedFrom === r.threadId;
       delete r.movedFrom;
       if (back) this.card(r, { kind: 'system' }, 'Routine reports here again');
       return;
@@ -1451,8 +1541,8 @@ export class RoutineStore {
     const routineId = item.reason.routineId;
     if (this.cardRetry === routineId) return;
     const r = this.routines.find((x) => x.id === routineId && x.botId === item.botId);
-    // Its files wait, and are handed over again (fileWatch.ts).
-    if (r?.schedule.kind === 'files') return;
+    // Its files, or what is new on its page, wait and are handed over again.
+    if (item.reason.page || (r && isWatched(r.schedule))) return;
     const slot = r && this.slotOf(r, item.reason.dueAt);
     if (r && slot !== undefined) {
       r.owed = slot;
@@ -1499,7 +1589,7 @@ export class RoutineStore {
         kind: 'routine',
         actor,
         title: `${verb}: ${r.title}`,
-        body: `${extra.why ? `${extra.why}\n\n` : ''}${scheduleLabel(r.schedule)}${r.quietHours && (r.schedule.kind === 'interval' || r.schedule.kind === 'files') ? `, quiet ${r.quietHours.start}–${r.quietHours.end}` : ''}${r.schedule.kind === 'files' ? `\n${FILES_MAY}` : ''}${r.apps ? `\nReads: ${routineAppNames(r.apps)}` : ''}${extra.prompt ? `\n\n${r.prompt}` : ''}`,
+        body: `${extra.why ? `${extra.why}\n\n` : ''}${scheduleLabel(r.schedule)}${r.quietHours && (r.schedule.kind === 'interval' || isWatched(r.schedule)) ? `, quiet ${r.quietHours.start}–${r.quietHours.end}` : ''}${r.schedule.kind === 'files' ? `\n${FILES_MAY}` : r.schedule.kind === 'page' ? `\n${PAGE_MAY}` : ''}${r.apps ? `\nReads: ${routineAppNames(r.apps)}` : ''}${extra.prompt ? `\n\n${r.prompt}` : ''}`,
         refs: { routineId: r.id, botId: r.botId },
         ...this.marks(r, actor),
       }, replyTo ? { replyTo } : undefined);

@@ -455,6 +455,8 @@ export function otherConnectorsUsing(lib: readonly Connector[], secret: string, 
 export interface ConnectorView extends Connector {
   /** Key names that are not stored (or not readable here). */
   missingKeys: string[];
+  /** Those stored without their line breaks (secretStore.ts looksCut). */
+  cutKeys?: string[];
 }
 
 export type ConnectorListResult =
