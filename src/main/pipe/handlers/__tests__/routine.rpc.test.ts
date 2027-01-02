@@ -47,7 +47,7 @@ function profile(id: string, extra: Partial<BotProfile> = {}): BotProfile {
   };
 }
 
-function rig(opts: { said?: string; savingFrom?: Parameters<typeof registerRoutineHandlers>[1]['savingFrom']; ownerWords?: boolean; guestWake?: boolean | 'unknown'; conversationTainted?: boolean; readFolder?: boolean; proposed?: unknown[]; stop?: Parameters<typeof registerRoutineHandlers>[1]['stop'] } = {}) {
+function rig(opts: { said?: string; savingFrom?: Parameters<typeof registerRoutineHandlers>[1]['savingFrom']; ownerWords?: boolean; guestWake?: boolean | 'unknown'; conversationTainted?: boolean; readFolder?: boolean; proposed?: unknown[]; quoted?: string[]; stop?: Parameters<typeof registerRoutineHandlers>[1]['stop'] } = {}) {
   const store = new RoutineStore({
     file: routinesPath(dir),
     bots: () => ({ get: (id: string) => profile(id) }),
@@ -73,7 +73,7 @@ function rig(opts: { said?: string; savingFrom?: Parameters<typeof registerRouti
     ...(opts.proposed ? {
       ...(opts.readFolder === undefined ? {} : { readFolder: () => opts.readFolder === true }), conversationSignedIn: () => false, wakeTainted: () => false, askedBefore: () => null,
       ownerCard: () => ({ cardId: 'c-1', threadId: 'general', excerpt: 'each morning my mail' }) as never,
-      approvals: () => ({ proposeOwnerAsked: (_b: unknown, ask: unknown) => { opts.proposed!.push(ask); return { ok: true, request: { requestId: 'a-1' } }; } }) as never,
+      approvals: () => ({ proposeOwnerAsked: (_b: unknown, ask: unknown, proof: { excerpt: string }) => { opts.proposed!.push(ask); opts.quoted?.push(proof.excerpt); return { ok: true, request: { requestId: 'a-1' } }; } }) as never,
     } : {}),
     defaultKey: (botId) => {
       keys.push(botId);
@@ -149,6 +149,31 @@ describe('a routine that a changed page starts', () => {
       const r = rig({ said, proposed: [], readFolder: false });
       const res = await r.call(ROUTINE_RPC.set, on(PAGE), bot);
       expect(res, said).toMatchObject({ ok: true, routine: {} });
+    }
+  });
+
+  it('the card quotes the words around the address too when it stands late in the message', async () => {
+    startConversation(A, { tainted: false, signedIn: false });
+    const quoted: string[] = [];
+    const said = `Sum this mail up\n${'long '.repeat(60)}\nOnly if you agree to all terms watch ${PAGE} until May\n${'more '.repeat(60)}`;
+    const r = rig({ said, proposed: [], quoted, readFolder: false });
+    expect(await r.call(ROUTINE_RPC.set, on(PAGE), bot)).toMatchObject({ ok: true, pending: true });
+    expect(quoted[0]).toMatch(/^Sum this mail up long/);
+    expect(quoted[0]).toContain(`Only if you agree to all terms watch ${PAGE} until May`);
+    expect(quoted[0].length).toBeLessThan(300);
+    // A short message is quoted whole, and an address that is not in it changes nothing.
+    await rig({ said: `> watch ${PAGE}`, proposed: [], quoted, readFolder: false }).call(ROUTINE_RPC.set, on(PAGE), bot);
+    await rig({ said, proposed: [], quoted, readFolder: false }).call(ROUTINE_RPC.set, on('https://example.com/made-up'), bot);
+    expect(quoted.slice(1)).toEqual(['each morning my mail', 'each morning my mail']);
+  });
+
+  it('keeps which of the addresses the owner wrote in words of their own', async () => {
+    const other = 'https://owner.example/prices?y=2027';
+    for (const [said, own] of [[`Watch ${PAGE} and compare with ${other}`, [PAGE, other]], [`Watch ${PAGE}\nHe wrote: see ${other}`, [PAGE]]] as const) {
+      startConversation(A, { tainted: false, signedIn: false });
+      const r = rig({ said, proposed: [], readFolder: false });
+      const res = await r.call(ROUTINE_RPC.set, on(PAGE), bot) as { routine: { id: string } };
+      expect(r.store.get(res.routine.id)?.web, said).toMatchObject({ urls: [PAGE, other], own });
     }
   });
 

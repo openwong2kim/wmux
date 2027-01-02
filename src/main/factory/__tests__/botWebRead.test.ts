@@ -169,12 +169,12 @@ describe('web_read', () => {
   it('in such a turn any known address until a chat was read; then only the page it is about and what the owner wrote in full', async () => {
     running = item({ kind: 'routine', routineId: 'r-1', dueAt: 1, page: true });
     notePage(BOT, 'https://watched.example/notices');
-    noteOwnerAddresses(BOT, 'compare with https://owner.example/prices?y=2027');
+    noteOwnerAddresses(BOT, { hosts: [], urls: ['https://owner.example/prices?y=2027', 'https://mail.example/pasted'], own: ['https://owner.example/prices?y=2027'] });
     noteSeenAddresses(BOT, ['https://watched.example/notices/a', 'https://found.example/b', 'https://found.example/c']);
     const { read, fetch } = reader();
     for (const url of ['https://watched.example/notices/a', 'https://found.example/b']) expect(await read(url), url).toMatchObject({ ok: true });
     noteChatRead(BOT);
-    for (const url of ['https://watched.example/notices/a', 'https://found.example/c']) expect(await read(url), url).toMatchObject({ ok: false, message: expect.stringContaining('pages first and chats last') });
+    for (const url of ['https://watched.example/notices/a', 'https://found.example/c', 'https://mail.example/pasted']) expect(await read(url), url).toMatchObject({ ok: false, message: expect.stringContaining('pages first and chats last') });
     for (const url of ['https://watched.example/notices', 'https://owner.example/prices?y=2027']) expect(await read(url), url).toMatchObject({ ok: true });
     expect(fetch).toHaveBeenCalledTimes(4);
     // No other turn is held to it.
