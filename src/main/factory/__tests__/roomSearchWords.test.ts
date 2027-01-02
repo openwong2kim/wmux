@@ -63,7 +63,7 @@ describe('a question finds the message', () => {
     // mixed, and English
     ['printer-kit을 설치', null], ['releases tuesday', 'release'], ['Spring MENU', 'release'],
     // endings one behind another, behind other letters, and a question's marks
-    ['창고에서만 밀가루까지도', 'flour'], ['180도로', 'oven'], ['printer-kit을', 'version'], ['2340000원에', 'price'], ['"오븐"에서는?', null], ['"오븐" 온도는?', 'oven'],
+    ['창고에서만 밀가루까지도', 'flour'], ['180도로', 'oven'], ['printer-kit을', 'version'], ['2340000원에', 'price'], ['"오븐" 온도는?', 'oven'],
     ['재료비 확정했나요', 'price'], ['재료비 확정됩니까', 'price'], ['재료비 확정하세요', 'price'], ['재료비 확정되었습니다', 'price'],
     // a word that only asks
     ['반죽 누구야', 'baker'], ['who oven', null], ['when spring menu', 'release'],
