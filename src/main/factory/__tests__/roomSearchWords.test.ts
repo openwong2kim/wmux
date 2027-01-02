@@ -62,6 +62,9 @@ describe('a question finds the message', () => {
     ['차림표_봄.png', 'photo'], ['labels/draw.ts', 'path'], ['draw.ts label', 'path'],
     // mixed, and English
     ['printer-kit을 설치', null], ['releases tuesday', 'release'], ['Spring MENU', 'release'],
+    // endings one behind another, behind other letters, and a question's marks
+    ['창고에서만 밀가루까지도', 'flour'], ['180도로', 'oven'], ['printer-kit을', 'version'], ['2340000원에', 'price'], ['"오븐"에서는?', null], ['"오븐" 온도는?', 'oven'],
+    ['재료비 확정했나요', 'price'], ['재료비 확정됩니까', 'price'], ['재료비 확정하세요', 'price'], ['재료비 확정되었습니다', 'price'],
     // a word that only asks
     ['반죽 누구야', 'baker'], ['who oven', null], ['when spring menu', 'release'],
     // every word must be there, and a longer number is another one
@@ -77,20 +80,21 @@ describe('a question finds the message', () => {
 });
 
 it('cuts an ending only where two syllables are left', () => {
-  expect(Object.fromEntries(['서버에서는', '서버', '회의', '나이', '배포했습니다', '확정된', '김하늘님', 'servers', 'class', 'bus', '3월에'].map((w) => [w, wordStem(w)]))).toEqual({
-    서버에서는: '서버', 서버: '서버', 회의: '회의', 나이: '나이', 배포했습니다: '배포', 확정된: '확정', 김하늘님: '김하늘', servers: 'server', class: 'class', bus: 'bus', '3월에': '3월에',
+  expect(Object.fromEntries(['서버에서는', '서버', '회의', '나이', '배포했습니다', '확정된', '김하늘님', 'servers', 'class', 'bus', '3월에', 'api를', 'deploy했어', '30만', '180도', 'v5.3.7은'].map((w) => [w, wordStem(w)]))).toEqual({
+    서버에서는: '서버', 서버: '서버', 회의: '회의', 나이: '나이', 배포했습니다: '배포', 확정된: '확정', 김하늘님: '김하늘', servers: 'server', class: 'class', bus: 'bus', '3월에': '3월', 'api를': 'api', 'deploy했어': 'deploy', '30만': '30만', '180도': '180도', 'v5.3.7은': 'v5.3.7',
   });
 });
 
-it('a name whose last syllable looks like a particle: who was asked for comes first, also from beyond the page', () => {
+it('a name whose last syllable looks like a particle: who was asked for is among the hits, also from beyond the page', () => {
   say('오가은 대리가 회계 담당이야');
   for (let i = 0; i < 12; i += 1) say(`오가윤 대리 ${i}`);
   const page = run('오가은', { limit: 10 });
-  expect(page.hits.map((h) => h.title).slice(0, 2)).toEqual(['오가은 대리가 회계 담당이야', '오가윤 대리 11']);
+  // Newest first all through.
+  expect(page.hits.map((h) => h.title)).toEqual([...Array.from({ length: 10 }, (_, i) => `오가윤 대리 ${11 - i}`), '오가은 대리가 회계 담당이야']);
   // The paging goes by the page alone.
-  expect([page.hits.length, page.hasMore, page.nextBefore]).toEqual([11, true, page.hits.at(-1)!.seq]);
+  expect([page.hasMore, page.nextBefore]).toEqual([true, page.hits[9].seq]);
   const rest = run('오가은', { limit: 10, before: page.nextBefore });
-  expect([rest.hits.map((h) => h.title), rest.hasMore]).toEqual([['오가은 대리가 회계 담당이야', '오가윤 대리 1', '오가윤 대리 0'], false]);
+  expect([rest.hits.map((h) => h.title), rest.hasMore]).toEqual([['오가윤 대리 1', '오가윤 대리 0', '오가은 대리가 회계 담당이야'], false]);
 });
 
 it('a piece of a stored value answers as nonsense does', () => {
@@ -99,6 +103,18 @@ it('a piece of a stored value answers as nonsense does', () => {
   say('The key\nis here');
   expect(run('key garden-58')).toEqual(run('key qq-77'));
   expect(found('key')).toEqual(['The key is here', 'The key is [secret:SHOP_KEY], keep it']);
+});
+
+it('what is stored as a secret while a search runs is masked in its answer', () => {
+  say('The key is walnut-garden-58-lantern');
+  for (let i = 0; i < 40; i += 1) say(`message ${i}`);
+  let t = 0;
+  const scan = writer.searchFor(BOT, WS, searchWords('key'), { clock: () => (t += 3) });
+  expect(scan.next().done).toBe(false);
+  setRedactedSecrets([{ name: 'SHOP_KEY', value: 'walnut-garden-58-lantern' }]);
+  let r = scan.next();
+  while (!r.done) r = scan.next();
+  expect(r.value.hits.map((h) => h.title)).toEqual(['The key is [secret:SHOP_KEY]']);
 });
 
 describe('time', () => {
@@ -124,6 +140,24 @@ describe('time', () => {
     }
     // No card is passed over, and none comes back.
     expect([...seen].sort((a, b) => a - b)).toEqual(cards.map((c) => c.seq).filter((_, i) => i !== 3));
+  });
+
+  it('looks at the clock also over cards the bot does not read, and its paging does not tell of them', () => {
+    const first = say('plum first');
+    for (let i = 0; i < 300; i += 1) writer.append({ workspaceId: WS, threadId: 'dm:bot-0000000b', kind: 'human', actor: { kind: 'human' }, title: `plum of another ${i}` });
+    const near = say('message of today');
+    const page = run('plum', { clock: clock(3) });
+    expect(page.pauses).toBeGreaterThan(5);
+    expect(page).toMatchObject({ hits: [], hasMore: true, nextBefore: near.seq, reached: near.at });
+    // It gets there all the same.
+    let before = page.nextBefore;
+    for (let n = 0; n < 20; n += 1) {
+      const next = run('plum', { clock: clock(3), before });
+      if (next.hits.length > 0) { expect(next.hits.map((h) => h.seq)).toEqual([first.seq]); return; }
+      expect(next.nextBefore).toBeLessThan(before);
+      before = next.nextBefore;
+    }
+    throw new Error('the first card was not found');
   });
 
   it('a page that was full before the time was over says that there may be more', () => {

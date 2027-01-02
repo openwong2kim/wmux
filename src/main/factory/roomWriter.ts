@@ -496,6 +496,21 @@ const searchLimit = (limit: number | undefined): number => Math.max(1, Math.min(
 /** `forBot`: with what wmux knows of its words. */
 const searchHit = (c: RoomCard, title: string, snippet: string, forBot = false): RoomSearchHit => ({ seq: c.seq, cardId: c.id, threadId: c.threadId, kind: c.kind, at: c.at, actor: c.actor, title, snippet, ...(c.marks ? { marks: c.marks } : {}), ...(!forBot || knownClean(c) ? {} : fromBeforeStamp(c) ? { unverified: true as const } : { outside: true as const }) });
 
+/** The card as a hit of a bot's search, and whether it holds the words as typed;
+ *  null where one of them is missing. */
+function wordsHit(c: RoomCard, words: readonly SearchWord[]): { hit: RoomSearchHit; typed: boolean } | null {
+  const title = redactStoredSecrets(c.title);
+  const text = c.body ? `${title}\n${redactStoredSecrets(c.body)}` : title;
+  const lower = text.toLowerCase();
+  let first = Infinity;
+  for (const w of words) {
+    const at = w.near(lower);
+    if (at < 0) return null;
+    first = Math.min(first, at);
+  }
+  return { hit: searchHit(c, title, snippetAt(text, first), true), typed: words.every((w) => w.typed(lower) >= 0) };
+}
+
 const SNIPPET_LEAD = 60;
 const SNIPPET_CHARS = 160;
 
@@ -1651,12 +1666,13 @@ export class RoomWriter {
    *
    *  A page on which no card holds the words as they were typed looks on for the
    *  newest that do (TYPED_MAX): a cut ending finds too much at times. They come
-   *  first; the paging does not count them.
+   *  last, beyond the limit; the paging does not count them.
    *
    *  Yields after each slice of SEARCH_SLICE_MS, for the caller to let others
    *  run, and ends after SEARCH_MAX_MS: `reached` is then how far back it got,
-   *  and `nextBefore` goes on from there. */
-  *searchFor(botId: string, workspaceId: string, words: readonly SearchWord[], opts: { before?: number; limit?: number; turnThread?: ThreadId | null; clock?: () => number } = {}): Generator<void, RoomSearchPage> {
+   *  and `nextBefore` goes on from there. Where others ran, the hits are made
+   *  again at the end: what the bot reads and what is masked may have changed. */
+  *searchFor(botId: string, workspaceId: string, words: readonly SearchWord[], opts: { before?: number; limit?: number; turnThread?: () => ThreadId | null; clock?: () => number } = {}): Generator<void, RoomSearchPage> {
     const clock = opts.clock ?? (() => performance.now());
     const began = clock();
     let slice = began;
@@ -1666,54 +1682,54 @@ export class RoomWriter {
     const limit = searchLimit(opts.limit);
     // As they are now: what is written meanwhile is for the next search.
     const cards = state.cards;
-    const reads = this.searchReader(botId, workspaceId, opts.turnThread);
+    const reads = this.searchReader(botId, workspaceId, opts.turnThread?.());
     const hits: RoomSearchHit[] = [];
-    const typed = new Set<string>();
     const further: RoomSearchHit[] = [];
+    let typed = false;
     let hasMore = false;
-    let reached: RoomCard | null = null;
-    let looked = 0;
-    for (let i = cards.length - 1; i >= 0; i -= 1) {
+    let paused = false;
+    let last: RoomCard | null = null;
+    let reached: { at: number; next: number } | null = null;
+    for (let i = cards.length - 1, looked = 1; i >= 0; i -= 1, looked += 1) {
       const c = cards[i];
-      if (c.seq >= before || !reads(c)) continue;
-      looked += 1;
+      if (c.seq >= before) continue;
+      // Also for the cards it does not read: to tell that takes time as well.
       if (looked % SEARCH_LOOK === 0) {
         const at = clock();
         if (at - began > SEARCH_MAX_MS) {
-          reached = c;
+          // On from the last card the bot reads, where there was one.
+          reached = last ? { at: last.at, next: last.seq } : { at: c.at, next: c.seq + 1 };
           break;
         }
         if (at - slice > SEARCH_SLICE_MS) {
+          paused = true;
           yield;
           slice = clock();
         }
       }
-      const title = redactStoredSecrets(c.title);
-      const text = c.body ? `${title}\n${redactStoredSecrets(c.body)}` : title;
-      const lower = text.toLowerCase();
-      let first = Infinity;
-      for (const w of words) {
-        const at = w.near(lower);
-        first = at < 0 ? -1 : Math.min(first, at);
-        if (at < 0) break;
-      }
-      if (first < 0) continue;
-      const asTyped = words.every((w) => w.typed(lower) >= 0);
+      if (!reads(c)) continue;
+      last = c;
+      const hit = wordsHit(c, words);
+      if (!hit) continue;
       if (hits.length < limit) {
-        hits.push(searchHit(c, title, snippetAt(text, first), true));
-        if (asTyped) typed.add(c.id);
+        hits.push(hit.hit);
+        typed ||= hit.typed;
         continue;
       }
       hasMore = true;
-      if (typed.size > 0) break;
-      if (asTyped && further.push(searchHit(c, title, snippetAt(text, first), true)) === TYPED_MAX) break;
+      if (typed) break;
+      if (hit.typed && further.push(hit.hit) === TYPED_MAX) break;
     }
     const page = hits[hits.length - 1]?.seq ?? 0;
-    // Stopped short of a full page: on from the card it did not look at.
     const stopped = reached !== null && hits.length < limit;
+    let all = [...hits, ...further];
+    if (paused) {
+      const readsNow = this.searchReader(botId, workspaceId, opts.turnThread?.());
+      all = all.flatMap((h) => { const c = state.byId.get(h.cardId); return (c && readsNow(c) && wordsHit(c, words)?.hit) || []; });
+    }
     return {
-      hits: [...further, ...hits.filter((h) => typed.has(h.cardId)), ...hits.filter((h) => !typed.has(h.cardId))],
-      nextBefore: stopped ? reached!.seq + 1 : page,
+      hits: all,
+      nextBefore: stopped ? reached!.next : page,
       hasMore: hasMore || reached !== null,
       ...(stopped ? { reached: reached!.at } : {}),
       ...this.searchLost(state),
@@ -1721,7 +1737,7 @@ export class RoomWriter {
   }
 
   /** Whether the bot may be given a card in a search. */
-  searchReader(botId: string, workspaceId: string, turnThread?: ThreadId | null): (c: RoomCard) => boolean {
+  private searchReader(botId: string, workspaceId: string, turnThread?: ThreadId | null): (c: RoomCard) => boolean {
     const hidden = this.hiddenFrom(workspaceId, botId, turnThread);
     const kept = signedInStaysOut(botId);
     return (c) => !isGuestSourcedCard(c) && !hidden(c) && !ownerOnlyHidden(c, false) && !(kept && cardMarkNews(botId, c.marks) === 'signedIn');

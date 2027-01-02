@@ -977,10 +977,9 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
   // An external guest's cards: the owner's views only (see handleRoomRead).
   if (caller.kind !== 'bot') return { ok: true, workspaceId: ws, ...writer.search(ws, terms, { ...from, guests: true, owner: true }) } satisfies RoomSearchResult;
   const { botId } = caller.bot;
-  const turn = (): ThreadId | null => runningWakeThread(deps.ports(), botId);
   const conversation = conversationId(botId);
   const search = (): RoomSearchResult | FactoryRefusal | Promise<RoomSearchResult | FactoryRefusal> => {
-    const scan = writer.searchFor(botId, ws, searchWords(p.query as string), { ...from, turnThread: turn() });
+    const scan = writer.searchFor(botId, ws, searchWords(p.query as string), { ...from, turnThread: () => runningWakeThread(deps.ports(), botId) });
     const first = scan.next();
     if (first.done) return searchAnswer(botId, ws, first.value, p.outside === true);
     const paused = (async (): Promise<RoomSearchPage> => {
@@ -991,13 +990,7 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
       }
     })().finally(() => searching.delete(botId));
     searching.set(botId, paused.then(() => undefined, () => undefined));
-    return paused.then((page) => {
-      // Others ran meanwhile: the answer holds what the bot may have now.
-      if (conversationId(botId) !== conversation) return SEARCH_ENDED;
-      const reads = writer.searchReader(botId, ws, turn());
-      const hits = page.hits.filter((h) => { const c = writer.get(ws, h.cardId); return !!c && reads(c); });
-      return searchAnswer(botId, ws, { ...page, hits }, p.outside === true);
-    });
+    return paused.then((page) => (conversationId(botId) === conversation ? searchAnswer(botId, ws, page, p.outside === true) : SEARCH_ENDED));
   };
   // One at a time for each bot.
   if (!searching.has(botId)) return search();
