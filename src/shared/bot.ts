@@ -194,6 +194,12 @@ export function botEngineGatesTools(engine: BotEngine | undefined): boolean {
   return (engine?.kind ?? DEFAULT_BOT_ENGINE.kind) === 'claude-sdk';
 }
 
+/** Whether wmux sees the bot go to the web: its engine asks wmux before each
+ *  tool, or is a Hermes whose web use marks its conversation. Pure. */
+export function botWebSeen(bot: { engine: BotEngine; web?: boolean }): boolean {
+  return botEngineGatesTools(bot.engine) || botWebApart(bot);
+}
+
 /** Why a bot on such an engine is not woken from a guest's message, or from
  *  anything that follows from one. */
 export const BOT_TAKES_NO_GUEST_WAKES = 'this bot can\'t take guest messages: its engine cannot hold its tools back for them';

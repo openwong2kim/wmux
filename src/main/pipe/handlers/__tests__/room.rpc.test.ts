@@ -15,15 +15,15 @@ import type { WakeItem } from '../../../../shared/wake';
 import { RoomFileStore } from '../../../factory/roomFiles';
 import { __setBotCommandRulesStoreForTesting } from '../../../factory/botCommandRules';
 import { noteFilesTurn, WakeTaint, setWakeTaint } from '../../../factory/wakeTaint';
-import { ROOM_LIMITS, type RoomCard, type ThreadId, type WorkRecord } from '../../../../shared/room';
+import { NO_SEARCH_ORIGIN, ROOM_LIMITS, type RoomCard, type ThreadId, type WorkRecord } from '../../../../shared/room';
 
 const ROOM_TITLE_MAX = ROOM_LIMITS.TITLE_MAX;
 const ROOM_BODY_MAX = ROOM_LIMITS.CARD_BODY_MAX;
 import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
-import { RoomWriter, type FactoryRoomPorts, type RunningWake, writesCleanIn } from '../../../factory/roomWriter';
+import { RoomWriter, setGuestTurnProbe, type FactoryRoomPorts, type RunningWake, writesCleanIn } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
-import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationFolders, conversationMarks, endConversation, noteConversationSaved, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation, takeMarkRefusals, conversationId } from '../../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationFolders, conversationMarks, endConversation, noteConversationSaved, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation, takeMarkRefusals, conversationId, conversationNoted } from '../../../factory/conversationMarks';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
 import { clearSources, noteWebPage, placeSources } from '../../../factory/botWeb';
@@ -1850,14 +1850,17 @@ describe('room.search', () => {
       s.writer.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: 'plum by the owner' });
       s.writer.append({ workspaceId: 'ws1', kind: 'fact', actor: { kind: 'system' }, title: 'plum pull request', notice: { code: 'pr.merged' } });
       s.writer.append({ workspaceId: 'ws1', kind: 'fact', actor: { kind: 'system' }, title: 'plum workers', notice: { code: 'workers.off' } });
-      s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'plum from before' });
+      s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'plum of main on its behalf' });
       startConversation(b.id, clean, { fresh: true });
       const plain = [[undefined, false, true], ['plum workers', true, false], [undefined, false, true], ['plum by the owner', true, false], [undefined, false, true], ['plum own words', true, false], [undefined, false, true]];
       const got = await find(b);
       expect(words(got)).toEqual(plain);
       // Each says when, by whom and where; nothing of main's marks goes along.
       expect((got as { hits: object[] }).hits.every((h) => 'at' in h && 'actor' in h && 'threadId' in h && 'cardId' in h && !('marks' in h) && !('clean' in h))).toBe(true);
-      expect(JSON.stringify(got)).not.toMatch(/from a page|unknown|pull request|from before/);
+      expect(JSON.stringify(got)).not.toMatch(/from a page|unknown|pull request|on its behalf/);
+      // How to get them is said once, with the answer.
+      expect((got as { note?: string }).note).toMatch(/outside: true/);
+      expect((got as { note?: string }).note).not.toMatch(/signed-in/);
       expect([conversationMarks(b.id), saved]).toEqual([clean, []]);
       // Asked for: not before the mark is on disk.
       disk = false;
@@ -1865,8 +1868,15 @@ describe('room.search', () => {
       expect(refused).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('hold text from outside') });
       expect(JSON.stringify(refused)).not.toContain('plum');
       disk = true;
-      expect(words(await find(b, { outside: true })).map(([title]) => title)).toEqual(['plum from before', 'plum workers', 'plum pull request', 'plum by the owner', 'plum from a page', 'plum own words', 'plum unknown']);
+      expect(words(await find(b, { outside: true })).map(([title]) => title)).toEqual(['plum of main on its behalf', 'plum workers', 'plum pull request', 'plum by the owner', 'plum from a page', 'plum own words', 'plum unknown']);
       expect([conversationMarks(b.id)?.tainted, saved]).toEqual([true, [b.id]]);
+      // From then on they come at once, and still not before the mark is on disk.
+      const at = await find(b);
+      expect(words(at).filter(([title]) => title === undefined)).toEqual([]);
+      expect(at).not.toHaveProperty('note');
+      disk = false;
+      expect(await find(b)).toMatchObject({ ok: false, code: 'not_now' });
+      disk = true;
       // A page with none of them marks nobody.
       startConversation(b.id, clean, { fresh: true });
       expect(words(await handleRoomSearch({ query: 'own words', outside: true }, asBot(b), s.deps))).toEqual([['plum own words', true, false]]);
@@ -1923,13 +1933,16 @@ describe('room.search', () => {
   });
 
   it('a Researcher\'s words, and a bot\'s nobody knows, are not stamped clean', async () => {
-    const [a, b] = [bot('ws1', 'lead'), { ...bot('ws1', 'lead'), template: 'researcher' as const }];
-    const s = setup([a, b]);
+    const hermes = (more: Partial<BotProfile> = {}) => bot('ws1', 'lead', { engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'managed' }, ...more });
+    // A Hermes whose web use marks its conversation is one wmux sees; one from before that, the owner's own, or another engine is not.
+    const [a, b, apart] = [bot('ws1', 'lead'), { ...bot('ws1', 'lead'), template: 'researcher' as const }, hermes({ web: true })];
+    const unseen = [hermes(), hermes({ web: true, engine: { kind: 'acp', command: 'hermes', args: ['acp'], preset: 'hermes', mode: 'own' } }), bot('ws1', 'lead', { engine: { kind: 'acp', command: 'other', args: [] } })];
+    const s = setup([a, b, apart, ...unseen]);
     try {
-      for (const by of [a, b]) {
+      for (const by of [a, b, apart, ...unseen]) {
         startConversation(by.id, { tainted: false, signedIn: false }, { fresh: true });
         const r = await handleRoomPost({ kind: 'status', title: 'plum', threadId: 'general' }, asBot(by), s.deps) as { card: RoomCard };
-        expect(s.writer.get('ws1', r.card.id)?.clean, by.id).toBe(by === a ? true : undefined);
+        expect(s.writer.get('ws1', r.card.id)?.clean, by.id).toBe(by === a || by === apart);
       }
       expect(writesCleanIn(a)).toBe(conversationId(a.id));
       expect([writesCleanIn(b), writesCleanIn(null)]).toEqual([null, null]);
@@ -1952,6 +1965,10 @@ describe('room.search', () => {
         const got = await handleRoomSearch({ query: `figures ${mark} 42` }, asBot(a), s.deps) as { hits: object[] };
         expect(got.hits).toEqual([expect.not.objectContaining({ title: expect.anything() })]);
         expect(conversationMarks(a.id), mark).toEqual(is);
+        // And it is said, the time it happens.
+        const note = (r: unknown) => /signed-in app/.test((r as { note?: string }).note ?? '');
+        expect(note(got)).toBe(mark === 'signedIn');
+        expect(note(await handleRoomSearch({ query: `figures ${mark} 42` }, asBot(a), s.deps))).toBe(false);
       }
     } finally {
       __resetConversationMarksForTesting();
@@ -1962,7 +1979,8 @@ describe('room.search', () => {
     const a = bot('ws1', 'lead');
     const s = setup([a]);
     const clean = { tainted: false, signedIn: false };
-    const stamped = async (title: string, deps = s.deps) => s.writer.get('ws1', (await handleRoomPost({ kind: 'status', title, threadId: 'general' }, asBot(a), deps) as { card: RoomCard }).card.id)?.clean === true;
+    const post = async (title: string, more: object = {}, deps: RoomHandlerDeps = s.deps) => s.writer.get('ws1', (await handleRoomPost({ kind: 'status', title, threadId: 'general', ...more } as never, asBot(a), deps) as { card: RoomCard }).card.id)!;
+    const stamped = async (title: string) => (await post(title)).clean === true;
     try {
       startConversation(a.id, clean, { fresh: true });
       expect(await stamped('one')).toBe(true);
@@ -1973,7 +1991,103 @@ describe('room.search', () => {
       expect(await stamped('three')).toBe(false);
       startConversation(a.id, clean, { fresh: true });
       expect(await stamped('four')).toBe(true);
+      setGuestTurnProbe((id) => id === a.id);
+      const guest = await post('five');
+      expect([guest.clean, guest.origin]).toEqual([false, 'guest']);
+      setGuestTurnProbe(null);
+      // While its files are copied the conversation takes something in, or another begins.
+      const at = path.join(fs.realpathSync.native(dir), 'sum.md');
+      fs.writeFileSync(at, 'sum');
+      const meanwhile = (then: () => void): RoomHandlerDeps => ({ ...s.deps, files: () => new RoomFileStore({ root: path.join(dir, 'store') }), fileRoots: async () => { then(); return { roots: [path.dirname(at)], owned: [], base: path.dirname(at) } as never; } });
+      for (const [title, then, is] of [
+        ['six', () => undefined, true],
+        ['seven', () => markConversation(a.id, 'tainted'), false],
+        ['eight', () => startConversation(a.id, clean, { fresh: true }), false],
+      ] as const) {
+        startConversation(a.id, clean, { fresh: true });
+        const card = await post(title, { files: [at] }, meanwhile(then));
+        expect([card.files?.length, card.clean], title).toEqual([1, is]);
+      }
     } finally {
+      setGuestTurnProbe(null);
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a bot\'s card from before the stamp comes with its words, said to be unverified, and marks nobody; one that carries a mark stays outside', async () => {
+    const [a, b] = [bot('ws1', 'lead'), bot('ws1', 'lead')];
+    const s = setup([a, b]);
+    const clean = { tainted: false, signedIn: false };
+    const file = path.join(dir, 'factory', 'rooms', 'ws1.jsonl');
+    /** As an earlier wmux wrote them: without the field. */
+    const older = () => { fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').map((l) => l.replace(/,"clean":(true|false)/, '')).join('\n')); s.writer.unload(); };
+    const find = async () => Object.fromEntries((await handleRoomSearch({ query: 'plum', limit: 50 }, asBot(b), s.deps) as { hits: Array<{ cardId: string; title?: string; outside?: true; unverified?: true }> }).hits
+      .map((h) => [s.writer.get('ws1', h.cardId)!.title, [h.title !== undefined, h.outside === true, h.unverified === true]]));
+    const [OUTSIDE, UNVERIFIED] = [[false, true, false], [true, false, true]];
+    try {
+      startConversation(a.id, clean, { fresh: true });
+      await handleRoomPost({ kind: 'status', title: 'plum old', threadId: 'general' }, asBot(a), s.deps);
+      const plan = await handleRoomPost({ kind: 'proposal', title: 'plum old plan', threadId: 'general' }, asBot(a), s.deps) as { card: RoomCard };
+      s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'plum old from a page', marks: { botId: a.id, conversation: 'x', tainted: true } });
+      s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'plum old from a guest', origin: 'guest' });
+      s.writer.append({ workspaceId: 'ws1', kind: 'fact', actor: { kind: 'system' }, title: 'plum old pull request', notice: { code: 'pr.merged' } });
+      older();
+      // The owner answers an old plan now: its title is as old.
+      expect(await handleRoomResolve({ workspaceId: 'ws1', cardId: plan.card.id, resolution: 'Go' }, OPERATOR, s.deps)).toMatchObject({ ok: true });
+      s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'plum new' });
+      startConversation(b.id, clean, { fresh: true });
+      const all = { 'plum old': UNVERIFIED, 'plum old plan': UNVERIFIED, 'Resolved: plum old plan': UNVERIFIED, 'plum old from a page': OUTSIDE, 'plum old pull request': OUTSIDE, 'plum new': OUTSIDE };
+      expect(await find()).toEqual(all);
+      expect(conversationMarks(b.id)).toEqual(clean);
+      // The clock says nothing of it, and a rewrite of the file keeps it.
+      s.writer.unload();
+      expect(await find()).toEqual(all);
+      expect(fs.readFileSync(file, 'utf8')).toContain('"clean":false');
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a hit without its words notes the connected folders they came from, and does not count as outside text', async () => {
+    const [a, b] = [bot('ws1', 'lead'), bot('ws1', 'lead')];
+    const s = setup([a, b]);
+    const clean = { tainted: false, signedIn: false };
+    let disk = true;
+    setConversationMarkSaver(async () => { if (!disk) throw new Error('disk'); });
+    try {
+      s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: b.id }, title: 'Acme figures', marks: { botId: b.id, conversation: 'x', connectedRead: ['/docs', NO_SEARCH_ORIGIN] } });
+      startConversation(a.id, clean, { fresh: true });
+      disk = false;
+      expect(await handleRoomSearch({ query: 'figures' }, asBot(a), s.deps)).toMatchObject({ ok: false, code: 'not_now' });
+      disk = true;
+      const got = await handleRoomSearch({ query: 'figures' }, asBot(a), s.deps) as { hits: object[] };
+      expect(got.hits).toEqual([expect.not.objectContaining({ title: expect.anything() })]);
+      expect([conversationFolders(a.id), conversationNoted(a.id, 'noSearch'), conversationMarks(a.id)]).toEqual([['/docs'], true, clean]);
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('neither nextBefore nor hasMore tells a bot kept from signed-in data that a card of it matches', () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    setSignedInStaysOut((id) => id === a.id);
+    try {
+      startConversation(a.id, { tainted: false, signedIn: false }, { fresh: true });
+      const kept = (title: string) => s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: 'bot-0000beef' }, title, marks: { botId: 'bot-0000beef', conversation: 'x', tainted: true, signedIn: true } });
+      const own = (title: string) => s.writer.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title })!.seq;
+      const find = (query: string, limit?: number) => handleRoomSearch({ query, ...(limit ? { limit } : {}) }, asBot(a), s.deps);
+      kept('balance 4200');
+      const first = own('balance of the week');
+      const last = own('balance of the day');
+      kept('balance 4200 again');
+      expect(find('balance 4200')).toEqual({ ok: true, workspaceId: 'ws1', hits: [], nextBefore: 0, hasMore: false });
+      expect(find('balance 42')).toEqual(find('balance 99'));
+      expect(find('balance', 1)).toMatchObject({ nextBefore: last, hasMore: true });
+      expect(find('balance', 2)).toMatchObject({ nextBefore: first, hasMore: false });
+    } finally {
+      setSignedInStaysOut(null);
       __resetConversationMarksForTesting();
     }
   });
@@ -1987,11 +2101,27 @@ describe('room.search', () => {
     expect(find()).not.toHaveProperty('incomplete');
     fs.appendFileSync(file, '{"torn\n');
     s.writer.unload();
-    expect(find()).toMatchObject({ hits: [{ title: 'plum' }], incomplete: { upTo: expect.any(Number) } });
+    for (let i = 0; i < 2; i += 1) {
+      expect(find()).toMatchObject({ hits: [{ title: 'plum' }], incomplete: { upTo: expect.any(Number) } });
+      // Also once the file was written again without that line.
+      s.writer.unload();
+    }
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('{"torn');
     fs.renameSync(file, `${file}.away`);
     fs.mkdirSync(file);
     s.writer.unload();
     expect(find()).toMatchObject({ hits: [], incomplete: {} });
+  });
+
+  it('a room past the cards it keeps is not said to be incomplete', () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const writer = new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), log: () => undefined, limits: { maxCards: 3 } });
+    for (let i = 0; i < 9; i += 1) writer.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: `plum ${i}` });
+    expect(writer.ownerCards('ws1', () => true).lostUpTo).toBeGreaterThan(0);
+    const got = handleRoomSearch({ query: 'plum' }, asBot(a), { ...s.deps, writer: () => writer }) as { hits: object[] };
+    expect(got.hits).toHaveLength(3);
+    expect(got).not.toHaveProperty('incomplete');
   });
 
   it('caps a page and pages older hits with before', () => {

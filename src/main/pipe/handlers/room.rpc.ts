@@ -40,7 +40,7 @@ import { decideConnectedRead, within, type ConnectedDecision } from '../../facto
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
-import { noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
+import { noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut, conversationMarks, maybeSignedInNoted } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -105,6 +105,7 @@ import {
   writeFactCards,
   writeBotHookCard,
   isWorkThread,
+  fromBeforeStamp,
   knownClean,
   writesCleanIn,
   type HiddenThread,
@@ -938,6 +939,15 @@ function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, all: T[]):
   return cards;
 }
 
+/** What a bot reads beside hits without their words, or nothing. */
+function searchNote(left: boolean, signedIn: boolean): { note?: string } {
+  const lines = [
+    ...(left ? ['Hits marked outside come without their words: search again with outside: true to get them; this conversation then counts as holding outside text.'] : []),
+    ...(signedIn ? ['One of those may hold something from a signed-in app, so this conversation now counts as one that does.'] : []),
+  ];
+  return lines.length > 0 ? { note: lines.join(' ') } : {};
+}
+
 export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
   const caller = factoryCaller(ctx);
   if ('ok' in caller) return caller;
@@ -969,20 +979,27 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
   });
   if (caller.kind !== 'bot') return { ok: true, workspaceId: ws, ...page } satisfies RoomSearchResult;
   const { botId } = caller.bot;
-  // What a bot is not to have at all is not even named to it. Of the rest it
-  // gets the words wmux holds to be clean (knownClean), others only when it
-  // asks for them.
-  const hits = page.hits.filter((h) => !(signedInStaysOut(botId) && cardMarkNews(botId, h.marks) === 'signedIn'));
-  const told = hits.filter((h) => p.outside === true || !h.outside);
+  // A bot gets the words wmux holds to be clean (knownClean) and those from
+  // before it kept track; others when it asks for them, or when its
+  // conversation holds outside text already.
+  const has = p.outside === true || conversationMarks(botId)?.tainted === true;
+  const told = page.hits.filter((h) => has || !h.outside);
+  const left = page.hits.filter((h) => !told.includes(h));
   const brought = told.some((h) => h.outside);
+  markReader(botId, told);
   // A hit says that its words are there: one that may hold something from a
-  // signed-in app marks as reading it does, also where they are left out.
-  markReader(botId, hits.filter((h) => told.includes(h) || h.marks?.signedIn || h.marks?.maybeSignedIn));
+  // signed-in app marks as reading it does, also where they are left out, and
+  // connected folders are noted.
+  const apps = (): boolean => conversationSignedIn(botId) || maybeSignedInNoted(botId);
+  const before = apps();
+  for (const h of left) noteWordsShown(botId, h.marks);
+  markReader(botId, left.filter((h) => h.marks?.signedIn || h.marks?.maybeSignedIn));
   const result: RoomSearchResult = {
     ok: true,
     workspaceId: ws,
     ...page,
-    hits: hits.map(({ marks: _marks, title, snippet, ...h }) => ({ ...h, ...(told.some((x) => x.cardId === h.cardId) ? { title, snippet } : {}) })),
+    hits: page.hits.map(({ marks: _marks, title, snippet, ...h }) => ({ ...h, ...(told.some((x) => x.cardId === h.cardId) ? { title, snippet } : {}) })),
+    ...searchNote(left.length > 0, !before && apps()),
   };
   return brought ? onceMarked(botId, result, 'some of these hits hold text from outside') : onceNoted(botId, result);
 }
@@ -1070,7 +1087,7 @@ export async function handleRoomResolve(raw: unknown, ctx: RpcContext | undefine
     // It repeats the card's title: as guest-sourced as that card.
     ...(isGuestSourcedCard(card) ? { origin: 'guest' as const } : {}),
     ...(card.marks ? { marks: card.marks } : {}),
-    clean: knownClean(card),
+    clean: fromBeforeStamp(card) ? null : knownClean(card),
   });
   const correction = resolutionCorrection(closed, resolution);
   if (correction) emitHumanCorrection(deps.ports(), correction);

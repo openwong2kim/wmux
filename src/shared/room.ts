@@ -293,14 +293,17 @@ export interface RoomCard {
    *  kept, which reads as unmarked. Never set by a room.post param and never
    *  shown to a bot (cardForBot) or a phone. */
   marks?: CardMarks;
-  /** Main-written, on a bot's own words: wmux held the conversation they come
-   *  from to be clean (roomWriter.ts writesCleanIn); on the owner's answer to a
-   *  card or a question: that was. Absent: it was not, or nobody knows (every card from before
-   *  this). It means what it means for a handoff: no turn of that conversation
-   *  was started by outside text, and nothing marked it since. It does not mean
-   *  that the bot read nothing: a PR or an issue read with its tools in a clean
-   *  turn marks no conversation (main/factory/wakeTaint.ts). */
-  clean?: true;
+  /** Main-written, on a bot's own words, and on the owner's answer to them:
+   *  whether wmux held the conversation they come from to be clean (roomWriter.ts
+   *  writesCleanIn). Absent on such a card: it is from before this. It means what
+   *  it means for a handoff: no turn of that conversation was started by outside
+   *  text, and nothing marked it since. room_search goes by it; room_read gives
+   *  every card with its words, whatever the stamp. It does not tell of what
+   *  marks no conversation: a PR or an issue the bot read with its tools in a
+   *  clean turn (main/factory/wakeTaint.ts), another bot's marked words it quotes
+   *  (conversationMarks.ts cardMarkNews), a worker's report, text the owner
+   *  pasted, and a suggestion the owner sent before there was `drafted`. */
+  clean?: boolean;
   /** Main-written, on the owner's message: it was sent from a suggestion, whose
    *  words came from what a bot had read (main/factory/lookPending.ts). */
   drafted?: true;
@@ -568,10 +571,13 @@ export interface RoomSearchHit {
   /** To a bot: wmux does not hold it to be without outside text (roomWriter.ts
    *  knownClean). */
   outside?: true;
+  /** To a bot: written before wmux kept track of that (fromBeforeStamp). */
+  unverified?: true;
 }
 
 /** A hit as a caller gets it: to a bot, one marked `outside` has its words
- *  only when it asked for them (RoomSearchParams.outside). */
+ *  only when it asked for them (RoomSearchParams.outside) or its conversation
+ *  holds outside text already. */
 export type RoomSearchAnswerHit = Omit<RoomSearchHit, 'marks' | 'title' | 'snippet'> & Partial<Pick<RoomSearchHit, 'title' | 'snippet'>>;
 
 export interface RoomSearchResult {
@@ -585,6 +591,8 @@ export interface RoomSearchResult {
   /** The chat file could not be read, or not all of it: cards of up to then
    *  (absent: of any time) may be missing. Absent: nothing is known missing. */
   incomplete?: { upTo?: number };
+  /** To a bot: which words were left out, and what the hits did. */
+  note?: string;
 }
 
 export interface RoomThreadsParams { workspaceId?: string; }
