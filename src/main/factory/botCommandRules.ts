@@ -75,8 +75,11 @@ export class BotCommandRulesStore {
   /** The file could not be read as this version: nothing is written over it. */
   private readonly locked: boolean;
 
+  /** What the file holds: a change whose save fails goes back to it. */
+  private held: { bots: Record<string, BotCommandRule[]>; off: string[] };
+
   constructor(private readonly file: string) {
-    this.persister = createFilePersister(file, () => ({ version: BOT_COMMAND_RULES_VERSION, bots: Object.fromEntries(this.rules), off: [...this.off] }), { durable: true });
+    this.persister = createFilePersister(file, () => this.snapshot(), { durable: true, ended: (written, saved) => { if (saved) this.held = written; else this.takeBack(written); } });
     let locked = false;
     try {
       const raw = readVersionedFile(file, BOT_COMMAND_RULES_VERSION);
@@ -93,6 +96,35 @@ export class BotCommandRulesStore {
       console.warn(`[factory] bot command rules not loaded (every bot keeps the built-in list only): ${String(err)}`);
     }
     this.locked = locked;
+    this.held = this.snapshot();
+  }
+
+  private snapshot() {
+    return { version: BOT_COMMAND_RULES_VERSION, bots: Object.fromEntries(this.rules), off: [...this.off] };
+  }
+
+  /** What this write would have changed goes back, but for what was changed
+   *  again since: the next write holds that. */
+  private takeBack(written: { bots: Record<string, BotCommandRule[]>; off: string[] }): void {
+    for (const botId of new Set([...Object.keys(written.bots), ...Object.keys(this.held.bots)])) {
+      if (this.rules.get(botId) !== written.bots[botId]) continue;
+      const before = this.held.bots[botId];
+      if (before) this.rules.set(botId, before);
+      else this.rules.delete(botId);
+    }
+    for (const botId of new Set([...written.off, ...this.held.off])) {
+      if (this.off.has(botId) !== written.off.includes(botId)) continue;
+      if (this.held.off.includes(botId)) this.off.add(botId);
+      else this.off.delete(botId);
+    }
+  }
+
+  private async save(): Promise<void> {
+    try {
+      await this.persister.schedule();
+    } catch (err) {
+      throw new Error(`It could not be saved, so nothing changed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /** The owner's rules for one bot ([] when none). */
@@ -114,7 +146,7 @@ export class BotCommandRulesStore {
     if (refusal) throw new Error(refusal);
     if (parsed.length === 0) this.rules.delete(botId);
     else this.rules.set(botId, parsed as BotCommandRule[]);
-    await this.persister.schedule();
+    await this.save();
   }
 
   /** A removed bot's rules and switch go (none when the file is locked). */
@@ -122,7 +154,7 @@ export class BotCommandRulesStore {
     if (this.locked) return;
     const had = this.rules.delete(botId);
     if (!this.off.delete(botId) && !had) return;
-    await this.persister.schedule();
+    await this.save();
   }
 
   /** Whether `botId` may run commands: on unless the owner switched it off,
@@ -137,7 +169,7 @@ export class BotCommandRulesStore {
     if (typeof botId !== 'string' || botId.length === 0) throw new Error('a bot id is required');
     if (enabled) this.off.delete(botId);
     else this.off.add(botId);
-    await this.persister.schedule();
+    await this.save();
   }
 }
 

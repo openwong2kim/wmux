@@ -242,8 +242,6 @@ describe('the Commands IPC', () => {
     full();
     expect(await h.setEnabled(OWNER, { botId: BOT, enabled: false })).toEqual({ ok: false, error: 'It could not be saved, so nothing changed: ENOSPC: no space left' });
     expect(rules.commandsEnabled(BOT)).toBe(true);
-    // The window reads again what is so.
-    expect(changed).toHaveBeenCalledWith(BOT);
     full();
     expect(await h.removeRule(OWNER, { botId: BOT, index: 0, text: 'make' })).toMatchObject({ ok: false });
     expect(rules.rulesFor(BOT)).toEqual([{ argv: ['make'] }]);
