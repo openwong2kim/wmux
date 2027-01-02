@@ -374,10 +374,14 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     expect(h.router.list()).toHaveLength(HANDOFF_LIMITS.MAX_PER_RUN + 1);
     expect(await h.router.askPerson(binding(lead), { title: 'q', body: '' })).toMatchObject({ ok: false, code: 'max_per_run' });
     expect(h.router.list()).toHaveLength(HANDOFF_LIMITS.MAX_PER_RUN + 1);
-    // The next turn starts anew.
+    // The next turn starts anew. One refused send said again is one, and leaves room for others.
+    h.wake.id = { wakeId: 'w-3', attempt: 1 } as never;
+    for (let i = 0; i < 50; i += 1) expect(h.router.send(binding(lead), { kind: 'result', replyTo: 'h-made-up', title: 'r', body: '', clientHandoffId: 'same' })).toMatchObject({ ok: false, code: 'no_addressee' });
+    expect(send()).toMatchObject({ code: 'no_addressee' });
+    expect(h.router.list({ limit: 200 })).toHaveLength(HANDOFF_LIMITS.MAX_PER_RUN + 3);
     h.wake.id = { wakeId: 'w-2', attempt: 1 } as never;
     for (let i = 0; i < 40; i += 1) await h.router.askPerson(binding(lead), { title: `q${i}`, body: '' });
-    expect(h.router.list({ limit: 200 })).toHaveLength(2 * (HANDOFF_LIMITS.MAX_PER_RUN + 1));
+    expect(h.router.list({ limit: 200 })).toHaveLength(2 * (HANDOFF_LIMITS.MAX_PER_RUN + 1) + 2);
   });
 
   it('a wake the queue does not take is a failed hop: refused, not left delivered', async () => {

@@ -950,7 +950,7 @@ export class HandoffRouter {
 
   private countInTurn(wake: RunningWake | null, result: HandoffResult): HandoffResult {
     const turn = this.inTurn(wake);
-    if (!turn || (!result.ok && result.handoffId === undefined) || (result.ok && result.duplicate)) return result;
+    if (!turn || result.duplicate || (!result.ok && result.handoffId === undefined)) return result;
     this.sentInTurn.delete(turn.key);
     this.sentInTurn.set(turn.key, turn.count + 1);
     if (this.sentInTurn.size > 1000) {
