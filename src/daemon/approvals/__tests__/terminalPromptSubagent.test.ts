@@ -156,6 +156,7 @@ const HOOK = {
   toolName: 'Bash',
   toolInput: { command: COMMAND } as Record<string, unknown>,
   hookSessionId: SESSION,
+  agentId: 'a1b2c3d4e5f6a7b8c',
 };
 
 let tmpDir: string;
@@ -182,6 +183,8 @@ function makeRegistry(screen: readonly string[], opts: { pending?: PendingToolUs
     // Measured: the lead's transcript has no unanswered tool_use (the
     // subagent runs in the background), so the record binds by the hook.
     pendingToolUse: () => opts.pending ?? null,
+    // And the subagent has no transcript here.
+    sessionToolUses: async () => ({ lead: { waiting: opts.pending ? [opts.pending] : [], done: [] }, agents: new Map() }),
     agentSessionId: () => SESSION,
     promptReadDelay: async () => undefined,
     now: () => clock.now,
@@ -190,7 +193,7 @@ function makeRegistry(screen: readonly string[], opts: { pending?: PendingToolUs
   return { registry, writes, clock };
 }
 
-async function create(h: ReturnType<typeof makeRegistry>, note: Partial<typeof HOOK> = {}): Promise<ApprovalRequest> {
+async function create(h: ReturnType<typeof makeRegistry>, note: Partial<Omit<typeof HOOK, 'agentId'> & { agentId: string | undefined }> = {}): Promise<ApprovalRequest> {
   await h.registry.noteTerminalPrompt({ sessionId: 'pty-a', agent: 'claude', ...HOOK, ...note });
   const [record] = h.registry.list().pending;
   if (!record) throw new Error('no record');
@@ -256,6 +259,7 @@ describe('a subagent\'s safety-check record', () => {
   it.each([
     ['the hook names another command', WHOLE.screen, { toolInput: { command: COMMAND.replace('rm -f', 'rm -rf') } }],
     ['the dialog cannot be read (no question row)', WHOLE.screen.map((row) => row.replace('Do you want to proceed?', 'Proceed')), {}],
+    ['the hook names no subagent', WHOLE.screen, { agentId: undefined }],
   ])('%s → informational: no question, no choices, no fingerprint', async (_label, screen, note) => {
     const h = makeRegistry(screen);
     const record = await create(h, note);

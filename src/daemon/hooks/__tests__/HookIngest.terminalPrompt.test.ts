@@ -108,6 +108,24 @@ describe('HookIngest — terminal_prompt records', () => {
       expect(f.terminalPrompts[0]).not.toHaveProperty('agentId');
     });
 
+    it('tells which subagent ended', () => {
+      const ended: string[] = [];
+      const ingest = new HookIngest({
+        listLiveSessions: () => [{ id: 'pty-a', cwd: '/repo', env: { WMUX_WORKSPACE_ID: 'ws-1' } }],
+        emitAgentEvent: () => undefined,
+        emitDetectorEvent: () => undefined,
+        applyResumeBinding: () => undefined,
+        approvals: {
+          noteHookAwaitingInput: () => undefined,
+          noteGateAwaiting: () => 'gate-id',
+          expireForSession: () => undefined,
+          endAgent: (_id, agentId) => { ended.push(agentId); },
+        },
+      });
+      for (const payload of [{ agent_id: 'a1' }, {}]) ingest.handle(makeSignal({ kind: 'agent.subagent_stop', payload: { hook_event_name: 'SubagentStop', ...payload } }));
+      expect(ended).toEqual(['a1']);
+    });
+
     it('tells which subagents still run when the lead\'s turn ends, and has a card that stays watched', () => {
       const ended: string[][] = [];
       const expired: string[] = [];

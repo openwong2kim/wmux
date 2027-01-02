@@ -131,6 +131,7 @@ import { parseBotApprovalPushRows, type BotApprovalPushRow } from '../shared/bot
 import { parseBotPromptPushRows, type BotPromptPushRow } from '../shared/botPromptPush';
 import { readPendingToolUse } from './transcript/pendingToolUse';
 import { AgentToolUsesReader } from './transcript/agentToolUses';
+import { processStartedAt } from './transcript/agentProcessStart';
 import { STALL_AGENT, StallWatch, lastHumanPrompt, readTranscriptTail, spinnerTokenCount, stopAndPrefill } from './transcript/stallWatch';
 import { isClaudeFamilyAgent } from './approvals/terminalPrompt';
 import { StateWriter, scrubPersistedCredentials, detachedExpired } from './StateWriter';
@@ -1082,6 +1083,9 @@ function passedOverByDialogKey(sessionId: string, revision: number | undefined, 
   if (revision !== undefined) unsentPasteHolds?.passedOver(sessionId, revision, writer);
 }
 
+/** The pid of the agent a pane runs now, once its process is known. */
+let claudePid: ((sessionId: string) => number | undefined) | null = null;
+
 /**
  * Build the registry. Split out of main() only so the two dependencies that
  * need a live sessionManager can be closures over it.
@@ -1151,7 +1155,8 @@ function createApprovalRegistry(sessionManager: DaemonSessionManager): ApprovalR
     },
     sessionToolUses: async (sessionId) => {
       const transcriptPath = transcriptProjector?.transcriptPath(sessionId) ?? null;
-      return transcriptPath ? agentToolUsesReader.read(transcriptPath) : null;
+      const pid = claudePid?.(sessionId);
+      return transcriptPath ? agentToolUsesReader.read(transcriptPath, pid === undefined ? undefined : processStartedAt(pid)) : null;
     },
     // The pane's own Claude session: its bound transcript's basename.
     agentSessionId: (sessionId) => {
@@ -9435,7 +9440,7 @@ function wireEvents(
       running.rebase = true;
       return;
     }
-    const hasPrompt = (): boolean => registry.list().pending
+    const hasPrompt = (): boolean => registry.subagentAsks(sessionId) || registry.list().pending
       .some((r) => r.sessionId === sessionId && r.kind === 'terminal_prompt');
     const requests = (): number => hookIngest?.permissionRequestCount(sessionId) ?? 0;
     if (!hasPrompt()) return;
@@ -9465,7 +9470,8 @@ function wireEvents(
         if (!(await registry.dialogGoneFromScreen(sessionId))) continue;
         if (sweep.rebase || requests() !== baseline) continue;
         await registry.expireForSession(sessionId, 'screen-cleared', 'terminal_prompt');
-        return;
+        // A request too young for two looks to end it: looked at once more.
+        if (!registry.subagentAsks(sessionId)) return;
       }
     })().catch((err: unknown) => log('warn', `[approvals] lapsed permission request sweep failed for ${sessionId}: ${String(err)}`))
       .finally(() => { lapseSweeps.delete(sessionId); });
@@ -12142,6 +12148,7 @@ async function main(): Promise<void> {
     watcher: new WslPidWatcher(),
     isRunning: (agent) => checkWslAgentRunning(agent),
   });
+  claudePid = (id) => identifiedAgentPid(agentProcessTracker.identityFor(id), agentProcessTracker.pidFor(id));
   wslAgentFor = (id) => {
     const agent = agentProcessTracker.wslAgentFor(id);
     const slug = agentProcessTracker.identityFor(id)?.slug;

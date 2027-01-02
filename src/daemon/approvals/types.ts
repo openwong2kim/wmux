@@ -812,6 +812,8 @@ export interface ApprovalHookSink {
    * Optional so a sink that predates it ends the turn as any other.
    */
   endTurnBehindAgents?(sessionId: string, running: readonly string[]): boolean;
+  /** A subagent's run is over: what it asked no longer waits. */
+  endAgent?(sessionId: string, agentId: string): void;
   /**
    * The agent is starting another tool: retire the pane's pending
    * AskUserQuestion record if a screen read shows its question is gone.

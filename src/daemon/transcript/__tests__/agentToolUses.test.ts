@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AgentToolUsesReader, READ_BYTES_MAX, type TranscriptCalls } from '../agentToolUses';
+import { processStartedAt } from '../agentProcessStart';
 import type { PendingToolUse } from '../pendingToolUse';
 
 const side = { isSidechain: true };
@@ -141,6 +142,29 @@ describe('a session\'s transcripts', () => {
     const lstat = fs.promises.lstat.bind(fs.promises);
     vi.spyOn(fs.promises, 'lstat').mockImplementation((async (p: fs.PathLike) => (p === file ? stat : lstat(p))) as typeof fs.promises.lstat);
     expect((await read()).agents).toEqual({ a1: 'unreadable' });
+  });
+});
+
+describe('transcripts of an earlier run of the CLI', () => {
+  it('wait for nothing, with an open call or half a last line, however often they are read', async () => {
+    const started = Date.now();
+    const old = [agent('a1', [prompt, call('a1', 'never answered')]), agent('b2', [prompt], '{"type":"assis')];
+    for (const file of old) fs.utimesSync(file, new Date(started - 3_600_000), new Date(started - 3_600_000));
+    agent('c3', [prompt, call('c1', 'now')]);
+    const reader = new AgentToolUsesReader();
+    const waitingFor = async (at?: number) => Object.fromEntries([...(await reader.read(lead, at)).agents as Map<string, TranscriptCalls>].map(([id, of]) => [id, calls(of)]));
+    expect(await waitingFor()).toEqual({ a1: [waits('a1', 'never answered')], b2: 'unreadable', c3: [waits('c1', 'now')] });
+    expect(await waitingFor(started)).toEqual({ a1: [], b2: [], c3: [waits('c1', 'now')] });
+    // The agent was resumed: its file is of this run now.
+    fs.appendFileSync(old[0]!, `${JSON.stringify(call('a2', 'again'))}\n`);
+    expect(await waitingFor(started)).toMatchObject({ a1: [waits('a2', 'again')] });
+  });
+
+  it('are told by when this process started', () => {
+    const at = processStartedAt(process.pid);
+    expect(at).toBeDefined();
+    expect(Math.abs(at! - (Date.now() - process.uptime() * 1_000))).toBeLessThan(3_000);
+    expect(processStartedAt(0)).toBeUndefined();
   });
 });
 

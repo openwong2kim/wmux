@@ -636,6 +636,9 @@ function agentBinding(evidence: PermissionEvidence, agentId: string, uses: Sessi
   };
 }
 
+/** A request younger than this may not have its dialog drawn yet. */
+const REQUEST_DRAWN_MS = 5_000;
+
 /** One line of log-safe text: control characters gone, capped. */
 function logText(raw: string | undefined, max = 160): string {
   // eslint-disable-next-line no-control-regex -- stripping them is the point
@@ -857,6 +860,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    */
   private readonly permissionEvidence = new Map<string, PermissionEvidence[]>();
   private evidenceSeq = 0;
+  /** When the first of the latest looks in a row that showed no dialog was made (dialogGoneFromScreen). */
+  private readonly noDialogSince = new Map<string, number>();
   /** The calls whose PermissionRequest is gone already, by id. */
   private readonly settledCalls = new Set<string>();
   /**
@@ -1889,9 +1894,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    */
   private bindingFor(sessionId: string, note: TerminalPromptNote, parsed: ParsedTerminalPrompt | null, uses: SessionToolUses | null): ToolCallBinding | null {
     const evidence = this.soleEvidence(sessionId);
-    if (evidence?.agentId && parsed && !parsed.plan && parsed.topRuleFound && titleFromSubagent(parsed.title)) {
-      return agentBinding(evidence, evidence.agentId, uses);
-    }
+    const fromAgent = !!parsed && !parsed.plan && parsed.topRuleFound && titleFromSubagent(parsed.title);
+    if (evidence?.agentId && fromAgent) return agentBinding(evidence, evidence.agentId, uses);
     let pending: PendingToolUse | null = null;
     try {
       pending = this.deps.pendingToolUse?.(sessionId) ?? null;
@@ -1923,7 +1927,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         input: evidence.input,
         ...(evidence.promptId ? { promptId: evidence.promptId } : {}),
         // The dialog is the lead's, or does not show whose it is; the request is a subagent's.
-        ...(evidence.agentId && parsed ? { unbindable: true } : {}),
+        // Or the dialog is a subagent's, and the request names none.
+        ...(parsed && (evidence.agentId || fromAgent) ? { unbindable: true } : {}),
       };
     }
     if (note.toolInput && note.toolName) return { name: note.toolName, input: note.toolInput, unbindable: true };
@@ -2046,10 +2051,28 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * wants a few in a row before it believes the dialog is gone.
    */
   async dialogGoneFromScreen(sessionId: string): Promise<boolean> {
+    const at = this.now();
     const screen = await this.readPromptScreenSafely(sessionId);
     if (!screen || !screen.rows.some((row) => row.trim().length > 0)) return false;
-    if (this.parseActiveDialog(screen) !== null) return false;
-    return !screenShowsActiveDialog(screen.rows) && !screenShowsPermissionDialog(screen.rows);
+    const gone = this.parseActiveDialog(screen) === null && !screenShowsActiveDialog(screen.rows) && !screenShowsPermissionDialog(screen.rows);
+    const since = this.noDialogSince.get(sessionId);
+    if (!gone) this.noDialogSince.delete(sessionId);
+    else if (since === undefined) this.noDialogSince.set(sessionId, at);
+    // Twice in a row: whoever asked before the first look no longer waits. A
+    // stopped subagent's hook says nothing, and its request would stand in the
+    // way of every later Allow.
+    else this.keepEvidence(sessionId, (e) => e.at > since - REQUEST_DRAWN_MS);
+    return gone;
+  }
+
+  /** Is a PermissionRequest of a subagent pending on this pane? Nothing but the screen may tell its end (dialogGoneFromScreen). */
+  subagentAsks(sessionId: string): boolean {
+    return (this.permissionEvidence.get(sessionId) ?? []).some((e) => e.agentId !== undefined);
+  }
+
+  /** This subagent's run is over (its SubagentStop): it waits for nothing. */
+  endAgent(sessionId: string, agentId: string): void {
+    this.keepEvidence(sessionId, (e) => e.agentId !== agentId);
   }
 
   /** The bytes that press `key` in this pane (a win32 Esc record on Windows, #1915). */
@@ -2426,8 +2449,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * The lead's turn is over while these subagents (the Stop hook's
    * `background_tasks`) still run: everything of the pane expires as at any
    * turn's end, but not what one of them asks. Its dialog stays up, and its
-   * PermissionRequest is sent only once. True when such a card stays: whoever
-   * called watches the screen for its end, as no turn of the lead says it.
+   * PermissionRequest is sent only once. True when such a card stays, or is
+   * still being made: whoever called watches the screen for its end, as no turn
+   * of the lead says it.
    */
   endTurnBehindAgents(sessionId: string, running: readonly string[]): boolean {
     // Not by `running`: it need not name a subagent's own subagents (dropSettled).
@@ -2435,7 +2459,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     this.turnSeq.set(sessionId, (this.turnSeq.get(sessionId) ?? 0) + 1);
     const stays = (r: ApprovalRequest): boolean => r.pressedAt === undefined && [SOME_AGENT, ...running].includes(identityOf(r)?.askedBy ?? '');
     void this.mutate(() => this.expirePendingWhere((r) => r.sessionId === sessionId && !stays(r), 'turn-ended'));
-    return this.requests.some((r) => r.state === 'pending' && r.sessionId === sessionId && stays(r));
+    return this.subagentAsks(sessionId) || this.requests.some((r) => r.state === 'pending' && r.sessionId === sessionId && stays(r));
   }
 
   /**
@@ -2944,7 +2968,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       // the same whole input (and the same turn, when the hook named one); a
       // transcript call that has appeared since must be that call too.
       const evidence = this.soleEvidence(record.sessionId);
-      if (!evidence || !sameCall(evidence)) return 'call';
+      if (!evidence || evidence.agentId !== undefined || !sameCall(evidence)) return 'call';
       if (call.promptId && evidence.promptId && evidence.promptId !== call.promptId) return 'call';
       if (pending && !sameCall(pending)) return 'call';
     }
@@ -3557,7 +3581,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       }
       const row = feedback ? live.parsed.plan?.feedback : live.parsed.plan?.approve;
       if (!row || live.parsed.cut || row.label !== action.label) return refuse('prompt-changed');
-      if (feedback) return this.driveFeedback(params, record, live, row.key, answer, audit);
+      if (feedback) return this.driveFeedback(params, record, live, row.key, answer, audit, asked);
 
       const refusedWrite = await this.reauthorize(params, record);
       if (refusedWrite) {
@@ -3640,6 +3664,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     feedbackKey: string,
     answer: NonNullable<ApprovalResolveParams['decisionAnswer']>,
     audit: (outcome: string) => void,
+    asked: string,
   ): Promise<ApprovalResolveResult> {
     const writeStepKey = this.deps.writeStepKey!;
     const sessionId = record.sessionId;
@@ -3776,7 +3801,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         const revision = at === 0 ? read.mark.keyInputRevision : step!.expectedRevision;
         const incarnation = at === 0 ? read.mark.incarnation : step!.incarnation;
         const since = markSince(now, revision, incarnation, read.mark);
-        if (!now) return { result: 'moved' };
+        if (!now || (at === 0 && this.askedNow(sessionId) !== asked)) return { result: 'moved' };
         if (since !== 'same') return { result: since };
         let written: number | null = null;
         try {
@@ -3837,8 +3862,10 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         // Output since the read: read again (and prove again, for the first key).
         if (at === 0) {
           const again = await this.readActiveDialog(sessionId);
-          if (!again || (await this.provenDialog(record, again)).why !== 'ok') return unwritten('retry');
+          const proof = again && await this.provenDialog(record, again);
+          if (!again || proof?.why !== 'ok') return unwritten('retry');
           read = again;
+          asked = proof.asked;
         }
         if (this.now() > deadline) return at > 0 ? stop(changed(), 'deadline') : unwritten('deadline');
         continue;
