@@ -34,6 +34,9 @@ export interface BotGroup {
   threadId: ThreadId;
   createdAt: number;
   updatedAt: number;
+  /** Saved without any bot, which only a repair does: until the owner adds one,
+   *  no bot reads it. Not one whose bots were deleted since. */
+  repaired?: true;
 }
 
 export const BOT_GROUP_LIMITS = {

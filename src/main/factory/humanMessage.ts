@@ -437,13 +437,14 @@ function waitingOnOwner(writer: RoomWriter, workspaceId: string, threadId: Threa
 /** The live group whose work a thread is: the group a coordinator's
  *  request thread was opened in (RoomWriter.summary's groupId), else — for
  *  a thread no 1:1 started — the group living in General, whose view shows
- *  every other thread of the room. Null when there is none. */
+ *  every other thread of the room. Null when there is none, or it has no bot
+ *  (a repaired one): the message then goes to the room's. */
 function linkedGroup(writer: RoomWriter, ports: Partial<FactoryRoomPorts>, workspaceId: string, threadId: ThreadId) {
   if (threadId === GENERAL_THREAD || dmThreadBot(threadId) || groupThreadGroup(threadId)) return null;
   try {
     const summary = writer.summary(workspaceId, threadId);
-    if (summary.groupId) return safeGroup(ports, workspaceId, groupThreadId(summary.groupId));
-    return summary.dmBotId ? null : safeGroup(ports, workspaceId, GENERAL_THREAD);
+    const group = summary.groupId ? safeGroup(ports, workspaceId, groupThreadId(summary.groupId)) : summary.dmBotId ? null : safeGroup(ports, workspaceId, GENERAL_THREAD);
+    return group && group.memberIds.length > 0 ? group : null;
   } catch {
     return null;
   }

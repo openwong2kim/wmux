@@ -13,7 +13,6 @@ import type { FactoryBotRow } from '../Room/factoryPorts';
 import type { BotGroupPort } from '../Room/botGroups';
 import BotAvatar from '../Room/BotAvatar';
 import { isOwnHermesEngine } from '../../../shared/bot';
-import { GENERAL_THREAD } from '../../../shared/room';
 import Dialog, { DialogBody, DialogHeader } from '../ui/Dialog';
 import Input from '../ui/Input';
 import Select from '../ui/Select';
@@ -31,7 +30,7 @@ export type GroupDialogStart =
   | { kind: 'edit'; group: BotGroup };
 
 /** Why Create / Save is not possible yet, as an i18n key, or null. `single`: a
- *  shared chat whose workspace has one bot. Pure. */
+ *  group that exists, of a workspace with one bot (a repaired one). Pure. */
 export function groupFormBlocked(name: string, picked: readonly string[], available: number, single = false): string | null {
   if (available < BOT_GROUP_LIMITS.MEMBERS_MIN && !single) return 'botsPage.group.needTwoBots';
   if (!normalizeGroupName(name)) return 'botsPage.group.needName';
@@ -66,7 +65,7 @@ export default function BotsGroupDialog({ start, bots, workspaces, port, t, onDo
     [bots, workspaceId],
   );
   const chosen = picked.filter((id) => here.some((r) => r.bot.id === id));
-  const blocked = groupFormBlocked(name, chosen, here.length, editing?.threadId === GENERAL_THREAD && here.filter((r) => !isOwnHermesEngine(r.bot.engine)).length === 1);
+  const blocked = groupFormBlocked(name, chosen, here.length, !!editing && here.filter((r) => !isOwnHermesEngine(r.bot.engine)).length === 1);
 
   const toggle = (id: string) => setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   const save = async () => {

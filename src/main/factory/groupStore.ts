@@ -75,6 +75,8 @@ export function parseStoredGroup(raw: unknown): StoredGroup | null {
   if (!thread || (thread !== GENERAL_THREAD && groupThreadGroup(thread) !== r.id)) return null;
   const name = r.name === '' ? '' : normalizeGroupName(r.name);
   if (name === null || (name === '' && thread !== GENERAL_THREAD)) return null;
+  // Deleted or not cannot be told: not read as a live one.
+  if (r.deletedAt !== undefined && typeof r.deletedAt !== 'number') return null;
   if (!Array.isArray(r.memberIds) || !r.memberIds.every((m) => typeof m === 'string' && BOT_ID_RE.test(m))) return null;
   const memberIds = [...new Set(r.memberIds as string[])].slice(0, BOT_GROUP_LIMITS.MEMBERS_MAX);
   return {
@@ -111,8 +113,6 @@ export class GroupStore {
   /** Set by a repair that could not tell which workspaces had a shared chat:
    *  where no entry says, no bot reads `general` up to then. */
   private sharedClosedUntil: number | null = null;
-  /** The last save failed: the file is older than what is here. */
-  private unsaved = false;
   private readonly persister: FilePersister;
   private readonly now: () => number;
   private readonly newId: () => string;
@@ -193,23 +193,16 @@ export class GroupStore {
    *  in the place of each entry that cannot be read, so that nothing opens: the
    *  owner adds the bots. An entry that may be any workspace's shared chat, and
    *  a list that cannot be read at all, give each workspace they close one. A
-   *  group chat of its own whose workspace is not told does not come back.
+   *  group chat of its own whose workspace is not told does not come back. It
+   *  works on what was read as wmux started: a file mended by hand since is
+   *  copied aside like a damaged one, and counts after a restart instead.
    *  `unnamed`: the name for those whose name cannot be read. */
-  async repair(unnamed: string): Promise<{ ok: true } | BotGroupRefusal> {
-    await this.persister.settled();
-    const bak = `${this.file}.bak`;
-    const isList = (r: Record<string, unknown> | null): boolean => r?.version === GROUPS_FILE_VERSION && Array.isArray(r.groups);
-    // It may have been put right by hand meanwhile. Only the file itself is
-    // read again: its backup is older than what is here, and a file that is gone
-    // would read as no groups at all.
-    if (!this.unsaved && isList(rawList(this.file))) this.load();
+  repair(unnamed: string): { ok: true } | BotGroupRefusal {
     const bots = this.opts.bots?.() ?? null;
     if (!bots) return { ok: false, code: 'not_started', message: 'The bots are not loaded yet. Try again in a moment.' };
     const whole = this.unreadable !== null;
-    if (!this.damaged()) {
-      this.told();
-      return { ok: true };
-    }
+    if (!this.damaged()) return { ok: true };
+    const bak = `${this.file}.bak`;
     const raws = [this.file, bak].map(rawList);
     if (whole && raws.some((r) => typeof r?.version === 'number' && r.version > GROUPS_FILE_VERSION)) {
       return { ok: false, code: 'store_unreadable', message: 'A newer version of wmux saved the group chats. Update wmux to open them.' };
@@ -230,10 +223,10 @@ export class GroupStore {
     const entries = whole ? told.flatMap((r) => r!.groups as unknown[]) : this.lost;
     const at = this.now();
     const label = normalizeGroupName(unnamed) ?? 'Shared chat (repaired)';
-    const put = (workspaceId: string, threadId: ThreadId, name: string, deletedAt?: unknown): void => {
+    const put = (workspaceId: string, threadId: ThreadId, name: string, deleted = false): void => {
       const id = groupThreadGroup(threadId) ?? this.mintId();
       if (this.groups.some((g) => g.id === id || (g.workspaceId === workspaceId && g.threadId === threadId))) return;
-      this.groups = [...this.groups, { id, workspaceId, name, memberIds: [], threadId, createdAt: at, updatedAt: at, ...(typeof deletedAt === 'number' ? { deletedAt } : {}) }];
+      this.groups = [...this.groups, { id, workspaceId, name, memberIds: [], threadId, createdAt: at, updatedAt: at, ...(deleted ? { deletedAt: at } : {}) }];
     };
     // Which workspaces had a shared chat is told by a list saved after the move
     // of rooms into groups, and by nothing else.
@@ -247,10 +240,13 @@ export class GroupStore {
         everywhere ||= shared;
         continue;
       }
+      // One that was deleted stays so, from now: what was said since was closed
+      // while the entry could not be read.
+      const deleted = typeof r.deletedAt === 'number';
       // Without its thread it may be the shared chat, or one of its own.
-      if (shared) put(r.workspaceId, GENERAL_THREAD, r.name === '' ? '' : name, thread ? r.deletedAt : undefined);
-      if (!thread && typeof r.id === 'string' && GROUP_ID_RE.test(r.id)) put(r.workspaceId, groupThreadId(r.id), name, r.deletedAt);
-      if (thread && groupThreadGroup(thread)) put(r.workspaceId, thread, name, r.deletedAt);
+      if (shared) put(r.workspaceId, GENERAL_THREAD, r.name === '' ? '' : name, deleted && !!thread);
+      if (!thread && typeof r.id === 'string' && GROUP_ID_RE.test(r.id)) put(r.workspaceId, groupThreadId(r.id), name, deleted);
+      if (thread && groupThreadGroup(thread)) put(r.workspaceId, thread, name, deleted);
     }
     if (everywhere) {
       for (const ws of new Set(bots.map((b) => b.workspaceId))) put(ws, GENERAL_THREAD, label);
@@ -358,9 +354,9 @@ export class GroupStore {
     }
     let memberIds = g.memberIds;
     if (patch.memberIds !== undefined) {
-      // A repaired shared chat may be of a workspace with one bot.
+      // A repaired chat may be of a workspace with one bot.
       const here = (this.opts.bots?.() ?? []).filter((b) => b.workspaceId === g.workspaceId && b.ownHermes !== true).length;
-      const members = this.checkMembers(g.workspaceId, patch.memberIds, g.threadId === GENERAL_THREAD && here === 1 ? 1 : BOT_GROUP_LIMITS.MEMBERS_MIN);
+      const members = this.checkMembers(g.workspaceId, patch.memberIds, here === 1 ? 1 : BOT_GROUP_LIMITS.MEMBERS_MIN);
       if (!members.ok) return members;
       memberIds = members.ids;
     }
@@ -413,6 +409,7 @@ export class GroupStore {
       threadId: g.threadId,
       createdAt: g.createdAt,
       updatedAt: g.updatedAt,
+      ...(g.memberIds.length === 0 ? { repaired: true as const } : {}),
     };
   }
 
@@ -424,10 +421,7 @@ export class GroupStore {
   }
 
   private changed(): void {
-    void this.persister.schedule().then(() => { this.unsaved = false; }, (err) => {
-      this.unsaved = true;
-      this.log(`${path.basename(this.file)} not written: ${String(err)}`);
-    });
+    void this.persister.schedule().catch((err) => this.log(`${path.basename(this.file)} not written: ${String(err)}`));
     this.told();
   }
 

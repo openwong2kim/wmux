@@ -98,7 +98,7 @@ export function removeGroup(raw: unknown, deps: GroupIpcDeps): BotGroupRemoveRes
 
 /** Repair a damaged list (GroupStore.repair). `name`: for a chat whose own
  *  cannot be read, in the owner's language. */
-export async function repairGroups(raw: unknown, deps: GroupIpcDeps): Promise<BotGroupRemoveResult> {
+export function repairGroups(raw: unknown, deps: GroupIpcDeps): BotGroupRemoveResult {
   const store = deps.store();
   if (!store) return NOT_STARTED;
   const { name } = params(raw);

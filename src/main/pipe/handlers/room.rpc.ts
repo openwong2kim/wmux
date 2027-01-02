@@ -161,14 +161,14 @@ export function botReadsEveryRoom(ports: Partial<FactoryRoomPorts>, botId: strin
 }
 
 /** Whether a bot reads the group chat living in a thread of a room: one of
- *  its members now, or a Coordinator, which reads every room; one without bots
- *  (repaired, or all of them deleted) is read by none. A group chat that was
+ *  its members now, or a Coordinator, which reads every room; one that a
+ *  repair left without bots is read by none. A group chat that was
  *  deleted is read by none, in `general` what was said up to then
  *  (`at`, default now); a `general` that never was one by every bot. */
 export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: string, threadId: ThreadId, botId: string, at = Infinity): boolean {
   const group = ports.groups?.byThread(workspaceId, threadId);
   if (!group) return threadId === GENERAL_THREAD && at > (ports.groups?.roomGroupUntil?.(workspaceId) ?? -Infinity);
-  return group.memberIds.includes(botId) || (group.memberIds.length > 0 && botReadsEveryRoom(ports, botId));
+  return group.memberIds.includes(botId) || (!group.repaired && botReadsEveryRoom(ports, botId));
 }
 
 type HopRecord = Pick<Handoff, 'from' | 'to' | 'status' | 'opensThread' | 'openedIn' | 'threadId' | 'replyTo' | 'forHop' | 'turnHop' | 'askedAt'> & Partial<Pick<Handoff, 'attribution'>>;
