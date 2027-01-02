@@ -1,0 +1,271 @@
+// Permission dialogs of a background agent, as Claude Code draws them while the
+// lead has nothing to do: the key hint has a part more (`tab to amend · ctrl+x
+// ctrl+k twice to stop background agents · esc to cancel`), which a narrow pane
+// cuts, a narrow pane draws the title in two columns, and the call is in the
+// agent's own transcript, not in the lead's. None of them could be allowed from
+// the phone. Real screens (fixtures/claude-dialogs) with made-up words.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ApprovalRegistry, type PromptScreenMark } from '../ApprovalRegistry';
+import { type ApprovalRequest, TERMINAL_PROMPT_WEB_ANSWER, TERMINAL_PROMPT_WEB_DECLINE } from '../types';
+import { screenShowsLiveAgent } from '../../recoveryHint';
+import { screenBlocksChatSend, screenShowsActiveDialog, screenShowsPermissionDialog } from '../../transcript/chatScreenGate';
+import type { PendingToolUse } from '../../transcript/pendingToolUse';
+import { parseAskPicker } from '../askPicker';
+import { parsePlanPrompt, parseTerminalPrompt, terminalPromptAnswerability, toolOfDialog } from '../terminalPromptParse';
+
+const DIR = path.join(__dirname, 'fixtures', 'claude-dialogs');
+interface Call { tool: string; input: Record<string, string> }
+interface Run { cols: number; agent: Call[]; calls: Call[]; frames: Array<{ screen: string[] }> }
+const run = (name: string, version = '2.1.358'): Run =>
+  JSON.parse(fs.readFileSync(path.join(DIR, version, `claude-${name}.json`), 'utf8')) as Run;
+const parse = (r: Run, frame = 0) => parseTerminalPrompt(r.frames[frame]!.screen, { cols: r.cols })!;
+
+describe('the key hint while a background agent runs', () => {
+  it.each([
+    ['agent-short-down-44x40', '2.1.358', 'Bash', ['1', '4'], true],
+    ['agent-short-down-60x40', '2.1.358', 'Bash', ['1', '4'], true],
+    ['agent-short-down-120x40', '2.1.358', 'Bash', ['1', '4'], true],
+    ['agent-short-down-44x40', '2.1.339', 'Bash', ['1', '4'], true],
+    ['agent-danger-down-44x40', '2.1.358', 'Bash', ['1', '2'], true],
+    ['agent-danger-down-60x40', '2.1.358', 'Bash', ['1', '2'], true],
+    ['agent-search-show-44x40', '2.1.358', 'WebSearch', ['1'], true],
+    ['agent-tall-show-44x40', '2.1.358', undefined, ['1', '2'], false],
+    ['agent-tall-show-60x40', '2.1.358', undefined, ['1', '2'], false],
+  ] as const)('%s (%s) is active', (name, version, tool, keys, whole) => {
+    const r = run(name, version);
+    r.frames.forEach((_, i) => {
+      expect(parse(r, i)).toMatchObject({ active: true, topRuleFound: whole, cut: false, fingerprint: parse(r).fingerprint });
+    });
+    const parsed = parse(r);
+    expect(toolOfDialog(parsed)).toBe(tool);
+    if (tool === 'Bash') {
+      expect(parsed.title).toBe('Bash command · from the general-purpose agent');
+      expect(parsed.descriptionRows.join(' ')).toBe(r.agent[0]!.input.description);
+    }
+    expect(terminalPromptAnswerability(parsed).choices.map((c) => c.key)).toEqual(keys);
+  });
+
+  it('is that part and no other', () => {
+    const r = run('agent-short-down-60x40');
+    const rows = r.frames[0]!.screen;
+    const at = rows.findIndex((row) => row.includes('tab to amend'));
+    const active = (part: string): boolean => {
+      const copy = [...rows];
+      copy[at] = ` tab to amend · ${part} · esc to cancel`;
+      return parseTerminalPrompt(copy, { cols: r.cols })!.active;
+    };
+    for (const part of ['ctrl+x ctrl+k twice to stop background agents', 'ctrl+x ctrl+k twice to sto…', 'ctrl+x …', 'c…']) expect(active(part), part).toBe(true);
+    for (const part of ['ctrl+x ctrl+k twice to sto', 'ctrl+x ctrl+k to delete', 'enter to select', 'shift+tab to approve…', 'ctrl+x ctrl+k twice to stop background agents now']) {
+      expect(active(part), part).toBe(false);
+    }
+  });
+
+  // Measured: the hint of a question and of a plan stays what it is, as the
+  // lead is at work then, and an agent cannot ask either itself.
+  it('is not under the lead\'s own question, plan or command', () => {
+    expect(parseAskPicker(run('ask-lead-ask-digit-60x40').frames[0]!.screen)).not.toBeNull();
+    expect(parsePlanPrompt(run('lead-plan-show-60x40').frames[0]!.screen)).toMatchObject({ active: true, cut: false });
+    expect(parse(run('lead-bash-show-60x40'))).toMatchObject({ active: true, title: 'Bash command' });
+    for (const name of ['ask-lead-ask-digit-60x40', 'lead-plan-show-60x40', 'lead-bash-show-60x40']) {
+      expect(run(name).frames[0]!.screen.join('\n')).not.toContain('ctrl+x');
+    }
+  });
+
+  it.each(['agent-short-down-44x40', 'agent-danger-down-60x40', 'agent-tall-show-44x40'])('%s holds the keyboard for every other reader of the screen', (name) => {
+    const rows = run(name).frames[0]!.screen;
+    expect(screenShowsActiveDialog(rows)).toBe(true);
+    expect(screenShowsPermissionDialog(rows)).toBe(true);
+    expect(screenBlocksChatSend(rows)).toBe(true);
+    expect(screenShowsLiveAgent(rows, 'claude')).toBe(true);
+  });
+});
+
+describe('a title in two columns', () => {
+  const r = run('agent-short-down-44x40');
+  const rows = r.frames[0]!.screen;
+  const at = rows.findIndex((row) => row.includes('· from the general-purpose'));
+  const titled = (...title: string[]) => parseTerminalPrompt([...rows.slice(0, at), ...title, ...rows.slice(at + 2)], { cols: r.cols })!;
+
+  it('is one title, whichever column is the longer one', () => {
+    expect(rows[at + 1]).toMatch(/^ command +agent$/);
+    expect(titled(' PowerShell · from the', ' command    general-purpose', '            agent')).toMatchObject({
+      title: 'PowerShell command · from the general-purpose agent', descriptionRows: ['Try the publish step'],
+    });
+  });
+
+  it('is left as it is when it is none that wmux knows', () => {
+    for (const title of [[' Edit       · from the general-purpose', ' file       agent'], [' Bash       · from the general-purpose', ' command on build-box agent']]) {
+      const parsed = titled(...title);
+      expect(toolOfDialog(parsed), title[0]).toBeUndefined();
+      expect(parsed.title).not.toMatch(/agent$/);
+    }
+  });
+});
+
+let tmpDir: string;
+beforeEach(() => { tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-prompt-agents-')); });
+afterEach(() => { fs.rmSync(tmpDir, { recursive: true, force: true }); });
+
+const AGENT = 'a1b2c3d4e5f6a7b8c';
+const waiting = (id: string, call: Call): PendingToolUse => ({ id, name: call.tool, input: call.input });
+
+/** A pane whose screen is `r`, drawn for a call of the agent AGENT. */
+function make(r: Run) {
+  const call = r.agent[0]!;
+  const logs: string[] = [];
+  const h = {
+    rows: r.frames[0]!.screen,
+    lead: null as PendingToolUse | null,
+    /** The agent's own transcript (null: none), and who else waits. */
+    transcript: { own: [waiting('toolu_agent', call)], whole: true, others: (): PendingToolUse[] => [] } as { own: PendingToolUse[]; whole: boolean; others: () => PendingToolUse[] } | null,
+    mark: { bytes: 1, keyInputRevision: 3, incarnation: 'inc-1' } as PromptScreenMark,
+    now: 1_800_000_000_000,
+    writes: [] as string[],
+  };
+  let next = 1;
+  const registry = new ApprovalRegistry({
+    wmuxDir: tmpDir,
+    readScreenTail: async () => [...h.rows],
+    writeToSession: (_id, data) => { h.writes.push(data); return true; },
+    readPromptScreen: async () => ({ rows: h.rows, cols: r.cols, mark: { ...h.mark } }),
+    promptScreenMark: () => ({ ...h.mark }),
+    pendingToolUse: () => h.lead,
+    agentToolUses: (_session, agentId) => (agentId === AGENT ? h.transcript : null),
+    agentSessionId: () => 'session-1',
+    promptReadDelay: async () => undefined,
+    schedule: (fn) => { void fn(); return () => undefined; },
+    log: (_level, message) => { logs.push(message); },
+    now: () => h.now,
+    newId: () => `req-${next++}`,
+  });
+  const hook = (made: Call = call, agentId: string | undefined = AGENT) => registry.noteTerminalPrompt({
+    sessionId: 'pty-a', agent: 'claude', source: 'hook', toolName: made.tool, toolInput: made.input, hookSessionId: 'session-1', ...(agentId ? { agentId } : {}),
+  });
+  const pending = (): ApprovalRequest => registry.list().pending.find((p) => p.kind === 'terminal_prompt')!;
+  const press = (record: ApprovalRequest, key: string) => registry.resolve({
+    id: record.id, decision: key === '1' ? 'approve' : 'deny', choiceKey: key, promptFingerprint: record.promptFingerprint,
+    resolvedBy: 'device Test phone (dev-1)', terminalPromptAnswer: TERMINAL_PROMPT_WEB_ANSWER,
+  });
+  const logged = (text: RegExp) => vi.waitFor(() => { expect(logs.join('\n')).toMatch(text); }, { timeout: 10_000 });
+  return { h, registry, call, hook, pending, press, logged };
+}
+
+const TALL = run('agent-tall-show-44x40');
+/** Another call whose last rows are those of the tall one. */
+const sameTail: Call = { tool: 'Bash', input: { ...TALL.agent[0]!.input, command: `echo "something else first"\n${TALL.agent[0]!.input.command!}` } };
+
+describe('a background agent\'s dialog is answered from the phone', () => {
+  it.each([
+    ['agent-short-down-44x40', '4'], ['agent-short-down-60x40', '4'], ['agent-short-down-120x40', '4'],
+    ['agent-danger-down-44x40', '2'], ['agent-danger-down-60x40', '2'], ['agent-danger-down-120x40', '2'],
+    ['agent-tall-show-44x40', '2'], ['agent-tall-show-60x40', '2'], ['agent-tall-show-120x40', '2'],
+  ])('%s: allowed with 1, refused with %s, declined with Esc', async (name, no) => {
+    for (const key of ['1', no, 'esc']) {
+      const t = make(run(name));
+      await t.hook();
+      const record = t.pending();
+      expect(record.choices).toEqual([{ key: '1', label: 'Yes' }, { key: no, label: 'No' }]);
+      expect(t.registry.terminalPromptDetail(record.id)).toMatchObject({ command: t.call.input.command, truncated: false });
+      t.h.now += 3_000;
+      expect(await (key === 'esc'
+        ? t.registry.resolve({ id: record.id, decision: 'deny', resolvedBy: 'phone', terminalPromptDecline: TERMINAL_PROMPT_WEB_DECLINE })
+        : t.press(record, key))).toMatchObject({ ok: true });
+      expect(t.h.writes).toEqual([key === 'esc' ? '\x1b' : key]);
+    }
+  });
+
+  it('while the lead works on something else', async () => {
+    for (const name of ['agent-short-down-60x40', 'agent-tall-show-60x40']) {
+      const t = make(run(name));
+      const lead: Call = { tool: 'Bash', input: { command: 'npm test', description: 'Run the tests' } };
+      t.h.lead = { ...waiting('toolu_lead', lead), unanswered: 1 };
+      t.h.transcript!.others = () => [waiting('toolu_lead', lead), waiting('toolu_third', { tool: 'Agent', input: { prompt: 'x' } })];
+      await t.hook();
+      t.h.now += 3_000;
+      expect(await t.press(t.pending(), '1'), name).toMatchObject({ ok: true });
+    }
+  });
+
+  it('by its hook alone when its title is on screen and its transcript is not there', async () => {
+    const t = make(run('agent-short-down-44x40'));
+    t.h.transcript = null;
+    await t.hook();
+    t.h.now += 3_000;
+    expect(await t.press(t.pending(), '1')).toMatchObject({ ok: true });
+  });
+});
+
+describe('a background agent\'s dialog whose title is off the screen is not offered', () => {
+  type T = ReturnType<typeof make>;
+  it.each<[string, (t: T) => void]>([
+    ['when the agent has no transcript', (t) => { t.h.transcript = null; }],
+    ['when the call has its result', (t) => { t.h.transcript!.own = []; }],
+    ['when the agent waits for another call', (t) => { t.h.transcript!.own = [waiting('toolu_agent', sameTail)]; }],
+    ['when the agent waits for two calls', (t) => { t.h.transcript!.own.push(waiting('toolu_more', { tool: 'Read', input: { file_path: '/etc/hostname' } })); }],
+    ['when the agent waits for the same call twice', (t) => { t.h.transcript!.own.push(waiting('toolu_more', t.call)); }],
+    ['when not all of its waiting calls are known', (t) => { t.h.transcript!.whole = false; }],
+    ['when another agent waits with a call that fits the same rows', (t) => { t.h.transcript!.others = () => [waiting('toolu_other', sameTail)]; }],
+    ['when the others cannot be read', (t) => { t.h.transcript!.others = () => { throw new Error('gone'); }; }],
+    ['when its command is not the one on screen', (t) => { t.h.rows = t.h.rows.map((row) => row.replace('rm -rf "$STAGE"/*', 'rm -rf "$OTHER"/*')); }],
+  ])('%s', async (_when, change) => {
+    const t = make(TALL);
+    change(t);
+    await t.hook();
+    expect(t.pending()).not.toHaveProperty('choices');
+    await t.logged(/screen shape outcome=not-bound .* cut=false/);
+  });
+
+  it('when the hook names no agent, or another one', async () => {
+    for (const agentId of ['', 'ffffffffffffffff0']) {
+      const t = make(TALL);
+      await t.hook(t.call, agentId);
+      expect(t.pending()).not.toHaveProperty('choices');
+      await t.logged(/screen shape outcome=not-bound/);
+    }
+  });
+
+  it('when two agents ask at once', async () => {
+    for (const second of [sameTail, TALL.agent[0]!]) {
+      const t = make(TALL);
+      await Promise.all([t.hook(), t.hook(second, 'ffffffffffffffff0')]);
+      expect(t.pending()).not.toHaveProperty('choices');
+      await t.logged(/screen shape outcome=not-bound/);
+    }
+  });
+});
+
+describe('an allow does not reach another dialog', () => {
+  type T = ReturnType<typeof make>;
+  it.each<[string, string, (t: T) => unknown]>([
+    ['call', 'a second agent asks before it comes', (t) => t.hook(sameTail, 'ffffffffffffffff0')],
+    ['call', 'the call has its result by then', (t) => { t.h.transcript!.own = []; }],
+    ['call', 'the agent made the same call again', (t) => { t.h.transcript!.own = [waiting('toolu_later', t.call)]; }],
+    ['call', 'another call that fits waits by then', (t) => { t.h.transcript!.others = () => [waiting('toolu_other', sameTail)]; }],
+    ['input', 'a key was typed since', (t) => { t.h.mark.keyInputRevision++; }],
+    ['input', 'the pane is a new one', (t) => { t.h.mark.incarnation = 'inc-2'; }],
+    ['screen', 'the dialog has another command', (t) => { t.h.rows = t.h.rows.map((row) => row.replace('rm -rf "$STAGE"/*', 'rm -rf "$OTHER"/*')); }],
+  ])('%s: %s', async (why, _when, change) => {
+    const t = make(TALL);
+    await t.hook();
+    const record = t.pending();
+    expect(record.choices).toHaveLength(2);
+    t.h.now += 3_000;
+    await change(t);
+    expect(await t.press(record, '1')).toMatchObject({ ok: false, reason: 'prompt-changed' });
+    await t.logged(new RegExp(`outcome=prompt-changed:${why}`));
+    expect(t.h.writes).toEqual([]);
+  });
+
+  it('nor the lead\'s own dialog with the agent\'s very command', async () => {
+    const r = run('agent-short-down-60x40');
+    const t = make(r);
+    t.h.rows = t.h.rows.map((row) => row.replace(' · from the general-purpose agent', ''));
+    t.h.lead = { ...waiting('toolu_lead', { tool: 'Bash', input: { ...t.call.input, description: 'Another one' } }), unanswered: 1 };
+    await t.hook();
+    expect(t.pending()).not.toHaveProperty('choices');
+    await t.logged(/screen shape outcome=not-bound/);
+  });
+});

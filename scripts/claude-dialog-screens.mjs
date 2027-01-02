@@ -242,7 +242,6 @@ function startStandIn(cases, seen, talk) {
       const content = (body.messages ?? []).filter((m) => m.role === 'user')
         .flatMap((m) => (typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content));
       const results = content.filter((b) => b.type === 'tool_result').map((b) => (typeof b.content === 'string' ? b.content : JSON.stringify(b.content)));
-      if (results.length > 0) seen.push(results.at(-1));
       const [, who, name] = content.map((b) => /^(case|agent of) (\S+)$/m.exec(b.text ?? '')).find(Boolean) ?? [];
       const { questions, agent, calls: own = [{ tool: 'AskUserQuestion', input: { questions } }] } = cases[name] ?? {};
       const calls = who === 'agent of' ? agent : agent ? [background(name), ...own] : own;
@@ -250,7 +249,10 @@ function startStandIn(cases, seen, talk) {
       const asks = name && call && body.tools?.length > 0; // the request for a title has no tools
       const drawsIt = name && (who === 'agent of') === (agent?.length > 0); // whose call the case is about
       if (drawsIt && asks && results.length === calls.length - 1) talk.called = true;
-      if (drawsIt && results.length >= calls.length) talk.answered = true;
+      if (drawsIt && results.length > 0 && results.length >= calls.length) {
+        talk.answered = true;
+        seen.push(results.at(-1));
+      }
       if (who === 'agent of' && !call) return; // no answer: this agent goes on running
       // `<plan file>`: the path Claude names when it finds no plan to show.
       const plan = results.map((text) => /no file at (\S+\.md)/.exec(text)?.[1]).find(Boolean);

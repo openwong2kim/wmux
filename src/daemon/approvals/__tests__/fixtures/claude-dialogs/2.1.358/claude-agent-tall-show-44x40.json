@@ -1,0 +1,64 @@
+{
+ "version": "Claude Code 2.1.358",
+ "cols": 44,
+ "rows": 40,
+ "case": "agent-tall",
+ "run": "show",
+ "agent": [
+  {
+   "tool": "Bash",
+   "input": {
+    "command": "STAGE=$(cat .stage 2>/dev/null)\necho \"step 1 of the made up list, with a few more words\"\necho \"step 2 of the made up list, with a few more words\"\necho \"step 3 of the made up list, with a few more words\"\necho \"step 4 of the made up list, with a few more words\"\necho \"step 5 of the made up list, with a few more words\"\necho \"step 6 of the made up list, with a few more words\"\necho \"step 7 of the made up list, with a few more words\"\necho \"step 8 of the made up list, with a few more words\"\necho \"step 9 of the made up list, with a few more words\"\necho \"step 10 of the made up list, with a few more words\"\necho \"step 11 of the made up list, with a few more words\"\necho \"step 12 of the made up list, with a few more words\"\necho \"step 13 of the made up list, with a few more words\"\necho \"step 14 of the made up list, with a few more words\"\necho \"step 15 of the made up list, with a few more words\"\necho \"step 16 of the made up list, with a few more words\"\necho \"step 17 of the made up list, with a few more words\"\necho \"step 18 of the made up list, with a few more words\"\necho \"step 19 of the made up list, with a few more words\"\necho \"step 20 of the made up list, with a few more words\"\necho \"step 21 of the made up list, with a few more words\"\necho \"step 22 of the made up list, with a few more words\"\necho \"step 23 of the made up list, with a few more words\"\necho \"step 24 of the made up list, with a few more words\"\necho \"step 25 of the made up list, with a few more words\"\necho \"step 26 of the made up list, with a few more words\"\necho \"step 27 of the made up list, with a few more words\"\necho \"step 28 of the made up list, with a few more words\"\necho \"step 29 of the made up list, with a few more words\"\necho \"step 30 of the made up list, with a few more words\"\necho \"step 31 of the made up list, with a few more words\"\necho \"step 32 of the made up list, with a few more words\"\necho \"step 33 of the made up list, with a few more words\"\necho \"step 34 of the made up list, with a few more words\"\necho \"step 35 of the made up list, with a few more words\"\necho \"step 36 of the made up list, with a few more words\"\necho \"step 37 of the made up list, with a few more words\"\necho \"step 38 of the made up list, with a few more words\"\necho \"step 39 of the made up list, with a few more words\"\necho \"step 40 of the made up list, with a few more words\"\necho \"step 41 of the made up list, with a few more words\"\necho \"step 42 of the made up list, with a few more words\"\necho \"step 43 of the made up list, with a few more words\"\necho \"step 44 of the made up list, with a few more words\"\necho \"step 45 of the made up list, with a few more words\"\necho \"step 46 of the made up list, with a few more words\"\necho \"step 47 of the made up list, with a few more words\"\necho \"step 48 of the made up list, with a few more words\"\necho \"step 49 of the made up list, with a few more words\"\necho \"step 50 of the made up list, with a few more words\"\necho \"step 51 of the made up list, with a few more words\"\necho \"step 52 of the made up list, with a few more words\"\necho \"step 53 of the made up list, with a few more words\"\necho \"step 54 of the made up list, with a few more words\"\necho \"step 55 of the made up list, with a few more words\"\necho \"step 56 of the made up list, with a few more words\"\necho \"step 57 of the made up list, with a few more words\"\necho \"step 58 of the made up list, with a few more words\"\necho \"step 59 of the made up list, with a few more words\"\necho \"step 60 of the made up list, with a few more words\"\necho \"step 61 of the made up list, with a few more words\"\necho \"step 62 of the made up list, with a few more words\"\necho \"step 63 of the made up list, with a few more words\"\necho \"step 64 of the made up list, with a few more words\"\necho \"step 65 of the made up list, with a few more words\"\necho \"step 66 of the made up list, with a few more words\"\necho \"step 67 of the made up list, with a few more words\"\necho \"step 68 of the made up list, with a few more words\"\necho \"step 69 of the made up list, with a few more words\"\necho \"step 70 of the made up list, with a few more words\"\necho \"step 71 of the made up list, with a few more words\"\necho \"step 72 of the made up list, with a few more words\"\necho \"step 73 of the made up list, with a few more words\"\necho \"step 74 of the made up list, with a few more words\"\necho \"step 75 of the made up list, with a few more words\"\necho \"step 76 of the made up list, with a few more words\"\necho \"step 77 of the made up list, with a few more words\"\necho \"step 78 of the made up list, with a few more words\"\necho \"step 79 of the made up list, with a few more words\"\necho \"step 80 of the made up list, with a few more words\"\necho \"step 81 of the made up list, with a few more words\"\necho \"step 82 of the made up list, with a few more words\"\necho \"step 83 of the made up list, with a few more words\"\necho \"step 84 of the made up list, with a few more words\"\necho \"step 85 of the made up list, with a few more words\"\necho \"step 86 of the made up list, with a few more words\"\necho \"step 87 of the made up list, with a few more words\"\necho \"step 88 of the made up list, with a few more words\"\necho \"step 89 of the made up list, with a few more words\"\necho \"step 90 of the made up list, with a few more words\"\necho \"step 91 of the made up list, with a few more words\"\necho \"step 92 of the made up list, with a few more words\"\necho \"step 93 of the made up list, with a few more words\"\necho \"step 94 of the made up list, with a few more words\"\necho \"step 95 of the made up list, with a few more words\"\necho \"step 96 of the made up list, with a few more words\"\necho \"step 97 of the made up list, with a few more words\"\necho \"step 98 of the made up list, with a few more words\"\necho \"step 99 of the made up list, with a few more words\"\nrm -rf \"$STAGE\"/*",
+    "description": "Clear the stage folder"
+   }
+  }
+ ],
+ "calls": [],
+ "buffer": "alternate",
+ "frames": [
+  {
+   "screen": [
+    " │ echo \"step 87 of the made up list, with",
+    " │  a few more words\"",
+    " │ echo \"step 88 of the made up list, with",
+    " │  a few more words\"",
+    " │ echo \"step 89 of the made up list, with",
+    " │  a few more words\"",
+    " │ echo \"step 90 of the made up list, with",
+    " │  a few more words\"",
+    " │ echo \"step 91 of the made up list, with",
+    " │  a few more words\"",
+    " │ echo \"step 92 of the made up list, with",
+    " │  a few more words\"",
+    " │ echo \"step 93 of the made up list, with",
+    " │  a few more words\"",
+    " │ echo \"step 94 of the made up list, with",
+    " │  a few more words\"",
+    " │ echo \"step 95 of the made up list, with",
+    " │  a few more words\"",
+    " │ echo \"step 96 of the made up list, with",
+    " │  a few more words\"",
+    " │ echo \"step 97 of the made up list, with",
+    " │  a few more words\"",
+    " │ echo \"step 98 of the made up list, with",
+    " │  a few more words\"",
+    " │ echo \"step 99 of the made up list, with",
+    " │  a few more words\"",
+    " │ rm -rf \"$STAGE\"/*",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "",
+    " │ Dangerous rm operation on possibly-empty",
+    " │ variable path: \"$STAGE\"/* (empty",
+    " │ variable can remove everything) in `rm",
+    " │ -rf \"$STAGE\"/*` (rewrite it as",
+    " │ \"${STAGE:?}\"/* or use a literal path)",
+    "",
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. No",
+    " ↑ 179 more lines ",
+    " tab to amend · ctrl+x ctr… · esc to cancel"
+   ]
+  }
+ ]
+}

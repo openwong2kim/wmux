@@ -105,6 +105,15 @@ describe('HookIngest — terminal_prompt records', () => {
       }));
       expect(f.terminalPrompts).toMatchObject([{ hookSessionId: 'sess-1', promptId: 'prompt-1', source: 'hook' }]);
       expect(f.terminalPrompts[0]).not.toHaveProperty('toolUseId');
+      expect(f.terminalPrompts[0]).not.toHaveProperty('agentId');
+    });
+
+    it('carries the agent_id of a subagent\'s call', () => {
+      const f = makeIngest();
+      f.ingest.handle(makeSignal({
+        payload: { ...PERMISSION_REQUEST, session_id: 'sess-1', agent_id: 'a1b2c3d4e5f6a7b8c', agent_type: 'general-purpose' },
+      }));
+      expect(f.terminalPrompts).toMatchObject([{ hookSessionId: 'sess-1', agentId: 'a1b2c3d4e5f6a7b8c' }]);
     });
 
     it('carries the one rule permission_suggestions offers, read-only; nothing for another shape', () => {
