@@ -579,7 +579,7 @@ describe('lookups the runtime and rooms read', () => {
     // A wake about one task names it (a question asked in it is about it).
     const task = queue.enqueue({ botId: 'bot-4', workspaceId: 'ws-1', reason: { kind: 'facts', factIds: ['task.input_required:wtask-7@2'], trigger: { kind: 'task.input_required' } }, priority: 1 });
     queue.start(task?.id ?? '');
-    expect(runningWakeOf('bot-4')).toEqual({ wakeId: task?.id, askedAt: task?.enqueuedAt, attempt: 1, reasonKind: 'facts', taskId: 'wtask-7' });
+    expect(runningWakeOf('bot-4')).toEqual({ wakeId: task?.id, askedAt: task?.enqueuedAt, attempt: 1, reasonKind: 'facts', taskId: 'wtask-7', taskIds: ['wtask-7'] });
     const two = queue.enqueue({ botId: 'bot-5', workspaceId: 'ws-1', reason: { kind: 'facts', factIds: ['task.done:wtask-1@2', 'task.done:wtask-2@2'], trigger: { kind: 'task.done' } }, priority: 1 });
     queue.start(two?.id ?? '');
     expect(runningWakeOf('bot-5')?.taskId).toBeUndefined();

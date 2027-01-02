@@ -299,12 +299,16 @@ export class GroupStore {
   }
 
   /** Until when what stands in this thread was said in a group chat the owner
-   *  deleted since, or null. A group chat's own thread is so for good, and as
-   *  long as it cannot be told (the file, or its entry, cannot be read);
-   *  `general` only where the record says it. */
-  goneUntil(workspaceId: string, threadId: ThreadId): number | null {
-    if (groupThreadGroup(threadId)) return this.groups.some((x) => x.threadId === threadId && x.deletedAt === undefined) ? null : Infinity;
-    return this.groups.find((x) => x.workspaceId === workspaceId && x.threadId === threadId)?.deletedAt ?? null;
+   *  deleted since, or null. All of a group chat's own thread is; `sure: false`:
+   *  there is no record of that chat now (the file, or its entry, cannot be
+   *  read). `general` only where the record says it. */
+  chatGone(workspaceId: string, threadId: ThreadId): { until: number; sure: boolean } | null {
+    if (groupThreadGroup(threadId)) {
+      const g = this.groups.find((x) => x.threadId === threadId);
+      return g && g.deletedAt === undefined ? null : { until: Infinity, sure: g !== undefined };
+    }
+    const until = this.groups.find((x) => x.workspaceId === workspaceId && x.threadId === threadId)?.deletedAt;
+    return until === undefined ? null : { until, sure: true };
   }
 
   isMigrated(): boolean {

@@ -472,6 +472,7 @@ export function runningWakeOf(botId: string): RunningWake | null {
     reasonKind: r.kind,
     askedAt: wakeAskedAt(item),
     ...(taskIds.size === 1 ? { taskId: [...taskIds][0] } : {}),
+    ...(taskIds.size > 0 ? { taskIds: [...taskIds] } : {}),
     ...(ownerCardId ? { ownerCardId } : {}),
     ...(r.kind === 'human' && r.fresh ? { sentAgainAt: item.enqueuedAt } : {}),
     ...(since !== undefined && message ? { readBack: { wakeId: message.wakeId, threadId: message.threadId, since } } : {}),

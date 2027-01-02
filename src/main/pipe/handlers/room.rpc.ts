@@ -1167,11 +1167,12 @@ export function registerRoomHandlers(router: Pick<FactoryRouter, 'register'>, de
   router.register(ROOM_RPC.resolve, (raw, ctx) => handleRoomResolve(raw, ctx, deps));
 }
 
-/** Whether the thread is of a task that is on record and neither completed nor
- *  cancelled: a failed one may be taken up again. */
-function taskOpen(threadId: ThreadId): boolean {
-  const row = threadId.startsWith('task:') ? getTaskLedger().get(threadId.slice('task:'.length)) : null;
-  return !!row && row.status !== 'completed' && row.status !== 'cancelled';
+/** Whether the thread is of a task, or one was started in it or on its handoff,
+ *  that is on record and neither completed nor cancelled: a failed one may be
+ *  taken up again. */
+function tasksOpenIn(threadId: ThreadId): boolean {
+  return getTaskLedger().list().some((r) => r.status !== 'completed' && r.status !== 'cancelled'
+    && (`task:${r.id}` === threadId || taskOriginThread(r.dispatch?.threadId) === threadId || (!!r.dispatch?.handoffId && `handoff:${r.dispatch.handoffId}` === threadId)));
 }
 
 // ── Module ─────────────────────────────────────────────────────────────────
@@ -1189,8 +1190,12 @@ export function createRoomModule(
         readsGroup: (workspaceId, threadId, botId, at) => readsGroupChat(resolve(), workspaceId, threadId, botId, at),
         readsEveryRoom: (botId) => botReadsEveryRoom(resolve(), botId),
         workOf: (threadId) => workRecord(threadId, { task: (id) => getTaskLedger().get(id), handoff: (id) => getHandoffRouter()?.get(id), kept: (t) => writer.keptWork(t, true) }),
-        chatGoneUntil: (workspaceId, threadId) => resolve().groups?.goneUntil?.(workspaceId, threadId) ?? null,
-        workOpen: (threadId) => taskOpen(threadId) || getHandoffRouter()?.workOpen(threadId) === true,
+        chatGone: (workspaceId, threadId) => resolve().groups?.chatGone?.(workspaceId, threadId) ?? null,
+        workOpen: (threadId) => tasksOpenIn(threadId) || getHandoffRouter()?.workOpen(threadId) === true,
+        turnWork: (botId) => {
+          const wake = runningWake(resolve(), botId);
+          return [...(wake?.taskIds ?? []).map((id): ThreadId => `task:${id}`), ...(wake?.handoffId ? [`handoff:${wake.handoffId}` as const] : [])];
+        },
         emit: (payload: RoomEventPayload) => {
           const win = deps.getMainWindow();
           if (win && !win.isDestroyed()) win.webContents.send(ROOM_EVENT, payload);
