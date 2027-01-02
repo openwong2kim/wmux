@@ -331,8 +331,13 @@ describe('cross-host delivery, end to end', () => {
     // Its send was refused: no task names it, and it is still there.
     const refused = await stage(1000);
     expect(fs.existsSync(refused)).toBe(true);
-    // eslint-disable-next-line no-await-in-loop -- in order, so the first is the oldest
-    for (let i = 0; i < 100; i += 1) await stage(i);
+    // Sequential writes can share an mtime. Make this copy the unique oldest.
+    const anHourAgo = new Date(Date.now() - 3600_000);
+    fs.utimesSync(refused, anHourAgo, anHourAgo);
+    // eslint-disable-next-line no-await-in-loop -- fill the folder one copy at a time
+    for (let i = 0; i < 99; i += 1) await stage(i);
+    expect(fs.existsSync(refused)).toBe(true);
+    await stage(99);
     expect(fs.existsSync(refused)).toBe(false);
     expect(fs.readdirSync(path.join(a.dir, 'uploads', 'a2a', 'local'))).toHaveLength(100);
   });
