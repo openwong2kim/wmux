@@ -66,6 +66,7 @@ import {
 import {
   decisionForChoiceLabel,
   dialogMatchesToolCall,
+  mayBeDialogOf,
   normalizePromptText,
   parsePlanPrompt,
   parseTerminalPrompt,

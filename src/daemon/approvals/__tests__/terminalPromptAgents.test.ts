@@ -203,7 +203,8 @@ describe('a background agent\'s dialog is answered from the phone', () => {
       const t = make(run(name));
       const lead: Call = { tool: 'Bash', input: { command: 'npm test', description: 'Run the tests' } };
       t.h.lead = { ...waiting('toolu_lead', lead), unanswered: 1 };
-      t.h.transcript!.others = () => [waiting('toolu_lead', lead), waiting('toolu_third', { tool: 'Agent', input: { prompt: 'x' } })];
+      // Under its title nobody else's tool counts; without it, each but a command does.
+      t.h.transcript!.others = () => (name.includes('tall') ? [] : [waiting('toolu_third', { tool: 'Agent', input: { prompt: 'x' } })]);
       await t.hook();
       t.h.now += 3_000;
       expect(await t.press(t.pending(), '1'), name).toMatchObject({ ok: true });

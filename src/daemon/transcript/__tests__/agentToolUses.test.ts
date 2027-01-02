@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AgentToolUsesReader, READ_BYTES_MAX } from '../agentToolUses';
+import type { PendingToolUse } from '../pendingToolUse';
 
 const side = { isSidechain: true };
 const call = (id: string, command: string, message = `msg-${id}`, extra: Record<string, unknown> = side) => ({
@@ -53,7 +54,7 @@ describe('the calls one transcript waits for', () => {
   it('are read back to where that message starts, however long they are', async () => {
     const long = 'x'.repeat(2 * 1024 * 1024);
     const calls = await one('a', [prompt, call('a0', 'y'.repeat(200_000)), result('a0'), call('a1', 'hidden', 'm'), result('a0'), call('a2', long, 'm')]);
-    expect((calls as Array<{ id: string }>).map((c) => c.id)).toEqual(['a1', 'a2']);
+    expect((calls as readonly PendingToolUse[]).map((c) => c.id)).toEqual(['a1', 'a2']);
   });
 
   it('are not known when something may hide one', async () => {
