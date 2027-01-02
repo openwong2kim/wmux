@@ -76,6 +76,7 @@ let groups: BotGroup[];
 let groupCalls: Array<{ op: string; req: unknown }>;
 const groupPort: BotGroupPort = {
   available: true,
+  repair: async () => ({ ok: true }),
   list: async () => ({ ok: true, groups }),
   create: async (req) => {
     groupCalls.push({ op: 'create', req });
