@@ -1246,6 +1246,47 @@ function descriptionRowsSpell(rows: readonly string[], description: string): boo
   return false;
 }
 
+/** Drawn as it is written: no control, format or ignorable characters, no marks, no spaces but the plain ones. */
+const drawnAsWritten = (text: string): boolean => !/[^\P{C}\n\t]|[\p{M}\p{Default_Ignorable_Code_Point}]|[^\P{Z} ]/u.test(text);
+const withoutSpaces = (text: string): string => text.replace(/\s+/g, '');
+/** What Claude draws for a shell call with no description (2.1.292). */
+const SHELL_LABEL = 'Run shell command';
+
+/**
+ * May this dialog be the one for ANOTHER waiting call? True unless it is proven
+ * not to be: an Allow goes to whatever dialog is up, so the doubt counts here
+ * the other way round than in dialogMatchesToolCall.
+ *
+ * A title that names a tool is proof against every other tool. With the title
+ * off the screen only a shell call can be ruled out, by its command and
+ * description: what the other tools' dialogs show is not known, and none is
+ * known never to ask (with a rule that says so, Agent and ToolSearch do too).
+ */
+export function mayBeDialogOf(parsed: ParsedTerminalPrompt, name: string, input: Record<string, unknown>): boolean {
+  const tool = parsed.title === undefined ? undefined : toolOfDialog(parsed);
+  if (tool !== undefined && tool !== name) return false;
+  const text = (field: string): string | undefined => (typeof input[field] === 'string' ? input[field] : undefined);
+  const rows = parsed.commandRows.map(withoutSpaces).filter(Boolean);
+  if (rows.length === 0) return true;
+  if (name === 'Bash' || name === 'PowerShell') {
+    const command = text('command');
+    const described = text('description') ?? '';
+    if (command === undefined || !drawnAsWritten(command) || !drawnAsWritten(described)) return true;
+    const [c, d] = [withoutSpaces(command), withoutSpaces(described || SHELL_LABEL)];
+    // The whole dialog is there: so is the whole command.
+    if (tool !== undefined && parsed.topRuleFound) return [c, c + d, d + c].includes(rows.join(''));
+    return (c + d).includes(rows[0]!) || (d + c).includes(rows[0]!);
+  }
+  const field = tool === undefined ? undefined : ({ WebFetch: 'url', WebSearch: 'query', Read: 'file_path' } as Record<string, string>)[name];
+  const shown = field === undefined ? undefined : text(field);
+  if (!shown || !drawnAsWritten(shown)) return true;
+  let href = shown;
+  if (name === 'WebFetch') {
+    try { href = new URL(shown.trim()).href; } catch { return true; }
+  }
+  return [shown, href].some((s) => rows.join('').includes(withoutSpaces(s)));
+}
+
 /**
  * Is this dialog the one for this tool call? The dialog's title must name the
  * call's tool, and its command rows must be exactly the call's full command —

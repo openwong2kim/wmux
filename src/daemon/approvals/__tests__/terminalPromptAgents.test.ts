@@ -12,7 +12,7 @@ import { ApprovalRegistry, type PromptScreenMark } from '../ApprovalRegistry';
 import { type ApprovalRequest, TERMINAL_PROMPT_WEB_ANSWER, TERMINAL_PROMPT_WEB_DECLINE } from '../types';
 import { screenShowsLiveAgent } from '../../recoveryHint';
 import { screenBlocksChatSend, screenShowsActiveDialog, screenShowsPermissionDialog } from '../../transcript/chatScreenGate';
-import type { AgentToolUses } from '../../transcript/agentToolUses';
+import { AgentToolUsesReader, type SessionToolUses, type WaitingCalls } from '../../transcript/agentToolUses';
 import type { PendingToolUse } from '../../transcript/pendingToolUse';
 import { parseAskPicker } from '../askPicker';
 import { parsePlanPrompt, parseTerminalPrompt, terminalPromptAnswerability, toolOfDialog } from '../terminalPromptParse';
@@ -118,6 +118,8 @@ afterEach(() => { fs.rmSync(tmpDir, { recursive: true, force: true }); });
 
 const AGENT = 'a1b2c3d4e5f6a7b8c';
 const OTHER = 'ffffffffffffffff0';
+/** One agent's waiting calls, and who else waits (null: not all known). */
+interface Transcript { own: WaitingCalls; others: () => readonly PendingToolUse[] | null }
 const waiting = (id: string, call: Call): PendingToolUse => ({ id, name: call.tool, input: call.input });
 
 /** A pane whose screen is `r`, drawn for a call of the agent AGENT. */
@@ -128,9 +130,11 @@ function make(r: Run) {
     rows: r.frames[0]!.screen,
     lead: null as PendingToolUse | null,
     /** The agent's own transcript (null: none), and who else waits. */
-    transcript: { own: [waiting('toolu_agent', call)], others: () => [] } as AgentToolUses | null,
+    transcript: { own: [waiting('toolu_agent', call)], others: () => [] } as Transcript | null,
     /** The transcript of the other agent, OTHER. */
-    other: null as AgentToolUses | null,
+    other: null as Transcript | null,
+    /** The real reader's answer, in place of these. */
+    read: null as (() => Promise<SessionToolUses>) | null,
     mark: { bytes: 1, keyInputRevision: 3, incarnation: 'inc-1' } as PromptScreenMark,
     now: 1_800_000_000_000,
     writes: [] as string[],
@@ -143,7 +147,13 @@ function make(r: Run) {
     readPromptScreen: async () => ({ rows: h.rows, cols: r.cols, mark: { ...h.mark } }),
     promptScreenMark: () => ({ ...h.mark }),
     pendingToolUse: () => h.lead,
-    agentToolUses: (_session, agentId) => (agentId === AGENT ? h.transcript : agentId === OTHER ? h.other : null),
+    sessionToolUses: async () => {
+      if (h.read) return h.read();
+      const agents = new Map<string, WaitingCalls>([['third', h.transcript?.others() ?? (h.transcript ? 'unreadable' : [])]]);
+      if (h.transcript) agents.set(AGENT, h.transcript.own);
+      if (h.other) agents.set(OTHER, h.other.own);
+      return { lead: h.lead ? [h.lead] : [], agents };
+    },
     agentSessionId: () => 'session-1',
     promptReadDelay: async () => undefined,
     schedule: (fn) => { void fn(); return () => undefined; },
@@ -164,6 +174,7 @@ function make(r: Run) {
 }
 
 const TALL = run('agent-tall-show-44x40');
+const own = (t: { h: { transcript: Transcript | null } }): PendingToolUse[] => [...t.h.transcript!.own as readonly PendingToolUse[]];
 /** Another call whose last rows are those of the tall one. */
 const sameTail: Call = { tool: 'Bash', input: { ...TALL.agent[0]!.input, command: `echo "something else first"\n${TALL.agent[0]!.input.command!}` } };
 
@@ -255,6 +266,8 @@ describe('a background agent\'s dialog when the lead\'s turn ends', () => {
   it('ends with an agent that no longer runs, and with an answer on its way', async () => {
     const t = make(TALL);
     await t.hook();
+    t.h.transcript!.own = [];
+    t.h.now += 10_000;
     expect(t.registry.endTurnBehindAgents('pty-a', ['ffffffffffffffff0'])).toBe(false);
     await vi.waitFor(() => { expect(t.registry.list().pending).toEqual([]); }, { timeout: 10_000 });
     // Its request went with it: the same screen is nobody's now.
@@ -327,10 +340,11 @@ describe('a background agent\'s dialog whose title is off the screen is not offe
   type T = ReturnType<typeof make>;
   it.each<[string, (t: T) => void]>([
     ['when the agent has no transcript', (t) => { t.h.transcript = null; }],
+    ['when its transcript cannot be read', (t) => { t.h.transcript!.own = 'unreadable'; }],
     ['when the call has its result', (t) => { t.h.transcript!.own = []; }],
     ['when the agent waits for another call', (t) => { t.h.transcript!.own = [waiting('toolu_agent', sameTail)]; }],
-    ['when the agent waits for two calls', (t) => { t.h.transcript!.own.push(waiting('toolu_more', { tool: 'Read', input: { file_path: '/etc/hostname' } })); }],
-    ['when the agent waits for the same call twice', (t) => { t.h.transcript!.own.push(waiting('toolu_more', t.call)); }],
+    ['when the agent waits for two calls', (t) => { t.h.transcript!.own = own(t).concat(waiting('toolu_more', { tool: 'Read', input: { file_path: '/etc/hostname' } })); }],
+    ['when the agent waits for the same call twice', (t) => { t.h.transcript!.own = own(t).concat(waiting('toolu_more', t.call)); }],
     ['when another agent waits with a call that fits the same rows', (t) => { t.h.transcript!.others = () => [waiting('toolu_other', sameTail)]; }],
     ['when the others cannot be read', (t) => { t.h.transcript!.others = () => { throw new Error('gone'); }; }],
     ['when not all of the others can be read', (t) => { t.h.transcript!.others = () => null; }],
@@ -348,6 +362,7 @@ describe('a background agent\'s dialog whose title is off the screen is not offe
     ['when the call has its result', (t) => { t.h.transcript!.own = []; }],
     ['when another agent waits with the same command', (t) => { t.h.transcript!.others = () => [waiting('toolu_other', { ...t.call, input: { ...t.call.input, timeout: '9000' } })]; }],
     ['when not all of the others can be read', (t) => { t.h.transcript!.others = () => null; }],
+    ['when its transcript cannot be read', (t) => { t.h.transcript!.own = 'unreadable'; }],
   ])('nor one with its title, %s', async (_when, change) => {
     const t = make(run('agent-short-down-60x40'));
     change(t);
@@ -375,12 +390,162 @@ describe('a background agent\'s dialog whose title is off the screen is not offe
   });
 });
 
+describe('a request goes only when it is over', () => {
+  const settle = async (t: ReturnType<typeof make>) => {
+    await t.registry.expireForSession('pty-a', 'screen-cleared', 'terminal_prompt');
+    t.h.now += 60_000;
+  };
+
+  it('not because its call waits twice', async () => {
+    const t = make(TALL);
+    t.h.other = { own: [waiting('b1', sameTail), waiting('b2', sameTail)], others: () => [] };
+    await t.hook(sameTail, OTHER);
+    t.h.now += 60_000;
+    await t.hook();
+    await t.logged(/screen shape outcome=not-bound/);
+    expect(t.pending()).not.toHaveProperty('choices');
+  });
+
+  it('not because its transcript cannot be read', async () => {
+    const t = make(TALL);
+    t.h.other = { own: 'unreadable', others: () => [] };
+    await t.hook(sameTail, OTHER);
+    t.h.now += 60_000;
+    t.h.other = { own: [], others: () => [] };
+    const read = t.h.read;
+    t.h.read = async () => ({ lead: [], agents: 'unreadable' });
+    await t.hook();
+    t.h.read = read;
+    expect(t.pending()).not.toHaveProperty('choices');
+  });
+
+  it('not when another one\'s card settles while its dialog is up', async () => {
+    const t = make(run('agent-short-down-60x40'));
+    await t.hook();
+    expect(t.pending().choices).toHaveLength(2);
+    // Another agent asks behind it; the first is answered at the desk.
+    t.h.other = { own: [waiting('b1', sameTail)], others: () => [] };
+    await t.hook(sameTail, OTHER);
+    t.h.transcript!.own = [];
+    t.h.rows = TALL.frames[0]!.screen;
+    await settle(t);
+    // Its dialog is up now, and a third one asks for a call with those last rows.
+    t.h.transcript!.own = [waiting('toolu_a', TALL.agent[0]!)];
+    await t.hook(TALL.agent[0]!);
+    await t.logged(/screen shape outcome=not-bound/);
+    expect(t.pending()).not.toHaveProperty('choices');
+  });
+
+  it('with its card, so that the next one is answered', async () => {
+    const t = make(run('agent-short-down-60x40'));
+    await t.hook();
+    t.h.transcript!.own = [];
+    await settle(t);
+    t.h.rows = TALL.frames[0]!.screen;
+    t.h.other = { own: [waiting('b1', TALL.agent[0]!)], others: () => [] };
+    await t.hook(TALL.agent[0]!, OTHER);
+    expect(t.pending().choices).toHaveLength(2);
+  });
+});
+
+describe('a dialog without its title, by the transcripts themselves', () => {
+  const entry = (calls: PendingToolUse[]) => `${JSON.stringify({ type: 'assistant', isSidechain: true, message: { id: 'm1', content: calls.map((c) => ({ type: 'tool_use', ...c })) } })}\n`;
+  const session = (agents: Record<string, PendingToolUse[]>) => {
+    fs.writeFileSync(path.join(tmpDir, 'session-1.jsonl'), '');
+    fs.mkdirSync(path.join(tmpDir, 'session-1', 'subagents'), { recursive: true });
+    for (const [id, calls] of Object.entries(agents)) fs.writeFileSync(path.join(tmpDir, 'session-1', 'subagents', `agent-${id}.jsonl`), entry(calls));
+    const reader = new AgentToolUsesReader();
+    return () => reader.read(path.join(tmpDir, 'session-1.jsonl'));
+  };
+
+  it('is allowed when its agent alone waits', async () => {
+    const t = make(TALL);
+    t.h.read = session({ [AGENT]: [waiting('toolu_agent', t.call)], [OTHER]: [] });
+    await t.hook();
+    t.h.now += 3_000;
+    expect(await t.press(t.pending(), '1')).toMatchObject({ ok: true });
+  });
+
+  // One message with the same Write twice, of a file taller than the pane: its
+  // dialog has no title and gets no Allow. Later another agent asks for a command
+  // that ends with the rows of that file.
+  it('is not the one of a command that ends like a file another agent writes', async () => {
+    const t = make(TALL);
+    const command = TALL.agent[0]!.input.command!;
+    const write: Call = { tool: 'Write', input: { file_path: '/work/notes.txt', content: command } };
+    t.h.read = session({ [AGENT]: [waiting('toolu_agent', t.call)], [OTHER]: [waiting('w1', write), waiting('w2', write)] });
+    await t.hook(write, OTHER);
+    await t.hook(write, OTHER);
+    expect(t.pending()).not.toHaveProperty('choices');
+    t.h.now += 6_000;
+    await t.hook();
+    await t.logged(/screen shape outcome=not-bound/);
+    expect(t.pending()).not.toHaveProperty('choices');
+    // And with the hooks of the other agent lost.
+    await t.registry.expireForSession('pty-a', 'session-start');
+    await t.hook();
+    await t.logged(/screen shape outcome=not-bound[\s\S]*screen shape outcome=not-bound/);
+    expect(t.pending()).not.toHaveProperty('choices');
+  });
+
+  it.each<[string, Call]>([
+    ['a file it writes', { tool: 'Write', input: { file_path: '/a', content: 'x' } }],
+    ['a file it edits', { tool: 'Edit', input: { file_path: '/a', old_string: 'x', new_string: 'y' } }],
+    ['a page', { tool: 'WebFetch', input: { url: 'https://example.com/', prompt: 'x' } }],
+    ['a search', { tool: 'WebSearch', input: { query: 'x' } }],
+    ['a file it reads', { tool: 'Read', input: { file_path: '/a' } }],
+    ['a tool of a server', { tool: 'mcp__made__up', input: { x: 'y' } }],
+    ['a command with a character that is not drawn', { tool: 'Bash', input: { command: 'echo a\u200bb' } }],
+    ['a command with a control character', { tool: 'Bash', input: { command: 'echo a\u0007b' } }],
+    ['a command whose description has one', { tool: 'Bash', input: { command: 'echo a', description: 'a\u202eb' } }],
+  ])('is not allowed while another agent waits with %s', async (_what, rival) => {
+    const t = make(TALL);
+    t.h.read = session({ [AGENT]: [waiting('toolu_agent', t.call)], [OTHER]: [waiting('b1', rival)] });
+    await t.hook();
+    await t.logged(/screen shape outcome=not-bound/);
+    expect(t.pending()).not.toHaveProperty('choices');
+  });
+
+  it('is not allowed when its question has other words', async () => {
+    const t = make(TALL);
+    t.h.read = session({ [AGENT]: [waiting('toolu_agent', t.call)] });
+    t.h.rows = t.h.rows.map((row) => row.replace('Do you want to proceed?', 'Do you want to create notes.txt?'));
+    await t.hook();
+    await t.logged(/screen shape outcome=not-bound/);
+    expect(t.pending()).not.toHaveProperty('choices');
+  });
+
+  it('is not the lead\'s either while an agent waits for what nobody can rule out', async () => {
+    const t = make(TALL);
+    t.h.lead = { ...waiting('toolu_lead', t.call), unanswered: 1 };
+    const write = waiting('b1', { tool: 'Write', input: { file_path: '/a', content: 'x' } });
+    t.h.read = async () => ({ lead: [waiting('toolu_lead', t.call)], agents: new Map([[OTHER, [write]]]) });
+    await t.hook(t.call, '');
+    await t.logged(/screen shape outcome=not-bound/);
+    expect(t.pending()).not.toHaveProperty('choices');
+    t.h.read = async () => ({ lead: [waiting('toolu_lead', t.call)], agents: new Map([[OTHER, []]]) });
+    await t.registry.expireForSession('pty-a', 'session-start');
+    await t.hook(t.call, '');
+    expect(t.pending().choices).toHaveLength(2);
+  });
+});
+
+it('a dialog that is the first of two in its title is not offered', async () => {
+  const t = make(run('agent-short-down-120x40'));
+  t.h.rows = t.h.rows.map((row) => (/^ Bash command · from the/.test(row) ? `${row.trimEnd()}      1 of 2` : row));
+  expect(t.h.rows.join('\n')).toContain('1 of 2');
+  await t.hook();
+  await t.logged(/screen shape outcome=/);
+  expect(t.pending()).not.toHaveProperty('choices');
+});
+
 describe('an allow does not reach another dialog', () => {
   type T = ReturnType<typeof make>;
   it.each<[string, string, (t: T) => unknown]>([
     ['call', 'a second agent asks before it comes', (t) => t.hook(sameTail, 'ffffffffffffffff0')],
     ['call', 'the call has its result by then', (t) => { t.h.transcript!.own = []; }],
     ['call', 'the agent made the same call again', (t) => { t.h.transcript!.own = [waiting('toolu_later', t.call)]; }],
+    ['call', 'its transcript cannot be read by then', (t) => { t.h.transcript!.own = 'unreadable'; }],
     ['call', 'another call that fits waits by then', (t) => { t.h.transcript!.others = () => [waiting('toolu_other', sameTail)]; }],
     ['input', 'a key was typed since', (t) => { t.h.mark.keyInputRevision++; }],
     ['input', 'the pane is a new one', (t) => { t.h.mark.incarnation = 'inc-2'; }],

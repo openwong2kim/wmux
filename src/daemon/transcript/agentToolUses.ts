@@ -1,4 +1,5 @@
-// The calls Claude's subagents wait for, read from their own transcripts.
+// The calls a Claude session waits for, the lead's and every subagent's, read
+// from their own transcripts.
 //
 // A subagent's permission dialog is drawn on the lead's pane, but its call is
 // not in the lead's transcript: Claude Code writes it next to that one, in
@@ -8,63 +9,185 @@
 //
 // Only a transcript's LAST assistant message can hold a call that waits: the
 // next one is not asked for before each call of the one before has its result.
-// So a file is read back from its end to where that message starts, and one
-// whose message start was not reached says nothing at all.
+// So a file is read back from its end to where that message starts.
+//
+// What an Allow rests on is that NOBODY ELSE waits with a call that fits. So
+// whatever could hide a call is `unreadable`, never an empty list: a line that
+// is no JSON, a message longer than is read, a link or a pipe in a file's
+// place, a folder that could not be walked. Only a file that is not there is
+// missing.
+//
+// The daemon that runs every terminal does this, so no read waits on its
+// thread, a file is read again only when it changed (an agent that ended costs
+// one `lstat`), and one look reads no more than READ_BYTES_MAX.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { contentBlocks, isObject, type PendingToolUse } from './pendingToolUse';
 
-/** What a Claude session's transcripts say about one of its subagents. */
-export interface AgentToolUses {
-  /** That subagent's own waiting calls, all of them. */
-  own: PendingToolUse[];
-  /** The waiting calls of the lead and of every other subagent; null when one of them could not be read. */
-  others: () => PendingToolUse[] | null;
+/** The calls that wait in one transcript, oldest first. */
+export type WaitingCalls = readonly PendingToolUse[] | 'unreadable';
+
+export interface SessionToolUses {
+  lead: WaitingCalls;
+  /** Every subagent's, by its id; `unreadable` when not all of them are known. */
+  agents: ReadonlyMap<string, WaitingCalls> | 'unreadable';
 }
 
 /** How much of a transcript's end is read: more only while its last message starts before it. */
-const TAIL_BYTES = [64 * 1024, 1024 * 1024, 16 * 1024 * 1024];
-/** More subagents than this are not read at once, and then nobody is known to be the only one. */
-const AGENTS_MAX = 500;
+const TAIL_BYTES = [16 * 1024, 256 * 1024, 4 * 1024 * 1024];
+/** Most bytes one look reads. What it read is kept, so the next look gets further. */
+export const READ_BYTES_MAX = 32 * 1024 * 1024;
+const ENTRIES_MAX = 20_000;
+const DEPTH_MAX = 6;
+/** Files looked at side by side. */
+const PARALLEL = 16;
+/** A line is being written: look again this much later, this many times. */
+const HALF_LINE_GAP_MS = 60;
+const HALF_LINE_LOOKS = 4;
+/** Files remembered, over all sessions. */
+const CACHE_MAX = 20_000;
 
-/** The calls of a transcript's last assistant message without a result, oldest first; null when that is not certain. */
-export function waitingToolUses(transcriptPath: string, subagent: boolean): PendingToolUse[] | null {
-  let fd: number | null = null;
-  try {
-    fd = fs.openSync(transcriptPath, 'r');
-    const size = fs.fstatSync(fd).size;
-    for (const bytes of TAIL_BYTES) {
-      const start = Math.max(0, size - bytes);
-      const buf = Buffer.alloc(size - start);
-      fs.readSync(fd, buf, 0, buf.length, start);
-      const lines = buf.toString('utf8').split('\n');
-      // A read that starts mid-file starts mid-line.
-      if (start > 0) lines.shift();
-      const found = lastMessageCalls(lines, subagent, start === 0);
-      if (found || start === 0) return found;
+/** One file as it was read. The same size and times: the same text, as transcripts are only added to. */
+interface Read { key: string; calls: WaitingCalls }
+
+const keyOf = (s: fs.Stats): string => `${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`;
+const pause = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
+const missing = (err: unknown): boolean => (err as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+
+export class AgentToolUsesReader {
+  private readonly cache = new Map<string, Read>();
+
+  /** What waits in the session this lead transcript is of. Never throws. */
+  async read(leadTranscriptPath: string): Promise<SessionToolUses> {
+    const budget = { bytes: READ_BYTES_MAX };
+    const lead = await this.waiting(leadTranscriptPath, false, budget);
+    if (!leadTranscriptPath.endsWith('.jsonl')) return { lead, agents: 'unreadable' };
+    const files = await agentFiles(leadTranscriptPath.slice(0, -'.jsonl'.length));
+    if (!files) return { lead, agents: 'unreadable' };
+    const agents = new Map<string, WaitingCalls>();
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(PARALLEL, files.length) }, async () => {
+      while (next < files.length) {
+        const file = files[next++]!;
+        const calls = await this.waiting(file, true, budget);
+        const id = /^agent-(.*)\.jsonl$/.exec(path.basename(file))![1]!;
+        // Two files of one agent: which one goes on is not known.
+        agents.set(id, agents.has(id) ? 'unreadable' : calls);
+      }
+    }));
+    return { lead, agents };
+  }
+
+  private async waiting(file: string, subagent: boolean, budget: { bytes: number }): Promise<WaitingCalls> {
+    for (let look = 1; ; look++) {
+      const read = await this.readOnce(file, subagent, budget);
+      if (read !== 'half' || look === HALF_LINE_LOOKS) return read === 'half' ? 'unreadable' : read;
+      await pause(HALF_LINE_GAP_MS);
     }
-    return null;
-  } catch {
-    // Not there, or a line that is being written.
-    return null;
-  } finally {
-    if (fd !== null) {
-      try { fs.closeSync(fd); } catch { /* already gone */ }
+  }
+
+  private async readOnce(file: string, subagent: boolean, budget: { bytes: number }): Promise<WaitingCalls | 'half'> {
+    let handle: fs.promises.FileHandle | null = null;
+    try {
+      const known = this.cache.get(file);
+      // The lead's path was checked where it came from; a subagent's must be a file of its own.
+      const seen = await (subagent ? fs.promises.lstat(file) : fs.promises.stat(file));
+      if (!seen.isFile()) return 'unreadable';
+      if (known?.key === keyOf(seen)) return known.calls;
+      // A pipe or a link put there since: neither waited for nor followed.
+      const { O_RDONLY, O_NONBLOCK = 0, O_NOFOLLOW = 0 } = fs.constants;
+      handle = await fs.promises.open(file, O_RDONLY | O_NONBLOCK | (subagent ? O_NOFOLLOW : 0));
+      const stat = await handle.stat();
+      if (!stat.isFile()) return 'unreadable';
+      let calls: WaitingCalls | 'half' | 'more' = 'more';
+      for (const bytes of TAIL_BYTES) {
+        const start = Math.max(0, stat.size - bytes);
+        const length = stat.size - start;
+        budget.bytes -= length;
+        if (budget.bytes < 0) return 'unreadable';
+        const buf = Buffer.alloc(length);
+        let filled = 0;
+        while (filled < length) {
+          const { bytesRead } = await handle.read(buf, filled, length - filled, start + filled);
+          if (bytesRead === 0) return 'unreadable';
+          filled += bytesRead;
+        }
+        const lines = buf.toString('utf8').split('\n');
+        // A read that starts mid-file starts mid-line.
+        if (start > 0) lines.shift();
+        calls = lastMessageCalls(lines, subagent, start === 0);
+        if (calls !== 'more') break;
+      }
+      if (calls === 'half') return 'half';
+      const certain = calls === 'more' ? 'unreadable' : calls;
+      this.remember(file, { key: keyOf(stat), calls: certain });
+      return certain;
+    } catch {
+      return 'unreadable';
+    } finally {
+      await handle?.close().catch(() => undefined);
     }
+  }
+
+  private remember(file: string, read: Read): void {
+    this.cache.delete(file);
+    this.cache.set(file, read);
+    if (this.cache.size > CACHE_MAX) this.cache.delete(this.cache.keys().next().value as string);
   }
 }
 
-/** `whole`: the lines are the whole file. Throws on a line that is no JSON. */
-function lastMessageCalls(lines: readonly string[], subagent: boolean, whole: boolean): PendingToolUse[] | null {
+/** Every `agent-*.jsonl` under the session's `subagents`; null when that is not certain. */
+async function agentFiles(sessionDir: string): Promise<string[] | null> {
+  const root = path.join(sessionDir, 'subagents');
+  for (const dir of [sessionDir, root]) {
+    try {
+      if (!(await fs.promises.lstat(dir)).isDirectory()) return null;
+    } catch (err) {
+      return missing(err) ? [] : null;
+    }
+  }
+  const files: string[] = [];
+  let entries = 0;
+  const walk = async (dir: string, depth: number): Promise<boolean> => {
+    const folder = await fs.promises.opendir(dir);
+    for await (const entry of folder) {
+      if (++entries > ENTRIES_MAX) return false;
+      const file = path.join(dir, entry.name);
+      if (/^agent-.*\.jsonl$/.test(entry.name)) {
+        files.push(file); // looked at once more, as a file, before it is opened
+      } else if (!entry.isFile()) {
+        // A link, or a kind the file system does not tell: it may lead to more of them.
+        if (!entry.isDirectory() && !(await fs.promises.lstat(file)).isDirectory()) return false;
+        if (depth >= DEPTH_MAX || !(await walk(file, depth + 1))) return false;
+      }
+    }
+    return true;
+  };
+  try {
+    return await walk(root, 1) ? files : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `more`: the last message starts before these lines. `half`: the last line is not written whole. */
+function lastMessageCalls(lines: readonly string[], subagent: boolean, whole: boolean): WaitingCalls | 'half' | 'more' {
   const calls: PendingToolUse[] = [];
   const answered = new Set<unknown>();
   let message: unknown;
+  let last = true;
   for (let i = lines.length - 1; i >= 0; i--) {
     if (!lines[i]!.trim()) continue;
-    const entry: unknown = JSON.parse(lines[i]!);
+    let entry: unknown;
+    try {
+      entry = JSON.parse(lines[i]!);
+    } catch {
+      return last ? 'half' : 'unreadable';
+    }
+    last = false;
     // Older versions wrote a subagent's entries, marked so, into the lead's transcript.
-    if (!isObject(entry) || (entry['isSidechain'] === true) !== subagent) continue;
+    if (!isObject(entry) || (!subagent && entry['isSidechain'] === true)) continue;
     if (entry['type'] === 'user') {
       for (const block of contentBlocks(entry)) if (block['type'] === 'tool_result') answered.add(block['tool_use_id']);
     } else if (entry['type'] === 'assistant') {
@@ -73,39 +196,11 @@ function lastMessageCalls(lines: readonly string[], subagent: boolean, whole: bo
       message = id;
       for (const block of contentBlocks(entry).reverse()) {
         const { id: callId, name, input } = block;
-        if (block['type'] !== 'tool_use' || typeof callId !== 'string' || typeof name !== 'string' || answered.has(callId)) continue;
+        if (block['type'] !== 'tool_use' || answered.has(callId)) continue;
+        if (typeof callId !== 'string' || typeof name !== 'string') return 'unreadable';
         calls.unshift({ id: callId, name, input: isObject(input) ? input : {} });
       }
     }
   }
-  return whole ? calls : null;
-}
-
-/**
- * The waiting calls of the subagent `agentId` of the session this lead
- * transcript is of. Null when it has no transcript there, or one that does not
- * say for certain.
- */
-export function readAgentToolUses(leadTranscriptPath: string, agentId: string): AgentToolUses | null {
-  if (!/^[\w-]{1,128}$/.test(agentId) || !leadTranscriptPath.endsWith('.jsonl')) return null;
-  const dir = path.join(leadTranscriptPath.slice(0, -'.jsonl'.length), 'subagents');
-  let files: string[];
-  try {
-    files = (fs.readdirSync(dir, { recursive: true }) as string[])
-      .filter((file) => /^agent-.*\.jsonl$/.test(path.basename(file)))
-      .map((file) => path.join(dir, file));
-  } catch {
-    return null;
-  }
-  const mine = files.filter((file) => path.basename(file) === `agent-${agentId}.jsonl`);
-  const own = mine.length === 1 ? waitingToolUses(mine[0]!, true) : null;
-  if (!own) return null;
-  return {
-    own,
-    others: () => {
-      if (files.length > AGENTS_MAX) return null;
-      const all = [waitingToolUses(leadTranscriptPath, false), ...files.filter((file) => file !== mine[0]).map((file) => waitingToolUses(file, true))];
-      return all.every((calls) => calls !== null) ? all.flat() as PendingToolUse[] : null;
-    },
-  };
+  return whole ? calls : 'more';
 }

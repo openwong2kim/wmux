@@ -130,7 +130,7 @@ import type { PushTableRouterDeps } from './push/pushTableRouter';
 import { parseBotApprovalPushRows, type BotApprovalPushRow } from '../shared/botApprovalPush';
 import { parseBotPromptPushRows, type BotPromptPushRow } from '../shared/botPromptPush';
 import { readPendingToolUse } from './transcript/pendingToolUse';
-import { readAgentToolUses } from './transcript/agentToolUses';
+import { AgentToolUsesReader } from './transcript/agentToolUses';
 import { STALL_AGENT, StallWatch, lastHumanPrompt, readTranscriptTail, spinnerTokenCount, stopAndPrefill } from './transcript/stallWatch';
 import { isClaudeFamilyAgent } from './approvals/terminalPrompt';
 import { StateWriter, scrubPersistedCredentials, detachedExpired } from './StateWriter';
@@ -1097,6 +1097,7 @@ function passedOverByDialogKey(sessionId: string, revision: number | undefined, 
  * which the registry treats as no evidence and refuses.
  */
 function createApprovalRegistry(sessionManager: DaemonSessionManager): ApprovalRegistry {
+  const agentToolUsesReader = new AgentToolUsesReader();
   return new ApprovalRegistry({
     wmuxDir,
     // The `phoneDecisions` kill switch, read on every use like `gate`.
@@ -1148,9 +1149,9 @@ function createApprovalRegistry(sessionManager: DaemonSessionManager): ApprovalR
       const transcriptPath = transcriptProjector?.transcriptPath(sessionId) ?? null;
       return transcriptPath ? readPendingToolUse(transcriptPath) : null;
     },
-    agentToolUses: (sessionId, agentId) => {
+    sessionToolUses: async (sessionId) => {
       const transcriptPath = transcriptProjector?.transcriptPath(sessionId) ?? null;
-      return transcriptPath ? readAgentToolUses(transcriptPath, agentId) : null;
+      return transcriptPath ? agentToolUsesReader.read(transcriptPath) : null;
     },
     // The pane's own Claude session: its bound transcript's basename.
     agentSessionId: (sessionId) => {
