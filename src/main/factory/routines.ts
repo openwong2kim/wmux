@@ -63,7 +63,7 @@ import type { BotEventPayload, BotProfile } from '../../shared/bot';
 import { CONNECTOR_SERVICES, serviceVendor, type ConnectorService } from '../../shared/connectorServices';
 import type { FactDraft } from '../../shared/facts';
 import type { Party } from '../../shared/handoff';
-import { GENERAL_THREAD, dmThreadId, parseThreadId, type CardMarks, type ThreadId } from '../../shared/room';
+import { GENERAL_THREAD, dmThreadId, parseThreadId, type CardMarks, type RoomCard, type ThreadId } from '../../shared/room';
 import {
   ROUTINE_ID_RE,
   ROUTINE_LIMITS,
@@ -82,7 +82,7 @@ import {
 } from '../../shared/botRoutine';
 import { localDay } from './morningSchedule';
 import type { PageWatch, WatchedPage } from './pageWatch';
-import { isClientId, oneLine, type RoomWriter } from './roomWriter';
+import { isClientId, oneLine, type RoomCardInput, type RoomWriter } from './roomWriter';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 import type { WakeQueue } from './wakeQueue';
@@ -137,6 +137,8 @@ interface StoredRoutine extends BotRoutine {
   trouble?: true;
   /** The thread it was set in and no longer runs in: the owner was told. */
   movedFrom?: ThreadId;
+  /** How often that, or that it is back, was told: the next card's key. */
+  moves?: number;
 }
 
 /** Why a routine reports in the 1:1 from now on (renderer/components/Room/
@@ -444,6 +446,7 @@ function parseStored(raw: unknown): StoredRoutine | null {
     ...(Number.isSafeInteger(r.owed) ? { owed: r.owed as number } : {}),
     ...(r.trouble === true ? { trouble: true as const } : {}),
     ...(parseThreadId(r.movedFrom) ? { movedFrom: r.movedFrom as ThreadId } : {}),
+    ...(Number.isSafeInteger(r.moves) ? { moves: r.moves as number } : {}),
   };
 }
 
@@ -464,6 +467,7 @@ function publicCopy(r: StoredRoutine): BotRoutine {
   delete out.owed;
   delete out.trouble;
   delete out.movedFrom;
+  delete out.moves;
   return out;
 }
 
@@ -496,7 +500,7 @@ export interface RoutineStoreDeps {
   wakes: () => (WakeSinkApi & Partial<Pick<WakeQueue, 'list' | 'drop'>>) | null;
   factLog: () => Pick<FactLogApi, 'append'> | null;
   /** get and setState: Run again from a "Couldn't start" card (runAgainFromCard). */
-  rooms: () => (Pick<RoomWriter, 'append'> & Partial<Pick<RoomWriter, 'get' | 'setState'>>) | null;
+  rooms: () => (Pick<RoomWriter, 'append'> & Partial<Pick<RoomWriter, 'get' | 'setState' | 'post' | 'find'>>) | null;
   /** The card a bot's routine card answers now: the owner message its
    *  running wake is about, when in that room and thread (wakeReplyTo).
    *  Missing: none. */
@@ -881,7 +885,12 @@ export class RoutineStore {
       // The report is the owner's alone.
       return { ok: true, fields: { title, prompt, schedule, ...(quietHours ? { quietHours } : {}), threadId: dmThreadId(botId), apps } };
     }
-    return { ok: true, fields: { title, prompt, schedule, ...(quietHours ? { quietHours } : {}), ...(threadId ? { threadId } : {}) } };
+    // A page's report is the owner's alone too (threadOf). Nor is one kept in
+    // General while that is a group chat its bot is not in.
+    const workspaceId = this.deps.bots()?.get(botId)?.workspaceId;
+    const shut = (threadId ?? GENERAL_THREAD) === GENERAL_THREAD && workspaceId !== undefined && this.deps.closedThread?.({ id: botId, workspaceId }, GENERAL_THREAD) === 'left';
+    const at = schedule.kind === 'page' || shut ? dmThreadId(botId) : threadId;
+    return { ok: true, fields: { title, prompt, schedule, ...(quietHours ? { quietHours } : {}), ...(at ? { threadId: at } : {}) } };
   }
 
   /** A bot creates a routine, or changes one of its own (`routineId`). The
@@ -1490,23 +1499,49 @@ export class RoutineStore {
   }
 
   private closedTo(r: StoredRoutine): keyof typeof ROUTINE_MOVED | null {
-    return r.threadId === undefined || r.threadId === dmThreadId(r.botId) ? null : this.deps.closedThread?.({ id: r.botId, workspaceId: r.workspaceId }, r.threadId as ThreadId) ?? null;
+    const at = (r.threadId ?? GENERAL_THREAD) as ThreadId;
+    return at === dmThreadId(r.botId) ? null : this.deps.closedThread?.({ id: r.botId, workspaceId: r.workspaceId }, at) ?? null;
   }
 
   /** Say once in the 1:1 that a routine set elsewhere reports there from now
    *  on, and why; and once where it was set, when it is back. One started by new
    *  files or a page reported there all along. */
   private tellMoved(r: StoredRoutine): void {
+    const at = (r.threadId ?? GENERAL_THREAD) as ThreadId;
     const why = isWatched(r.schedule) ? null : this.closedTo(r);
-    if (!why) {
-      const back = !isWatched(r.schedule) && r.movedFrom !== undefined && r.movedFrom === r.threadId;
+    if (why ? r.movedFrom === at : r.movedFrom === undefined) return;
+    // The card first: one that could not be stored is told at the next run, and
+    // one that was, by its key, never twice.
+    let n = r.moves ?? 0;
+    const key = `routine:${r.id}:${why ? 'moved' : 'back'}:`;
+    const told = (verb: string, extra: { why?: string } = {}): boolean => {
+      try {
+        const rooms = this.deps.rooms();
+        // The newest card of a move says what the owner knows. The count may be
+        // behind the cards: an older wmux drops it, and gives its own no key.
+        const ofMove = (c: RoomCard): boolean => c.refs?.routineId === r.id && c.actor.kind === 'system' && c.title.startsWith('Routine reports here ');
+        const number = (c: RoomCard | null | undefined): number => Number(/^routine:.*:(?:moved|back):(\d+)$/.exec(c?.clientPostId ?? '')?.[1] ?? -1);
+        const last = rooms?.find?.(r.workspaceId, ofMove, { guests: true, owner: true });
+        if (last?.clientPostId?.startsWith(key) && number(last) >= n) {
+          n = number(last);
+          return true;
+        }
+        n = Math.max(n, number(rooms?.find?.(r.workspaceId, (c) => ofMove(c) && number(c) >= 0, { guests: true, owner: true })) + 1);
+        return rooms?.post?.({ ...this.cardOf(r, { kind: 'system' }, verb, extra), clientPostId: `${key}${n}` }).ok === true;
+      } catch (err) {
+        this.log(`routine card not written: ${String(err)}`);
+        return false;
+      }
+    };
+    if (why) {
+      if (!told('Routine reports here now', { why: ROUTINE_MOVED[why] })) return;
+      r.movedFrom = at;
+    } else {
+      // Set elsewhere since, it is back nowhere.
+      if (!isWatched(r.schedule) && r.movedFrom === at && !told('Routine reports here again')) return;
       delete r.movedFrom;
-      if (back) this.card(r, { kind: 'system' }, 'Routine reports here again');
-      return;
     }
-    if (r.movedFrom === r.threadId) return;
-    r.movedFrom = r.threadId as ThreadId;
-    this.card(r, { kind: 'system' }, 'Routine reports here now', { why: ROUTINE_MOVED[why] });
+    r.moves = n + 1;
   }
 
   /** Whether a routine of `bot` fires now: it is on, not parked by the
@@ -1581,21 +1616,24 @@ export class RoutineStore {
    *  every one says which folders they come from. */
   private card(r: StoredRoutine, actor: Party, verb: string, extra: { prompt?: true; why?: string } = {}): void {
     try {
-      const threadId = this.threadOf(r);
-      const replyTo = actor.kind === 'bot' ? this.deps.replyTo?.(actor.botId, r.workspaceId, threadId) : undefined;
-      this.deps.rooms()?.append({
-        workspaceId: r.workspaceId,
-        threadId,
-        kind: 'routine',
-        actor,
-        title: `${verb}: ${r.title}`,
-        body: `${extra.why ? `${extra.why}\n\n` : ''}${scheduleLabel(r.schedule)}${r.quietHours && (r.schedule.kind === 'interval' || isWatched(r.schedule)) ? `, quiet ${r.quietHours.start}–${r.quietHours.end}` : ''}${r.schedule.kind === 'files' ? `\n${FILES_MAY}` : r.schedule.kind === 'page' ? `\n${PAGE_MAY}` : ''}${r.apps ? `\nReads: ${routineAppNames(r.apps)}` : ''}${extra.prompt ? `\n\n${r.prompt}` : ''}`,
-        refs: { routineId: r.id, botId: r.botId },
-        ...this.marks(r, actor),
-      }, replyTo ? { replyTo } : undefined);
+      const replyTo = actor.kind === 'bot' ? this.deps.replyTo?.(actor.botId, r.workspaceId, this.threadOf(r)) : undefined;
+      this.deps.rooms()?.append(this.cardOf(r, actor, verb, extra), replyTo ? { replyTo } : undefined);
     } catch (err) {
       this.log(`routine card not written: ${String(err)}`);
     }
+  }
+
+  private cardOf(r: StoredRoutine, actor: Party, verb: string, extra: { prompt?: true; why?: string }): RoomCardInput {
+    return {
+      workspaceId: r.workspaceId,
+      threadId: this.threadOf(r),
+      kind: 'routine',
+      actor,
+      title: `${verb}: ${r.title}`,
+      body: `${extra.why ? `${extra.why}\n\n` : ''}${scheduleLabel(r.schedule)}${r.quietHours && (r.schedule.kind === 'interval' || isWatched(r.schedule)) ? `, quiet ${r.quietHours.start}–${r.quietHours.end}` : ''}${r.schedule.kind === 'files' ? `\n${FILES_MAY}` : r.schedule.kind === 'page' ? `\n${PAGE_MAY}` : ''}${r.apps ? `\nReads: ${routineAppNames(r.apps)}` : ''}${extra.prompt ? `\n\n${r.prompt}` : ''}`,
+      refs: { routineId: r.id, botId: r.botId },
+      ...this.marks(r, actor),
+    };
   }
 }
 

@@ -180,6 +180,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/botSecret.rpc.ts#openRequestCard': { kind: 'one-workspace', why: 'the request\'s own card' },
   'src/main/pipe/handlers/factoryRead.rpc.ts#handlePlanPropose': { kind: 'one-workspace', why: 'the proposing bot\'s own room' },
   'src/main/pipe/handlers/group.rpc.ts#ownerWroteInRoom': { kind: 'owner', why: 'whether the owner wrote in a room' },
+  'src/main/factory/routines.ts#told': { kind: 'one-workspace', why: 'the routine\'s own room: whether a card about its move is there' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomPost': { kind: 'one-workspace', why: 'the poster\'s own room' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomRead': { kind: 'guest-skip', why: 'readableWorkspace: a Coordinator never reads a guest workspace\'s room' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomResolve': { kind: 'owner', why: 'the operator\'s resolve' },

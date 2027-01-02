@@ -1,5 +1,6 @@
 // routine.* and bot.stopMyWork: who may call what, the owner's-words rule
 // for setting a routine, and what a bot's lifecycle does to its routines.
+import type { BotRoutine } from '../../../../shared/botRoutine';
 import { getSavedFrom } from '../../../factory/savedFrom';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -17,7 +18,7 @@ import { setBotStore, type BotStore } from '../../../factory/botStore';
 import { setFactorySettingsStore, type FactorySettingsStore } from '../../../factory/factorySettings';
 import { getWmuxDir } from '../../../../daemon/config';
 import { foldersOfRoutine } from '../../../factory/rememberedTexts';
-import { createRoutineModule, onBotLifecycle, registerRoutineHandlers, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords, filesFolderRefusal, mayWatchPages, pageRefusal, watchedFolder } from '../routine.rpc';
+import { createRoutineModule, onBotLifecycle, forOwner, registerRoutineHandlers, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords, filesFolderRefusal, mayWatchPages, pageRefusal, watchedFolder } from '../routine.rpc';
 import { conversationFolders, conversationRemembers, endConversation, foldersOfOrigins, noteConversationSaved, noteFoldersShown, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../../../factory/conversationMarks';
 import { __resetWebAddressesForTesting, noteOwnerAddresses } from '../../../factory/webAddresses';
 import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../../../factory/conversationMarks';
@@ -92,6 +93,14 @@ beforeEach(() => setSavedTextFolders((o) => getSavedFrom().foldersOf(o)));
 afterEach(() => setSavedTextFolders(null));
 
 describe('a routine that a changed page starts', () => {
+  it('its page lists what the bot found nothing in, for the owner alone', () => {
+    const r = { id: 'r-1', schedule: { kind: 'page' }, page: { next: 1, part: ['Lamp 39'] } } as unknown as BotRoutine;
+    const nothing = [{ at: 5, line: 'Only the date changed' }];
+    expect(forOwner(r, () => nothing).page).toEqual({ next: 1, part: ['Lamp 39'], nothing });
+    expect(forOwner(r, () => []).page).toEqual({ next: 1, part: ['Lamp 39'] });
+    expect(forOwner(r, () => { throw new Error('unreadable'); }).page).toEqual({ next: 1, part: ['Lamp 39'] });
+  });
+
   const bot = { bot: { botId: A, workspaceId: 'ws-1', role: 'lead' } } as unknown as RpcContext;
   const on = (url: string, more: Record<string, unknown> = {}) => ({ title: 'Notices', prompt: 'Tell me of each.', schedule: { kind: 'page', url, everyMs: 3_600_000 }, ...more });
   const PAGE = 'https://example.com/notices?list=2';
@@ -101,7 +110,7 @@ describe('a routine that a changed page starts', () => {
     startConversation(A, { tainted: false, signedIn: false });
     const proposed: unknown[] = [];
     const r = rig({ said: `Watch ${PAGE} for me`, proposed, readFolder: false });
-    expect(await r.call(ROUTINE_RPC.set, on(PAGE), bot)).toMatchObject({ ok: true, routine: { schedule: { kind: 'page', url: PAGE } } });
+    expect(await r.call(ROUTINE_RPC.set, on(PAGE, { threadId: 'general' }), bot)).toMatchObject({ ok: true, routine: { schedule: { kind: 'page', url: PAGE }, threadId: `dm:${A}` }, note: expect.stringContaining('1:1') });
     expect(proposed).toEqual([]);
     for (const other of ['https://example.com/notices', `${PAGE}&who=me`, 'https://example.com/']) {
       expect(await r.call(ROUTINE_RPC.set, on(other, { clientRoutineId: undefined }), bot), other).toMatchObject({ ok: true, pending: true, message: expect.stringContaining('cannot tell that they wrote this address') });

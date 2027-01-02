@@ -164,12 +164,16 @@ export interface RoutinePageView {
   held?: 'page' | 'bot';
   /** It cannot be kept, or what the watch has to ask fails, since some rounds. */
   stuck?: RoutinePageStuck;
+  /** The newest changes in which the bot found nothing for the owner, newest
+   *  first, in the bot's words: for the owner only. */
+  nothing?: { at: number; line: string }[];
 }
 
 /** wmux's own lines on the approval card of a routine that a changed page
  *  starts, each above a block; shown in the app's language (roomFormat.ts). */
 export const PAGE_CARD_WORDS = {
   page: 'Page:',
+  lines: 'Each new line on it counts.',
   part: 'Only the part of it that begins with:',
   comes: 'Only when these words come on it:',
   gone: 'Only when these words are gone from it:',

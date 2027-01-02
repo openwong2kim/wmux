@@ -107,6 +107,7 @@ const ROUTINE_FILES_STOPS: ReadonlyArray<[string, string]> = [
   ['Its folder is not connected', 'disconnected'], ["The bot's file tools", 'switched_off'], ['Its folder holds more names', 'many'], ['A newer version of wmux keeps', 'newer'],
 ];
 const ROUTINE_FILES_MAY = 'In a run it reads only that folder, ';
+const ROUTINE_PAGE_MAY = 'wmux opens the page by itself, ';
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /** main's schedule line (scheduleLabel, and the quiet hours) in the reader's
@@ -155,7 +156,7 @@ export function routineCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>,
     if (stop) return t(`schedules.routines.paused.files.${stop[1]}`);
     if (key === 'paused' && i === 0 && line.startsWith('The bot may not use the web any more')) return t('schedules.routines.paused.web');
     if (i > 0 && line.startsWith(ROUTINE_FILES_MAY)) return t('schedules.newFiles.may');
-    if (i > 0 && line.startsWith('wmux opens the page by itself, ')) return t('schedules.routines.pageMay');
+    if (i > 0 && line.startsWith(ROUTINE_PAGE_MAY)) return t('schedules.routines.pageMay');
     const apps = i > 0 ? /^Reads: (.+)$/.exec(line) : null;
     if (apps) return t('room.routine.card.reads', { apps: apps[1] });
     return (i === 0 ? routineScheduleLine(line, t) : null) ?? line;
@@ -479,11 +480,11 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   // The bot's line, then what changed; an older one has the line alone.
   if (notice.code === 'page.nothing' && typeof args.more === 'number') {
     const [line, , ...lines] = (card.body ?? '').split('\n\n');
-    return { title: t('room.notice.page.nothing', vars), body: [line, pageChangedLine(args.more, t), ...lines].join('\n\n') };
+    return { title: t('room.notice.page.nothing', vars), body: [line, pageChangedLine(args, t), ...lines].join('\n\n') };
   }
   if (notice.code === 'page.untold' && (PAGE_UNTOLD as readonly string[]).includes(String(args.why))) {
     const lines = (card.body ?? '').indexOf('\n\n');
-    return { title: t('room.notice.page.untold', vars), body: `${t(`room.notice.page.untold.${args.why}`)} ${pageChangedLine(Number(args.more), t)}${lines < 0 ? '' : (card.body ?? '').slice(lines)}` };
+    return { title: t('room.notice.page.untold', vars), body: `${t(`room.notice.page.untold.${args.why}`)} ${pageChangedLine(args, t)}${lines < 0 ? '' : (card.body ?? '').slice(lines)}` };
   }
   if (notice.code === 'page.first' && (PAGE_FIRSTS as readonly string[]).includes(String(args.what))) {
     const lines = (card.body ?? '').indexOf('\n\n');
@@ -544,8 +545,9 @@ const NOTICE_LINES: ReadonlyMap<string, readonly string[]> = new Map([
 ]);
 
 /** Above the lines that changed on a page. */
-function pageChangedLine(more: number, t: T): string {
-  return more > 0 ? t('room.notice.page.untold.changedMore', { count: more }) : t('room.notice.page.untold.changed');
+function pageChangedLine(args: Readonly<Record<string, string | number>>, t: T): string {
+  const more = Number(args.more);
+  return (args.pushed === 1 ? `${t('room.notice.page.untold.pushed')} ` : '') + (more > 0 ? t('room.notice.page.untold.changedMore', { count: more }) : t('room.notice.page.untold.changed'));
 }
 
 /** Which line of NOTICE_LINES a notice takes: most are its own code. */
@@ -640,11 +642,36 @@ function askedLine(line: string, t: T, own = false): string {
   return t('room.approval.skill.asks', { name: line.slice(0, at), reason: key ? t(key) : why });
 }
 
+/** wmux's own line on a routine's approval card (main/factory/approvals.ts
+ *  routineCardLines) in the app's language, or null. */
+function routineAskLine(line: string, t: T): string | null {
+  const key = (k: string, vars?: Record<string, string | number>): string => t(`room.approval.routine.${k}`, vars);
+  if (line === 'Prompt:') return key('prompt');
+  if (line === 'Title:') return key('title');
+  const schedule = /^(Schedule:|Looked at) (.+?)(?: \((\S+) time\))?; (?:(from now on)|next run (\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)|first run (\d+) (min|h) after you approve)$/.exec(line);
+  if (schedule) {
+    const [, start, label, zone, now, y, mo, d, h, mi, first, unit] = schedule;
+    const said = routineScheduleLine(label, t);
+    if (said === null) return null;
+    const when = `${said}${zone ? ` ${key('zone', { zone })}` : ''}`;
+    return key(start === 'Looked at' ? 'looked' : 'schedule', { when, next: now ? key('fromNow') : y ? key('nextRun', { when: formatWhen(new Date(+y, +mo - 1, +d, +h, +mi).getTime()) }) : key(unit === 'h' ? 'firstRunHours' : 'firstRunMinutes', { count: Number(first) }) });
+  }
+  const approve = /^Approve to save this routine; Deny drops it\. (?:Each run wakes (.+) afresh with this prompt\.|At each run wmux looks the prompt up in the apps and brings you the answer; (.+) does not see it\.)$/.exec(line);
+  if (approve) return approve[1] ? key('approve', { name: approve[1] }) : key('approveApps', { name: approve[2] });
+  const runs = /^Runs in: (?:your 1:1 with (.+)|(.+))$/.exec(line);
+  if (runs) return key('runsIn', { thread: runs[1] ? key('oneToOne', { name: runs[1] }) : runs[2] === 'General' ? t('room.thread.general') : runs[2] });
+  const quiet = /^Quiet hours: (\d\d:\d\d)–(\d\d:\d\d) \((new files wait|the page is not|runs inside)/.exec(line);
+  if (quiet) return key(quiet[3] === 'new files wait' ? 'quietFiles' : quiet[3] === 'the page is not' ? 'quietPage' : 'quiet', { from: quiet[1], to: quiet[2] });
+  const apps = /^Reads: (.+)$/.exec(line);
+  if (apps) return t('room.routine.card.reads', { apps: apps[1] });
+  if (line.startsWith(ROUTINE_FILES_MAY)) return t('schedules.newFiles.may');
+  return line.startsWith(ROUTINE_PAGE_MAY) ? t('schedules.routines.pageMay') : null;
+}
+
 /** wmux's own line on such a card in the app's language, or null. What Approve
  *  does and who reads the entry are two sentences of one line. */
 function savingLine(line: string, t: T): string | null {
   if (line === SKILL_CARD_LINES.signedIn || line === SKILL_CARD_LINES.yourAsk || line === SKILL_CARD_LINES.ownerAsked || line === SKILL_CARD_LINES.address || line === SKILL_CARD_LINES.addressPasted || line === SKILL_CARD_LINES.message) return t(SKILL_CARD_LINE_KEYS.get(line) ?? '');
-  if (line.startsWith('wmux opens the page by itself, ')) return t('schedules.routines.pageMay');
   const cut = line.startsWith('Approve to ') ? line.indexOf('. ') + 1 : 0;
   const keys = (cut > 0 ? [line.slice(0, cut), line.slice(cut + 1)] : [line]).map((s) => MEMORY_CARD_KEYS.get(s));
   return keys.every((k) => k !== undefined) ? keys.map((k) => t(k as string)).join(' ') : null;
@@ -654,7 +681,8 @@ function savingLine(line: string, t: T): string | null {
  *  routine) with wmux's own words, title and reason, in the app's language;
  *  the rest stays as written. Null when it holds none. Pure over `t`. */
 export function savingCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, t: T): { title: string; body: string } | null {
-  if (card.kind !== 'approval' || !card.body?.split('\n').some((l) => savingLine(l, t) !== null)) return null;
+  const routine = card.title === 'Save this routine?';
+  if (card.kind !== 'approval' || !card.body?.split('\n').some((l) => ((routine ? routineAskLine(l, t) : null) ?? savingLine(l, t)) !== null)) return null;
   let fence = 0;
   const lines = card.body.split('\n').map((line, i) => {
     if (fence > 0) {
@@ -663,7 +691,7 @@ export function savingCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>, 
     }
     fence = fenceOpenLength(line);
     if (fence > 0) return line;
-    return savingLine(line, t) ?? (i === 0 ? askedLine(line, t) : line);
+    return (routine ? routineAskLine(line, t) : null) ?? savingLine(line, t) ?? (i === 0 ? askedLine(line, t) : line);
   });
   return { title: savingLine(card.title, t) ?? card.title, body: lines.join('\n') };
 }

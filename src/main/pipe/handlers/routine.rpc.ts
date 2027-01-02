@@ -60,8 +60,8 @@ import path from 'node:path';
 import { net, powerMonitor } from 'electron';
 import { BOT_EVENT, BOT_RPC, BOT_ID_RE, isOwnHermesEngine, type BotBinding, type BotEventPayload, type BotProfile } from '../../../shared/bot';
 import { ROUTINE_RPC, ROUTINE_LIMITS, routineTexts, type BotRoutine, type RoutineSchedule, type RoutineOwnerSetParams, type RoutineResult, type RoutineSetParams } from '../../../shared/botRoutine';
-import { GENERAL_THREAD, dmThreadId, groupThreadGroup, isNothingNotice, parseThreadId } from '../../../shared/room';
-import { getGroupStore } from '../../factory/groupStore';
+import { GENERAL_THREAD, dmThreadId, groupThreadGroup, isNothingNotice, parseThreadId, type ThreadId } from '../../../shared/room';
+import { getGroupStore, type GroupStore } from '../../factory/groupStore';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationNoted, conversationSignedIn, conversationTainted, noteFoldersShown, noteMarkRefusal, saveConversationNotes, savesHeldBy } from '../../factory/conversationMarks';
@@ -71,18 +71,18 @@ import { withoutHiddenText } from '../../../shared/botTextScan';
 import { getApprovalService, ownerAskedTextProblem, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
 import { excerptAround, runningOwnerCardProof, runningOwnerWords, turnOnOwnerWords, type OwnerCardProof } from '../../factory/ownerAsked';
 import { getAppRoutines } from '../../factory/appRoutines';
-import { TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
+import { ROUTINE_MOVED, TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
 import { getBotDirectory, getBotStore } from '../../factory/botStore';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { FileWatch, setFileWatch, type FileWatchDeps, type WatchedFolder } from '../../factory/fileWatch';
 import { PageWatch, setPageWatch } from '../../factory/pageWatch';
-import { tellOfPage } from '../../factory/pageCards';
+import { nothingLines, tellOfPage } from '../../factory/pageCards';
 import { holdsSecret } from '../../factory/secretRedaction';
 import { webAddress } from '../../factory/webPage';
 import { getFolderChanges, onFolderClosed } from '../../factory/folderChanges';
 import { getWakeQueue, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
-import { botThreadRefusal, getRoomWriter, oneLine, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
+import { botThreadRefusal, getRoomWriter, oneLine, readsGroupChat, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type FactoryRoomPorts, type RoomWriter } from '../../factory/roomWriter';
 import { cardWords, ownAddresses, ownerAddresses, routineAddresses, routineWeb, whoWrote } from '../../factory/webAddresses';
 import { getFactorySettings, getFactorySettingsStore, onFactorySettingsChanged } from '../../factory/factorySettings';
 import { setBotRuntimePorts, type BotLifecycleEvent } from '../../factory/BotRuntime';
@@ -104,6 +104,7 @@ export { turnOnOwnerWords };
 const NOT_STARTED = refuse('not_started', 'routines are not running yet');
 
 /** What a bot hears when its routine waits on the owner's card. */
+export const REPORTS_IN_DM = 'It reports in your 1:1 with the owner, not in this conversation if that is another one: tell them so.';
 export const ROUTINE_PENDING = 'Waiting for the owner: this conversation has read outside text or your owner\'s connected folders, or may hold something from a signed-in app, so the routine is on an approval card that shows it whole, and only their Approve saves it. Tell them it is there.';
 
 /** Why a routine is not changed from a conversation that took in outside text. */
@@ -230,7 +231,7 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     if (!store) return NOT_STARTED;
     const botId = obj(raw).botId;
     if (botId !== undefined && typeof botId !== 'string') return refuse('invalid_argument', 'botId must be a bot id');
-    return { ok: true, routines: store.list(botId), newer: store.newer(botId), unread: store.unread() };
+    return { ok: true, routines: store.list(botId).map((r) => forOwner(r)), newer: store.newer(botId), unread: store.unread() };
   });
 
   router.register(ROUTINE_RPC.ownerSet, async (raw, ctx?: RpcContext) => {
@@ -309,6 +310,18 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
   });
 }
 
+/** A routine as its owner sees it: with what the bot found nothing in, for the
+ *  routine's page. */
+export function forOwner(r: BotRoutine, lines: (r: BotRoutine) => { at: number; line: string }[] = (x) => nothingLines(getRoomWriter(), x)): BotRoutine {
+  if (!r.page) return r;
+  try {
+    const nothing = lines(r);
+    return nothing.length > 0 ? { ...r, page: { ...r.page, nothing } } : r;
+  } catch {
+    return r; // The rooms cannot be read now: the page says the rest.
+  }
+}
+
 /** A routine as its bot sees it: not how the last run ended, since "nothing to
  *  report" or a report says something of the owner's apps (a mail came). */
 function forBot(r: BotRoutine): BotRoutine {
@@ -317,7 +330,9 @@ function forBot(r: BotRoutine): BotRoutine {
   const { part: _part, ...stands } = page ?? { next: 0 };
   return { ...rest, ...(page ? { page: stands } : {}) };
 }
-const answerBot = (r: RoutineResult): RoutineResult => (r.ok ? { ...r, routine: forBot(r.routine) } : r);
+/** With where its reports come, when that is the 1:1: the bot may have been
+ *  asked elsewhere, or named another thread. */
+const answerBot = (r: RoutineResult): RoutineResult & { note?: string } => (r.ok ? { ...r, routine: forBot(r.routine), ...(r.routine.threadId === dmThreadId(r.routine.botId) ? { note: REPORTS_IN_DM } : {}) } : r);
 
 /** Who wrote the address of a page that is to be watched, when it was not the
  *  owner in their own words, exactly so, here or earlier in the conversation,
@@ -376,7 +391,7 @@ function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<Routine
     const around = near && ownerAskedTextProblem(near, true) === null ? near : null;
     const asked = service.proposeOwnerAsked(bot, { action: 'routine', routine: checked.fields, ...(address ? { address } : {}) }, around ? { ...proof, excerpt: around } : proof);
     if (!asked.ok) return { ok: false, code: asked.code === 'invalid' ? 'invalid_argument' : asked.code === 'too_many' || asked.code === 'not_started' ? asked.code : 'not_authorized', message: asked.message };
-    return { ok: true, pending: true, approvalId: asked.request.requestId, message: address ? ROUTINE_ADDRESS_PENDING : ROUTINE_PENDING };
+    return { ok: true, pending: true, approvalId: asked.request.requestId, message: `${address ? ROUTINE_ADDRESS_PENDING : ROUTINE_PENDING}${watchedUrl(p.schedule) !== null ? ` ${REPORTS_IN_DM}` : ''}` };
   } catch {
     return refused;
   }
@@ -488,6 +503,16 @@ export function pageToldBy(writer: Pick<RoomWriter, 'ownerCards'> | null, r: Bot
   return cards.length > 0;
 }
 
+/** Why a bot's routine may not go on in this thread (RoutineStore closedThread).
+ *  General goes by who reads it (readsGroupChat): closed as a live group chat the
+ *  bot is not in, and while the list of them cannot be read; else never. */
+export function closedThread(ports: Partial<FactoryRoomPorts>, groups: Pick<GroupStore, 'byThread' | 'closedWhy'> | null, bot: { id: string; workspaceId: string }, threadId: ThreadId, writer: RoomWriter | null = getRoomWriter()): keyof typeof ROUTINE_MOVED | null {
+  if (threadId === GENERAL_THREAD) return !groups || readsGroupChat(ports, bot.workspaceId, threadId, bot.id) ? null : groups.byThread(bot.workspaceId, threadId) ? 'left' : 'unreadable';
+  if (botThreadRefusal({ ...ports, currentWakeThread: undefined }, { workspaceId: bot.workspaceId, botId: bot.id }, threadId, writer) === null) return null;
+  if (!groupThreadGroup(threadId)) return 'other';
+  return groups ? groups.closedWhy(bot.workspaceId, threadId) ?? 'other' : 'unreadable';
+}
+
 export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMainWindow'>): { start(): void; dispose(): void } {
   let off: (() => void) | null = null;
   return {
@@ -535,12 +560,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
           const writer = getRoomWriter();
           return writer ? wakeReplyTo(writer, runningWake(resolveRoomPorts(), botId), workspaceId, threadId) : undefined;
         },
-        closedThread: (bot, threadId) => {
-          if (botThreadRefusal({ ...resolveRoomPorts(), currentWakeThread: undefined }, { workspaceId: bot.workspaceId, botId: bot.id }, threadId) === null) return null;
-          if (threadId !== GENERAL_THREAD && !groupThreadGroup(threadId)) return 'other';
-          const groups = getGroupStore();
-          return groups ? groups.closedWhy(bot.workspaceId, threadId) ?? 'other' : 'unreadable';
-        },
+        closedThread: (bot, threadId) => closedThread(resolveRoomPorts(), getGroupStore(), bot, threadId),
         foldersOf: (r) => getSavedFrom().of(r.botId, routineTexts(r)),
         factoryEnabled: () => getFactorySettings().enabled,
         apps: getAppRoutines,

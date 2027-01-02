@@ -15,6 +15,7 @@ import { ipcMain } from 'electron';
 import { RoomWriter } from '../../../factory/roomWriter';
 import { GroupStore, getGroupStore, groupsFilePath, type GroupBotRef } from '../../../factory/groupStore';
 import { BOT_GROUP_IPC } from '../../../../shared/botGroup';
+import { closedThread } from '../routine.rpc';
 import { createGroup, createGroupModule, listGroups, migrateRoomsToGroups, removeGroup, updateGroup } from '../group.rpc';
 
 let dir = '';
@@ -80,6 +81,30 @@ describe('migrateRoomsToGroups', () => {
     expect(migrateRoomsToGroups(store, null, writer)).toEqual([]);
     expect(migrateRoomsToGroups(store, BOTS, null)).toEqual([]);
     expect(store.isMigrated()).toBe(false);
+  });
+});
+
+describe('where a routine may go on reporting', () => {
+  it('a group chat in General is closed to a bot taken out of it, as any other; an ordinary General only while the list cannot tell, as for reading', () => {
+    const at = (groups: unknown) => {
+      fs.mkdirSync(path.join(dir, 'factory'), { recursive: true });
+      fs.writeFileSync(groupsFilePath(dir), JSON.stringify({ version: 1, migrated: true, groups }));
+      const { store, writer } = rig();
+      const lead = { id: C, workspaceId: 'talked', template: 'coordinator', role: 'lead', enabled: true };
+      const ports = { groups: store, bots: { listEnabled: () => [], get: (id: string) => (id === C ? lead : { id, workspaceId: 'talked', role: 'verifier', enabled: true }) } } as never;
+      return (botId: string, thread: string) => closedThread(ports, store, { id: botId, workspaceId: 'talked' }, thread as never, writer);
+    };
+    const general = { id: 'grp-0000cafe', workspaceId: 'talked', name: '', memberIds: [A], threadId: 'general', createdAt: 1, updatedAt: 1 };
+    const own = { ...general, id: 'grp-0000beef', threadId: 'group:grp-0000beef', name: 'Ship' };
+    const live = at([general, own]);
+    expect([live(A, 'general'), live(B, 'general')]).toEqual([null, 'left']);
+    expect([live(A, own.threadId), live(B, own.threadId)]).toEqual([null, 'left']);
+    // A Coordinator reads a live one, so it counts as in it.
+    expect(live(C, 'general')).toBeNull();
+    // None there, none any more, or one of another room.
+    for (const groups of [[], [{ ...general, deletedAt: 5 }], [{ ...general, workspaceId: 'quiet' }]]) expect(at(groups)(B, 'general'), JSON.stringify(groups)).toBeNull();
+    // The list, or the entry that may be this room's, cannot be read: closed to each bot.
+    for (const groups of ['x', [{ id: 'broken', workspaceId: 'talked' }]]) for (const bot of [A, B, C]) expect(at(groups)(bot, 'general'), `${bot} ${JSON.stringify(groups)}`).toBe('unreadable');
   });
 });
 

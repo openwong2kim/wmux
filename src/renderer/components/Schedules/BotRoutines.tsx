@@ -3,7 +3,8 @@
 // The routines bots keep for themselves (main/factory/routines.ts) are not
 // schedules the owner edits: a bot sets them in chat when the owner asks, and
 // pauses them itself or when it is stopped. One that new files start the owner
-// also makes here (FilesRoutine.tsx). The Schedules page lists them
+// also makes here (FilesRoutine.tsx), and one that a changed web page starts
+// (PageRoutine.tsx). The Schedules page lists them
 // under the schedules, and a bot's profile lists its own — the title, the
 // bot, when it runs and whether it is paused (and why) or, for a one-time
 // routine, done (fired or missed). Selecting one shows it in the Schedules
@@ -26,6 +27,7 @@ import { FOCUS_RING } from '../focusRing';
 import { IconPlus } from '../icons';
 import { describeDays, describeMonthly, formatWhen } from './format';
 import { FilesRoutineNotes } from './FilesRoutine';
+import { PageRoutineNotes } from './PageRoutine';
 import { DAILY } from './scheduleModel';
 
 interface RoutineBridge {
@@ -154,24 +156,32 @@ export function routineMeta(r: BotRoutine, names: Record<string, string>): strin
 
 /** The Schedules list's section of bot routines. Each row selects its routine
  *  into the main pane, as a schedule row does. `onNewFiles`: a bot has a folder
- *  connected, so the owner may make one that new files start. Not drawn with
- *  neither. */
-export function BotRoutinesSection({ data, selectedId, onSelect, onNewFiles, making = false }: {
+ *  connected, so the owner may make one that new files start; `onNewPage`: one
+ *  is on Claude, so a web page may. Not drawn with none. */
+export function BotRoutinesSection({ data, selectedId, onSelect, onNewFiles, onNewPage, making }: {
   data: { routines: BotRoutine[]; names: Record<string, string>; newer?: number; unread?: true } | null;
   selectedId: string | null;
   onSelect: (id: string) => void;
   onNewFiles?: () => void;
-  making?: boolean;
+  onNewPage?: () => void;
+  /** The form that is open for a new one. */
+  making?: 'files' | 'page';
 }): React.ReactElement | null {
   const tt = useT();
-  if (!data || (data.routines.length === 0 && !onNewFiles && !data.newer && !data.unread)) return null;
+  if (!data || (data.routines.length === 0 && !onNewFiles && !onNewPage && !data.newer && !data.unread)) return null;
   return (
     <section aria-label={tt('schedules.routines.title')} data-bot-routines className="mt-3 flex flex-col gap-0.5">
       <h3 className="px-2.5 pb-1 text-[11px] font-[var(--title-weight,500)] text-[var(--text-muted)]">{tt('schedules.routines.title')}</h3>
       {onNewFiles && (
-        <button type="button" className={`wmux-schedules-row wmux-schedules-new ${FOCUS_RING}`} aria-pressed={making} onClick={onNewFiles} data-files-routine-new>
+        <button type="button" className={`wmux-schedules-row wmux-schedules-new ${FOCUS_RING}`} aria-pressed={making === 'files'} onClick={onNewFiles} data-files-routine-new>
           <IconPlus size={14} />
           <span>{tt('schedules.newFiles.title')}</span>
+        </button>
+      )}
+      {onNewPage && (
+        <button type="button" className={`wmux-schedules-row wmux-schedules-new ${FOCUS_RING}`} aria-pressed={making === 'page'} onClick={onNewPage} data-page-routine-new>
+          <IconPlus size={14} />
+          <span>{tt('schedules.newPage.title')}</span>
         </button>
       )}
       <ul className="wmux-schedules-rows">
@@ -221,7 +231,7 @@ export function RoutineDetail({ routine: r, names, onEdit }: {
         </div>
         {r.state === 'active' && r.schedule.kind !== 'files' && (
           <Button variant="secondary" size="sm" disabled={busy} onClick={() => act('run')} data-routine-run>
-            {tt('schedules.runNow')}
+            {tt(r.schedule.kind === 'page' ? 'schedules.newPage.lookNow' : 'schedules.runNow')}
           </Button>
         )}
         {r.state === 'active' && (
@@ -244,6 +254,7 @@ export function RoutineDetail({ routine: r, names, onEdit }: {
         </Button>
       </header>
       {r.schedule.kind === 'files' && <FilesRoutineNotes routine={r} busy={busy} onStart={() => act('run')} />}
+      <PageRoutineNotes routine={r} />
       {r.apps && (
         <section className="wmux-schedule-history" data-routine-apps>
           <h3 className="wmux-schedule-section-title">{tt('schedules.routines.reads')}</h3>

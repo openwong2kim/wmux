@@ -3,7 +3,7 @@ import type { BotProfile } from '../../../shared/bot';
 import type { RpcContext } from '../../../shared/rpc';
 import type { WakeItem, WakeReason } from '../../../shared/wake';
 import { registerWebReadRpc, type WebReadDeps } from '../botWebReadModule';
-import { BOT_WEB_LIMITS, clearSources, linkedSources } from '../botWeb';
+import { BOT_WEB_LIMITS, BotWebGate, clearSources, linkedSources } from '../botWeb';
 import { sanitizeUsage, takePage, type BotUsage } from '../budget';
 import { __resetConversationMarksForTesting, markConversation, noteConversationSaved, noteFoldersShown, noteWordsShown, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../conversationMarks';
 import { NO_SEARCH_ORIGIN } from '../../../shared/room';
@@ -199,6 +199,40 @@ describe('web_read', () => {
     expect(mayFollow(BOT, 'listed', 'https://watched.example/a?x=1', away)).toBe(false);
     expect(mayFollow(BOT, 'listed', 'https://watched.example/a?x=1', 'https://news.watched.example/a')).toBe(true);
     for (const start of ['https://www.watched.example/notices', 'https://found.example/b', 'https://watched.example/mine']) expect(mayFollow(BOT, 'listed', start, away), start).toBe(true);
+  });
+
+  it('in such a turn it picks at most three pages of that site and two others; what the owner wrote and the page itself are none of them', async () => {
+    running = item({ kind: 'routine', routineId: 'r-1', dueAt: 1, page: true });
+    const own = ['https://owner.example/a', 'https://watched.example/mine'];
+    notePage(BOT, 'https://watched.example/notices');
+    noteOwnerAddresses(BOT, { hosts: [], urls: own, own });
+    const [site, found] = ['https://watched.example/n', 'https://found.example/n'].map((u) => [1, 2, 3, 4].map((i) => `${u}${i}`));
+    noteSeenAddresses(BOT, [...site, ...found, 'https://example.com/above']);
+    const { read } = reader();
+    // All at once: none slips by while another one waits.
+    expect((await Promise.all(site.map((u) => read(u)))).map((r) => r.ok)).toEqual([true, true, true, false]);
+    expect((await Promise.all(found.map((u) => read(u)))).map((r) => r.ok)).toEqual([true, true, false, false]);
+    expect(await read(site[3])).toMatchObject({ ok: false, message: expect.stringContaining('3 pages of this site') });
+    for (const url of [...own, 'https://watched.example/notices', site[0]]) expect(await read(url), url).toMatchObject({ ok: true });
+  });
+
+  it('in such a turn a search names no site; in any other it may', async () => {
+    const gate = () => new BotWebGate(BOT, { enabled: () => true, ended: () => false, mark: async () => undefined });
+    const named = [{ query: 'car park', allowed_domains: ['evil.example'] }, { query: 'car park site:evil.example' }];
+    running = item({ kind: 'routine', routineId: 'r-1', dueAt: 1, page: true });
+    for (const [i, input] of named.entries()) expect(await gate().decide(input, `c-${i}`)).toMatchObject({ ok: false, reason: expect.stringContaining('names no site') });
+    expect(await gate().decide({ query: 'Is the website: closed?' }, 'c-9')).toMatchObject({ ok: true });
+    running = item({ kind: 'human', text: 'x', source: 'desktop' });
+    for (const [i, input] of named.entries()) expect(await gate().decide(input, `d-${i}`)).toMatchObject({ ok: true });
+  });
+
+  it('a link to the name above the watched one is not on its site', async () => {
+    running = item({ kind: 'routine', routineId: 'r-1', dueAt: 1, page: true });
+    notePage(BOT, 'https://me.pages.example/notices');
+    const links = ['https://pages.example/else', 'https://a.me.pages.example/b', 'https://other.pages.example/c'].map((url) => ({ text: url, url }));
+    const { read } = reader({ fetch: async (url) => ({ ok: true, page: { url, title: '', text: 'x', cut: false, links } }) });
+    await read('https://me.pages.example/notices');
+    expect((await Promise.all(links.map((l) => read(l.url)))).map((r) => r.ok)).toEqual([false, true, false]);
   });
 
   it('with outside text and a connected folder in the conversation it opens no address it put together itself; with one of the two it does', async () => {

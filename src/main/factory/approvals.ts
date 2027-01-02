@@ -721,35 +721,37 @@ function hhmm(at: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** A routine card's lines after the owner-asked ones: what Approve does,
- *  then every field that changes what runs and when (the schedule in words
- *  with the time zone and its next run, quiet hours, the thread), then the
- *  title and the whole prompt, each fenced. Pure. */
+/** A routine card's lines after the owner-asked ones, in one order for every
+ *  kind: what it does and when (a watched page and what counts on it, the
+ *  schedule with its next run, the apps), the whole prompt and the title, each
+ *  fenced; then what Approve does and wmux's own short sentences. Worded in
+ *  the app's language by roomFormat.ts. Pure. */
 export function routineCardLines(r: ApprovalRoutine, o: { botId: string; botName: string; now: number; timeZone: string }): string[] {
   const s = r.schedule;
-  const next = s.kind === 'interval' ? `first run ${scheduleLabel(s).replace(/^every /, '')} after you approve` : s.kind === 'files' || s.kind === 'page' ? 'from now on' : `next run ${hhmm(nextSlot(s, o.now))}`;
-  const thread = s.kind === 'files' || s.kind === 'page' ? `your 1:1 with ${o.botName}` : !r.threadId || r.threadId === GENERAL_THREAD ? 'General' : r.threadId === dmThreadId(o.botId) ? `your 1:1 with ${o.botName}` : r.threadId;
+  const watched = s.kind === 'files' || s.kind === 'page';
+  const next = s.kind === 'interval' ? `first run ${scheduleLabel(s).replace(/^every /, '')} after you approve` : watched ? 'from now on' : `next run ${hhmm(nextSlot(s, o.now))}`;
+  // Whose time it is, where it names one.
+  const zone = watched || s.kind === 'interval' ? '' : ` (${o.timeZone} time)`;
+  const thread = watched ? `your 1:1 with ${o.botName}` : !r.threadId || r.threadId === GENERAL_THREAD ? 'General' : r.threadId === dmThreadId(o.botId) ? `your 1:1 with ${o.botName}` : r.threadId;
+  const words = s.kind === 'page' ? s.part ?? s.word : undefined;
   return [
-    '',
-    r.apps?.length
-      ? `Approve to save this routine; Deny drops it. At each run wmux looks the prompt below up in the apps and brings you the answer; ${o.botName} does not see it.`
-      : `Approve to save this routine; Deny drops it. Each run wakes ${o.botName} afresh, with the prompt below as its instructions.`,
-    '',
-    // The address and the words of a page are the bot's: below, as they are.
-    `Schedule: ${s.kind === 'page' ? `when a page changes, looked at ${everyLabel(s.everyMs)}` : scheduleLabel(s)} (${o.timeZone} time); ${next}`,
-    `Quiet hours: ${r.quietHours ? `${r.quietHours.start}–${r.quietHours.end} ${s.kind === 'files' ? '(new files wait until they end)' : s.kind === 'page' ? '(the page is not looked at inside them)' : '(runs inside it are skipped)'}` : 'none'}`,
-    `Runs in: ${thread}`,
-    ...(s.kind === 'files' ? [FILES_MAY] : s.kind === 'page' ? [PAGE_MAY] : []),
-    ...(r.apps?.length ? [`Reads: ${routineAppNames(r.apps)}`] : []),
+    // The address and the words of a page are the bot's: as they are.
     ...(s.kind === 'page' ? ['', PAGE_CARD_WORDS.page, ...textBlock(s.url)] : []),
-    ...(s.kind === 'page' && s.part !== undefined ? ['', PAGE_CARD_WORDS.part, ...textBlock(s.part)] : []),
-    ...(s.kind === 'page' && s.word !== undefined ? ['', s.gone ? PAGE_CARD_WORDS.gone : PAGE_CARD_WORDS.comes, ...textBlock(s.word)] : []),
+    ...(s.kind === 'page' ? (words === undefined ? [PAGE_CARD_WORDS.lines] : ['', PAGE_CARD_WORDS[s.part !== undefined ? 'part' : s.gone ? 'gone' : 'comes'], ...textBlock(words)]) : []),
+    '',
+    `${s.kind === 'page' ? `Looked at ${everyLabel(s.everyMs)}` : `Schedule: ${scheduleLabel(s)}`}${zone}; ${next}`,
+    ...(r.apps?.length ? [`Reads: ${routineAppNames(r.apps)}`] : []),
+    '',
+    'Prompt:',
+    ...textBlock(r.prompt),
     '',
     'Title:',
     ...textBlock(r.title),
     '',
-    'Prompt:',
-    ...textBlock(r.prompt),
+    `Approve to save this routine; Deny drops it. ${r.apps?.length ? `At each run wmux looks the prompt up in the apps and brings you the answer; ${o.botName} does not see it.` : `Each run wakes ${o.botName} afresh with this prompt.`}`,
+    `Runs in: ${thread}`,
+    ...(r.quietHours ? [`Quiet hours: ${r.quietHours.start}–${r.quietHours.end} ${s.kind === 'files' ? '(new files wait until they end)' : s.kind === 'page' ? '(the page is not looked at inside them)' : '(runs inside them are skipped)'}`] : []),
+    ...(s.kind === 'files' ? [FILES_MAY] : s.kind === 'page' ? [PAGE_MAY] : []),
   ];
 }
 

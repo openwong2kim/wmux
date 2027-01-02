@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
-import { BOT_ID_RE, normalizeBotJob, type BotProfile } from '../../shared/bot';
+import { BOT_ID_RE, isCoordinatorBot, normalizeBotJob, type BotProfile } from '../../shared/bot';
 import { isBotSecretName } from '../../shared/botSecret';
 import type { Fact, FactDraft, FactRef } from '../../shared/facts';
 import type { Handoff, Party } from '../../shared/handoff';
@@ -406,6 +406,26 @@ export function namesOthersThread(ports: Partial<FactoryRoomPorts>, bot: { works
 }
 
 export const OTHERS_THREAD_REFUSAL = 'a bot posts in a group chat it is in and in work it takes part in';
+
+/** The bot reads other workspaces' rooms: its live profile is a
+ *  Coordinator's (never the role tag). Unknown bot or no directory: no. */
+export function botReadsEveryRoom(ports: Partial<FactoryRoomPorts>, botId: string): boolean {
+  try {
+    return isCoordinatorBot(ports.bots?.get(botId));
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a bot reads the group chat living in a thread of a room: one of
+ *  its members now, or a Coordinator, which reads every room. A group chat
+ *  that was deleted is read by none, in `general` what was said up to then
+ *  (`at`, default now); a `general` that never was one by every bot. */
+export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: string, threadId: ThreadId, botId: string, at = Infinity): boolean {
+  const group = ports.groups?.byThread(workspaceId, threadId);
+  if (!group) return threadId === GENERAL_THREAD && at > (ports.groups?.roomGroupUntil?.(workspaceId) ?? -Infinity);
+  return group.memberIds.includes(botId) || botReadsEveryRoom(ports, botId);
+}
 
 /** Why a bot may not name this thread for what it posts, the routines it sets
  *  or the workers it starts, or null: another bot's 1:1 is named only from

@@ -15,7 +15,7 @@ import { conversationMaybeSignedIn, conversationNoted, markConversationSaved, no
 import type { RoomWriter } from './roomWriter';
 import { redactStoredSecrets } from './secretRedaction';
 import { noteSeenAddresses } from './webAddresses';
-import { guestGateProvenance, lookGate, routineHoldsBoth } from './wakeTaint';
+import { guestGateProvenance, lookGate, pageTurn, routineHoldsBoth } from './wakeTaint';
 
 export const BOT_WEB_SEARCH_TOOL = 'WebSearch';
 
@@ -190,6 +190,8 @@ export class BotWebGate {
   private async first(raw: unknown): Promise<BotWebDecision> {
     const checked = checkWebSearchInput(raw);
     if (!checked.ok) return checked;
+    // Whoever wrote the page could have the bot choose among their other ones.
+    if (pageTurn(this.botId) && (checked.input.allowed_domains !== undefined || /(?:^|[^\p{L}\p{N}])(?:site|inurl|host):/iu.test(String(checked.input.query)))) return { ok: false, reason: 'a changed page started this turn, so a search names no site (no allowed_domains, no site:)' };
     // Asked before the mark too: a search the limits refuse marks nothing.
     const full = this.full(true);
     if (full) return { ok: false, reason: full };

@@ -419,6 +419,60 @@ describe('PageWatch', () => {
     expect(r.w.view(ID)?.busy).toBeUndefined();
   });
 
+  it('while its bot rests, a line pushed past the part has not gone, and what came and went counts though it does not fit', async () => {
+    const rest = async (looks: string[][]) => {
+      let may = false;
+      another();
+      const r = rig({ ...whole, part: 'Prices' }, { mayRun: () => may });
+      r.state.page = page(looks[0].join('\n'));
+      await r.w.look();
+      for (const look of looks.slice(1)) await r.turn(look.join('\n'));
+      may = true;
+      await r.after(HOUR);
+      return r.w.shown(ID, (r.wakes[0].reason as { dueAt: number }).dueAt)!;
+    };
+    const rows = ['Prices', ...Array.from({ length: 40 }, (_, i) => `Row ${String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26))}`)];
+    const [lamp, table] = [[...rows.slice(0, 29), 'New lamp', ...rows.slice(29)], [...rows.slice(0, 2), 'Table', ...rows.slice(2, 29), 'New lamp', ...rows.slice(29)]];
+    const pushed = await rest([rows, lamp, table]);
+    expect(pushed).toMatchObject({ pushed: true, some: expect.arrayContaining(['+ Table', '+ New lamp', '\u2193 New lamp']) });
+    expect(pushed.some).not.toContain('\u2212 New lamp');
+    // Eight long ones fill what is kept; then one comes, and another takes its place.
+    const long = Array.from({ length: 8 }, (_, i) => `${String.fromCharCode(97 + i)}${' word'.repeat(99)}`);
+    const full = await rest([['Prices'], ['Prices', ...long], ['Prices', ...long, 'Temporary notice'], ['Prices', ...long, 'Final notice']]);
+    expect(full.unseen).toBe(true);
+    expect(full.some.length + (full.more ?? 0)).toBe(8 + 1 + 2);
+  });
+
+  it('a long line of a part is shown around what differs in it, and it is said that not all of it is', async () => {
+    const r = rig({ ...whole, part: 'Prices' });
+    const long = (word: string): string => `${'lamp '.repeat(180)}${word}${' table'.repeat(90)}`;
+    r.state.page = page(`Prices\n${long('open')}`);
+    await r.w.look();
+    await r.turn(`Prices\n${long('closed')}`);
+    const { dueAt } = r.wakes[0].reason as { dueAt: number };
+    const told = r.w.shown(ID, dueAt)!;
+    expect(told).toMatchObject({ unseen: true });
+    expect(told.some).toHaveLength(2);
+    expect(told.some[0]).toMatch(/^\u2212 \u2026.*lamp open table.*\u2026$/);
+    expect(told.some[1]).toMatch(/^\+ \u2026.*lamp closed table.*\u2026$/);
+    expect(Math.max(...told.some.map((l) => l.length))).toBeLessThanOrEqual(PAGE_WATCH.LINE_CHARS);
+    expect(r.w.forWake(ID, dueAt)).toMatchObject({ ok: true, unseen: true, differs: told.some });
+  });
+
+  it('more new lines than are told, or one too long: not all was seen', async () => {
+    for (const news of [Array.from({ length: 40 }, (_, i) => `News ${'y'.repeat(i)} ${'word '.repeat(60)}`).join('\n'), 'x'.repeat(900)]) {
+      const r = rig();
+      await r.w.look();
+      await r.turn(`A\nB\n${news}`);
+      expect(r.w.shown(ID, (r.wakes[0].reason as { dueAt: number }).dueAt)?.unseen, news.slice(0, 20)).toBe(true);
+      another();
+    }
+    const r = rig();
+    await r.w.look();
+    await r.turn('A\nB\nNews');
+    expect(r.w.shown(ID, (r.wakes[0].reason as { dueAt: number }).dueAt)).toEqual({ url: whole.url, some: ['News'] });
+  });
+
   it('what came to a part and was gone before its turn is among the lines for the owner', async () => {
     let may = false;
     const r = rig({ ...whole, part: 'Prices' }, { mayRun: () => may });
@@ -630,6 +684,50 @@ describe('PageWatch', () => {
     expect(r.w.view(ID)?.waiting).toBeUndefined();
     await r.after(DAY);
     expect(r.wakes).toHaveLength(PAGE_WATCH.WAKES_A_DAY);
+  });
+
+  it('a look the owner asks for is made in the quiet hours too, and told at once; the next ones wait again', async () => {
+    const r = rig();
+    await r.w.look();
+    r.rows[0].quietHours = { start: '00:00', end: '23:59' };
+    r.state.page = page('A\nB\nNews');
+    await r.after(HOUR);
+    expect(r.asked).toHaveLength(1);
+    expect(r.w.lookNow(ID)).toBe(true);
+    await r.w.look();
+    await r.after(PAGE_WATCH.CONFIRM_MS);
+    expect([r.asked.length, r.wakes.length]).toEqual([3, 1]);
+    await r.end();
+    await r.after(2 * HOUR);
+    expect(r.asked).toHaveLength(3);
+  });
+
+  it('a look the owner asks for in the quiet hours is told though the site made it wait', async () => {
+    const r = rig();
+    await r.w.look();
+    r.rows[0].quietHours = { start: '00:00', end: '23:59' };
+    r.state.page = page('A\nB\nNews');
+    await r.after(HOUR);
+    // The site was asked as often as it may be in an hour.
+    const asked = (r.w as unknown as { asked: Map<string, number[]> }).asked;
+    asked.set('example.com', Array.from({ length: PAGE_WATCH.HOST_PER_HOUR }, () => clock - 2 * MIN));
+    expect(r.w.lookNow(ID)).toBe(true);
+    for (let i = 0; i < 80 && r.wakes.length === 0; i += 1) await r.after(MIN);
+    expect([r.asked.length, r.wakes.length]).toEqual([3, 1]);
+  });
+
+  it('what a look asked for in the quiet hours found is tried again there when its turn says nothing', async () => {
+    const r = rig(whole, { posted: () => false });
+    await r.w.look();
+    r.rows[0].quietHours = { start: '00:00', end: '23:59' };
+    r.state.page = page('A\nB\nNews');
+    await r.after(HOUR);
+    expect(r.w.lookNow(ID)).toBe(true);
+    await r.w.look();
+    await r.after(PAGE_WATCH.CONFIRM_MS);
+    await r.end('done');
+    for (let i = 0; i < 90 && r.wakes.length < 2; i += 1) await r.after(MIN);
+    expect(r.wakes).toHaveLength(2);
   });
 
   it('a look the owner asks for is no second look before its two minutes', async () => {
