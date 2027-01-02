@@ -92,7 +92,7 @@ registerToolModule({
         quiet_hours: QUIET_HOURS.optional(),
         apps: z.array(z.string().max(40)).max(ROUTINE_LIMITS.APPS_MAX).optional().describe('Your apps, of one vendor: wmux answers the prompt from them, without you.'),
         routine_id: ROUTINE_ID.optional().describe('Change this routine of yours instead of creating one.'),
-        thread_id: z.string().min(1).max(240).optional().describe('The room thread its wakes run in (default "general").'),
+        thread_id: z.string().min(1).max(240).optional().describe('The room thread its wakes run in (default "general"); one of a page always runs in your 1:1 with the owner.'),
       },
       async ({ title, prompt, schedule, quiet_hours, apps, routine_id, thread_id }) =>
         call(ROUTINE_RPC.set, {
