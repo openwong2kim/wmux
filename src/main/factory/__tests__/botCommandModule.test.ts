@@ -11,6 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp', isPackaged: false, on: vi.fn() }, ipcMain: { handle: vi.fn(), removeHandler: vi.fn(), on: vi.fn() }, BrowserWindow: class {} }));
 
+// The real write, which a test can let fail.
+vi.mock('../../../daemon/util/atomicWrite', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../daemon/util/atomicWrite')>();
+  return { ...real, atomicWriteJSON: vi.fn(real.atomicWriteJSON) };
+});
+
+import { atomicWriteJSON } from '../../../daemon/util/atomicWrite';
 import type { BotProfile } from '../../../shared/bot';
 import { BotCommandLog } from '../botCommandLog';
 import { RUNS_CODE_WARNING, botCommandIpcHandlers } from '../botCommandModule';
@@ -226,6 +233,41 @@ describe('the Commands IPC', () => {
     expect(newest()).toMatchObject({ decision: 'deny', layer: 'off' });
     expect(await h.setEnabled(OWNER, { botId: BOT, enabled: true })).toEqual({ ok: true });
     expect(await run('ls')).toMatchObject({ ok: true });
+  });
+
+  it('a rule or switch whose save fails is taken back, and the owner is told that nothing changed', async () => {
+    const h = handlers();
+    const full = () => vi.mocked(atomicWriteJSON).mockRejectedValueOnce(new Error('ENOSPC: no space left'));
+    await rules.setRules(BOT, [{ argv: ['make'] }]);
+    full();
+    expect(await h.setEnabled(OWNER, { botId: BOT, enabled: false })).toEqual({ ok: false, error: 'It could not be saved, so nothing changed: ENOSPC: no space left' });
+    expect(rules.commandsEnabled(BOT)).toBe(true);
+    // The window reads again what is so.
+    expect(changed).toHaveBeenCalledWith(BOT);
+    full();
+    expect(await h.removeRule(OWNER, { botId: BOT, index: 0, text: 'make' })).toMatchObject({ ok: false });
+    expect(rules.rulesFor(BOT)).toEqual([{ argv: ['make'] }]);
+    // Two changes in one write that fails: back to what the file holds, not to the first of them.
+    full();
+    const two = await Promise.allSettled([rules.setRules(BOT, [{ argv: ['one'] }]), rules.setRules(BOT, [{ argv: ['two'] }])]);
+    expect(two.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+    expect(rules.rulesFor(BOT)).toEqual([{ argv: ['make'] }]);
+    // The next save that works does not carry a change that was taken back.
+    await rules.setCommandsEnabled('bot-0000000b', false);
+    const again = new BotCommandRulesStore(botCommandRulesPath(dir));
+    expect([again.rulesFor(BOT), again.commandsEnabled(BOT), again.commandsEnabled('bot-0000000b')]).toEqual([[{ argv: ['make'] }], true, false]);
+  });
+
+  it('a change made while an earlier save fails is kept', async () => {
+    let later: Promise<void> | null = null;
+    vi.mocked(atomicWriteJSON).mockImplementationOnce(async () => {
+      later = rules.setCommandsEnabled(BOT, false);
+      throw new Error('ENOSPC: no space left');
+    });
+    await expect(rules.setRules(BOT, [{ argv: ['make'] }])).rejects.toThrow('nothing changed');
+    await later;
+    const again = new BotCommandRulesStore(botCommandRulesPath(dir));
+    expect([again.rulesFor(BOT), again.commandsEnabled(BOT), rules.rulesFor(BOT), rules.commandsEnabled(BOT)]).toEqual([[], false, [], false]);
   });
 
   it('a rules file of another version turns every bot\'s commands off', () => {
