@@ -382,11 +382,10 @@ export interface WorkRecord extends WorkOrigin {
   bots: string[];
   /** `from` is work itself: where that came from, where it is known. */
   root?: WorkOrigin;
-  /** `from` is where it was started, and what it was started on is gone: it
-   *  counts only where nothing else says where the work came from. */
-  unsure?: true;
 }
-export interface WorkOrigin { from?: ThreadId; ws?: string; at?: number }
+/** `unsure`: `from` is where the work was started, and what it was started on
+ *  is gone: it counts only where nothing else says where the work came from. */
+export interface WorkOrigin { from?: ThreadId; ws?: string; at?: number; unsure?: true }
 
 /** RoomCard.notice code of the card that offers the owner's message again in
  *  a new conversation (main/factory/freshRun.ts); `resolved` once used. */

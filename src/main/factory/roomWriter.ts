@@ -846,6 +846,7 @@ function sanitizeOrigin(v: Partial<WorkOrigin>): WorkOrigin {
     ...(from ? { from } : {}),
     ...(isRoomWorkspaceId(v.ws) ? { ws: v.ws } : {}),
     ...(typeof v.at === 'number' && Number.isFinite(v.at) ? { at: v.at } : {}),
+    ...(v.unsure === true ? { unsure: true as const } : {}),
   };
 }
 
@@ -854,7 +855,7 @@ function sanitizeWork(value: unknown): WorkRecord | undefined {
   const v = value && typeof value === 'object' ? (value as Partial<WorkRecord>) : {};
   if (!Array.isArray(v.bots)) return undefined;
   const root = v.root && typeof v.root === 'object' ? sanitizeOrigin(v.root) : {};
-  return { bots: v.bots.filter((id) => typeof id === 'string' && BOT_ID_RE.test(id)).slice(0, 2), ...sanitizeOrigin(v), ...(root.from ? { root } : {}), ...(v.unsure === true ? { unsure: true as const } : {}) };
+  return { bots: v.bots.filter((id) => typeof id === 'string' && BOT_ID_RE.test(id)).slice(0, 2), ...sanitizeOrigin(v), ...(root.from ? { root } : {}) };
 }
 
 export class RoomWriter {
@@ -1373,10 +1374,11 @@ export class RoomWriter {
   }
 
   /** Where the work a bot starts in General comes from: with a handoff its turn
-   *  is on, the conversation that was said in. */
+   *  is on, the conversation that was said in; where that is gone, this General
+   *  only as far as nothing else tells. */
   originInGeneral(bot: { botId: string; workspaceId: string }, at: number, handoffId: string | undefined): WorkRecord {
     const said = handoffId ? this.workOn(`handoff:${handoffId}`) : null;
-    return { ...(said?.from ? said : { from: GENERAL_THREAD, ws: bot.workspaceId, at }), bots: [bot.botId] };
+    return { ...(said?.from ? said : { from: GENERAL_THREAD, ws: bot.workspaceId, at, ...(handoffId && !said ? { unsure: true as const } : {}) }), bots: [bot.botId] };
   }
 
   /** What is on record of a piece of work now, and of the work it is from. */
@@ -1390,15 +1392,16 @@ export class RoomWriter {
   }
 
   /** With where the work it is from came from: that one's record and cards may
-   *  go before this one's. */
+   *  go before this one's. What a card kept of it counts before an unsure
+   *  record, and a root that is unsure stays so. */
   private rooted(work: WorkRecord): WorkRecord {
     let up: WorkRecord | null = work;
     for (let n = 0; up?.from && WORK_THREAD_RE.test(up.from) && n < 8; n += 1) {
       const next: WorkRecord | null = this.opts.workOf?.(up.from) ?? null;
-      up = next?.from ? next : this.keptWork(up.from) ?? null;
+      up = next?.from && !next.unsure ? next : this.keptWork(up.from) ?? (next?.from ? next : null);
       if (up?.root) return { ...work, root: up.root };
     }
-    return up && up !== work && up.from ? { ...work, root: { from: up.from, ws: up.ws, at: up.at } } : work;
+    return up && up !== work && up.from ? { ...work, root: { from: up.from, ws: up.ws, at: up.at, unsure: up.unsure } } : work;
   }
 
   /** Which work a bot reads: all but what is known to come from another bot's
@@ -1422,10 +1425,10 @@ export class RoomWriter {
     };
     const note = (thread: ThreadId, w: WorkRecord | null | undefined): void => {
       if (w?.bots.includes(botId)) part.add(thread);
-      if (w?.from && w.unsure) unsure.set(thread, { ...w, from: w.from });
-      else if (w?.from) add(thread, { ...w, from: w.from });
+      const say = (t: ThreadId, from: ThreadId, o: WorkOrigin): void => { if (o.unsure) unsure.set(t, { ...o, from }); else add(t, { ...o, from }); };
+      if (w?.from) say(thread, w.from, w);
       // Known of the work it is from too, whose own cards and record may be gone.
-      if (w?.from && w.root?.from) add(w.from, { ...w.root, from: w.root.from });
+      if (w?.from && w.root?.from) say(w.from, w.root.from, w.root);
     };
     for (const c of this.room(workspaceId)?.cards ?? []) {
       if (cardInvolves(c, botId)) part.add(c.threadId);

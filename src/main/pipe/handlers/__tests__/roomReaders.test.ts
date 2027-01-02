@@ -352,6 +352,21 @@ describe('who reads what in a room', () => {
       records.handoffs.clear();
       write('task:t-2', 'plum late', 'main', {}, 'ws2');
       for (const b of [near, next]) expect(reads(b, 'task:t-2', 'ws2')).toBe(WORK_REASON);
+      // So is what a turn on that task starts: a task, and a plan.
+      task('t-3', abroad, 'task:t-2');
+      write('task:t-3', 'plum follow-up', 'main', {}, 'ws2');
+      write('plan:p-9', 'plum plan', abroad, { kind: 'plan', work: { bots: [abroad.id], from: 'task:t-2', ws: 'ws2', at: now } }, 'ws2');
+      for (const t of ['task:t-2', 'task:t-3', 'plan:p-9'] as ThreadId[]) for (const b of [near, next]) expect(reads(b, t, 'ws2'), t).toBe(WORK_REASON);
+      // Where no card told it either, it stays a guess on what follows too.
+      started('t-4');
+      task('t-5', abroad, 'task:t-4');
+      const kept = write('task:t-5', 'plum guess', 'main', {}, 'ws2').work;
+      expect(kept).toMatchObject({ from: 'task:t-4', root: { from: 'general', ws: 'ws2', unsure: true } });
+      expect(reads(next, 'task:t-5', 'ws2')).toEqual(['plum guess']);
+      expect(reads(near, 'task:t-5', 'ws2')).toBe(WORK_REASON);
+      // A plan of a turn whose own handoff is gone.
+      expect(getRoomWriter()!.originInGeneral({ botId: abroad.id, workspaceId: 'ws2' }, now, 'h-gone')).toMatchObject({ from: 'general', unsure: true });
+      expect(getRoomWriter()!.originInGeneral({ botId: abroad.id, workspaceId: 'ws2' }, now, undefined).unsure).toBeUndefined();
     } finally {
       all.splice(-2);
     }

@@ -16,7 +16,7 @@
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { BOT_ID_RE } from '../../shared/bot';
-import { BOT_GROUP_LIMITS, GROUP_ID_RE, normalizeGroupName, type BotGroup, type BotGroupRefusal } from '../../shared/botGroup';
+import { BOT_GROUP_LIMITS, GROUP_ID_RE, normalizeGroupName, type BotGroup, type BotGroupRefusal, type LostGroupChat } from '../../shared/botGroup';
 import { GENERAL_THREAD, groupThreadGroup, groupThreadId, parseThreadId, type ThreadId } from '../../shared/room';
 import { isRoomWorkspaceId } from './roomWriter';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
@@ -171,12 +171,37 @@ export class GroupStore {
     return workspaceIds.filter((ws) => this.unreadable !== null || (this.lostGeneral(ws) && !this.groups.some((g) => g.workspaceId === ws && g.threadId === GENERAL_THREAD)));
   }
 
+  /** The group chats of their own whose entry cannot be read, so that they are
+   *  in no list: what the entry still says of them. */
+  lostChats(): LostGroupChat[] {
+    return this.lost.flatMap((entry) => {
+      const r = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+      const thread = parseThreadId(r.threadId);
+      if (!thread || thread === GENERAL_THREAD || typeof r.deletedAt === 'number' || this.groups.some((g) => g.threadId === thread)) return [];
+      const name = normalizeGroupName(r.name);
+      return [{ threadId: thread, ...(name ? { name } : {}), ...(isRoomWorkspaceId(r.workspaceId) ? { workspaceId: r.workspaceId } : {}) }];
+    });
+  }
+
+  /** Why a bot may not post in a group chat's thread: it is not in it, the
+   *  chat was deleted, or what the file says of it cannot be read; else null. */
+  closedWhy(workspaceId: string, threadId: ThreadId): 'left' | 'deleted' | 'unreadable' | null {
+    if (this.unreadable) return 'unreadable';
+    const g = this.groups.find((x) => x.workspaceId === workspaceId && x.threadId === threadId);
+    if (g) return g.deletedAt === undefined ? 'left' : 'deleted';
+    return this.lostMaybe(workspaceId, threadId) ? 'unreadable' : null;
+  }
+
   /** Whether an entry that could not be read may be this room's `general`. */
   private lostGeneral(workspaceId: string): boolean {
+    return this.lostMaybe(workspaceId, GENERAL_THREAD);
+  }
+
+  private lostMaybe(workspaceId: string, threadId: ThreadId): boolean {
     return this.lost.some((entry) => {
       const r = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
       const thread = parseThreadId(r.threadId);
-      return (!isRoomWorkspaceId(r.workspaceId) || r.workspaceId === workspaceId) && (!thread || thread === GENERAL_THREAD);
+      return (!isRoomWorkspaceId(r.workspaceId) || r.workspaceId === workspaceId) && (!thread || thread === threadId);
     });
   }
 

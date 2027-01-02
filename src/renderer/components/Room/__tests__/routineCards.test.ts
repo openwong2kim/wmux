@@ -20,7 +20,7 @@ const TITLE = 'zz-check';
 const HOUR = 3_600_000;
 let dir = '';
 let clock = 0;
-let closed: 'left' | 'deleted' | 'other' | null = null;
+let closed: 'left' | 'deleted' | 'unreadable' | 'other' | null = null;
 let cards: RoomCardInput[] = [];
 let store: RoutineStore;
 
@@ -97,7 +97,7 @@ describe('a routine card main writes', () => {
     store.pauseFor(BOT, 'stop');
     store.remove(BOT, id);
     // One set in a group chat its bot may no longer post in.
-    for (const why of ['left', 'deleted', 'other'] as const) {
+    for (const why of ['left', 'deleted', 'unreadable', 'other'] as const) {
       closed = why;
       store.runNow(BOT, set({ kind: 'interval', everyMs: HOUR }, { threadId: 'group:grp-0000aaaa' }));
     }
@@ -132,10 +132,10 @@ describe('a routine card main writes', () => {
       if (c.title.startsWith('No report: ')) expect(routineCardText(c, t)?.title).toMatch(/[가-힣]/);
       else inKorean(c);
     }
-    expect(cards.filter((c) => c.title.startsWith('Routine reports')).map((c) => routineCardText(c, t)!.title)).toEqual([expect.stringContaining('더 이상 없습니다'), expect.stringContaining('삭제되었습니다'), expect.stringContaining('쓸 수 없습니다')]);
+    expect(cards.filter((c) => c.title.startsWith('Routine reports here now')).map((c) => routineCardText(c, t)!.title)).toEqual([expect.stringContaining('더 이상 없습니다'), expect.stringContaining('삭제되었습니다'), expect.stringContaining('읽을 수 없어'), expect.stringContaining('쓸 수 없습니다')]);
     // Each kind of card was made here, the one of a routine without a report too.
     expect([...new Set(cards.map((c) => c.title.split(': ')[0]))].sort()).toEqual([
-      "Couldn't run again", "Couldn't start", 'No report', 'Routine changed', 'Routine created', 'Routine deleted', 'Routine missed', 'Routine paused', 'Routine paused (stopped)', 'Routine reports here now', 'Routine resumed',
+      "Couldn't run again", "Couldn't start", 'No report', 'Routine changed', 'Routine created', 'Routine deleted', 'Routine missed', 'Routine paused', 'Routine paused (stopped)', 'Routine reports here again', 'Routine reports here now', 'Routine resumed',
     ]);
   });
 

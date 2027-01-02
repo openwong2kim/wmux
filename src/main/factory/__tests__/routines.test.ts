@@ -46,7 +46,7 @@ function track(s: RoutineStore): RoutineStore {
   return s;
 }
 
-function rig(over: { files?: boolean; foldersOf?: () => string[] | null; bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined; closedThread?: () => 'left' | 'deleted' | 'other' | null } = {}) {
+function rig(over: { files?: boolean; foldersOf?: () => string[] | null; bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined; closedThread?: () => 'left' | 'deleted' | 'unreadable' | 'other' | null } = {}) {
   const bots = over.bots ?? [profile(A), profile(B)];
   const facts: FactDraft[] = [];
   const wakes: WakeEnqueueInput[] = [];
@@ -276,7 +276,7 @@ describe('RoutineStore', () => {
   });
 
   it('runs in the bot\'s 1:1 once its thread is no longer the bot\'s to post in', async () => {
-    let closed: 'left' | 'deleted' | null = null;
+    let closed: 'left' | 'deleted' | 'unreadable' | null = null;
     const r = rig({ closedThread: () => closed });
     const made = set(r, A, { threadId: 'group:grp-0000aaaa' });
     if (!made.ok) throw new Error('create');
@@ -295,6 +295,11 @@ describe('RoutineStore', () => {
     // Back in, and then the chat is deleted: said again.
     for (const now of [null, 'deleted'] as const) { closed = now; clock += HOUR; again.tick(); }
     expect(said()).toEqual([once, [`dm:${A}`, 'The group chat it was set in was deleted.']]);
+    // Each time it is back, its group is told once.
+    for (const now of [null, null, 'unreadable', null] as const) { closed = now; clock += HOUR; again.tick(); }
+    expect(said().at(-1)).toEqual([`dm:${A}`, 'The saved list of group chats cannot be read, so the one it was set in is closed for now.']);
+    expect(r.cards.filter((c) => c.title.startsWith('Routine reports here again')).map((c) => c.threadId)).toEqual(Array(3).fill('group:grp-0000aaaa'));
+    closed = 'deleted';
     r.cards.length = 1;
     // And is told of there: a run that did not start, and a change.
     r.store.couldNotStart({ id: 'w', botId: A, workspaceId: 'ws-1', reason: { kind: 'routine', routineId: made.routine.id, dueAt: clock }, priority: 2, enqueuedAt: 1, attempts: 0, state: 'dropped', dropped: { code: 'queue_full' } });

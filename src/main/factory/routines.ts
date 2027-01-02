@@ -140,6 +140,7 @@ interface StoredRoutine extends BotRoutine {
 export const ROUTINE_MOVED = {
   left: 'Its bot is no longer in the group chat it was set in.',
   deleted: 'The group chat it was set in was deleted.',
+  unreadable: 'The saved list of group chats cannot be read, so the one it was set in is closed for now.',
   other: 'Its bot can no longer post where it was set.',
 } as const;
 
@@ -467,7 +468,7 @@ export interface RoutineStoreDeps {
   /** Why the bot may not post in this thread now (botThreadRefusal): it is not
    *  in that group chat, the group chat was deleted, or else. Null, or
    *  missing: it may. */
-  closedThread?: (bot: Pick<BotProfile, 'id' | 'workspaceId'>, threadId: ThreadId) => 'left' | 'deleted' | 'other' | null;
+  closedThread?: (bot: Pick<BotProfile, 'id' | 'workspaceId'>, threadId: ThreadId) => keyof typeof ROUTINE_MOVED | null;
   /** The connected folders a routine's words come from (rememberedTexts.ts). */
   foldersOf?: (r: Pick<BotRoutine, 'botId' | 'title' | 'prompt'>) => string[] | null;
   /** "Run bots" is on. */
@@ -1399,16 +1400,18 @@ export class RoutineStore {
     return r.schedule.kind === 'files' || this.closedTo(r) ? dmThreadId(r.botId) : r.threadId ?? GENERAL_THREAD;
   }
 
-  private closedTo(r: StoredRoutine): 'left' | 'deleted' | 'other' | null {
+  private closedTo(r: StoredRoutine): keyof typeof ROUTINE_MOVED | null {
     return r.threadId === undefined || r.threadId === dmThreadId(r.botId) ? null : this.deps.closedThread?.({ id: r.botId, workspaceId: r.workspaceId }, r.threadId as ThreadId) ?? null;
   }
 
   /** Say once in the 1:1 that a routine set elsewhere reports there from now
-   *  on, and why. */
+   *  on, and why; and once where it was set, when it is back. */
   private tellMoved(r: StoredRoutine): void {
     const why = r.schedule.kind === 'files' ? null : this.closedTo(r);
     if (!why) {
+      const back = r.schedule.kind !== 'files' && r.movedFrom !== undefined && r.movedFrom === r.threadId;
       delete r.movedFrom;
+      if (back) this.card(r, { kind: 'system' }, 'Routine reports here again');
       return;
     }
     if (r.movedFrom === r.threadId) return;

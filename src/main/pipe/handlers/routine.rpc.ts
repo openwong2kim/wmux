@@ -453,7 +453,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         closedThread: (bot, threadId) => {
           if (botThreadRefusal({ ...resolveRoomPorts(), currentWakeThread: undefined }, { workspaceId: bot.workspaceId, botId: bot.id }, threadId) === null) return null;
           if (threadId !== GENERAL_THREAD && !groupThreadGroup(threadId)) return 'other';
-          return getGroupStore()?.byThread(bot.workspaceId, threadId) ? 'left' : 'deleted';
+          return getGroupStore()?.closedWhy(bot.workspaceId, threadId) ?? 'other';
         },
         foldersOf: (r) => getSavedFrom().of(r.botId, [r.title, r.prompt]),
         factoryEnabled: () => getFactorySettings().enabled,

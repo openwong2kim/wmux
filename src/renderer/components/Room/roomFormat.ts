@@ -87,7 +87,7 @@ export function routineCardBody(body: string | undefined): string {
 const ROUTINE_CARD_TITLES: Readonly<Record<string, string>> = {
   'Routine created': 'created', 'Routine changed': 'changed', 'Routine paused': 'paused', 'Routine paused (stopped)': 'stopped',
   'Routine resumed': 'resumed', 'Routine deleted': 'deleted', 'Routine missed': 'missed', "Couldn't start": 'notStarted', "Couldn't run again": 'notRunAgain',
-  'Routine reports here now': 'moved',
+  'Routine reports here now': 'moved', 'Routine reports here again': 'back',
   // Its card has a notice of its own (app.routineFailed); its row in the inbox only this.
   'No report': 'noReport',
 };
@@ -99,6 +99,7 @@ const ROUTINE_NOT_STARTED: ReadonlyArray<[RegExp, string]> = [
 /** Why a routine reports in the 1:1 now (ROUTINE_MOVED there). */
 const ROUTINE_MOVED: Readonly<Record<string, string>> = {
   'Its bot is no longer in the group chat it was set in.': 'left', 'The group chat it was set in was deleted.': 'deleted', 'Its bot can no longer post where it was set.': 'other',
+  'The saved list of group chats cannot be read, so the one it was set in is closed for now.': 'unreadable',
 };
 /** Why main paused a routine that new files start (its FILES_STOPS). */
 const ROUTINE_FILES_STOPS: ReadonlyArray<[string, string]> = [

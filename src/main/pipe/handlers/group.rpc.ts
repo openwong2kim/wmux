@@ -60,8 +60,9 @@ export function listGroups(raw: unknown, deps: GroupIpcDeps): BotGroupListResult
   const store = deps.store();
   if (!store) return NOT_STARTED;
   const p = params(raw);
+  const lostChats = store.lostChats();
   const closedRooms = store.closedRooms([...new Set((deps.bots?.() ?? []).map((b) => b.workspaceId))]);
-  return { ok: true, groups: store.list(typeof p.workspaceId === 'string' ? p.workspaceId : undefined), ...(closedRooms.length > 0 ? { closedRooms } : {}) };
+  return { ok: true, groups: store.list(typeof p.workspaceId === 'string' ? p.workspaceId : undefined), ...(closedRooms.length > 0 ? { closedRooms } : {}), ...(lostChats.length > 0 ? { lostChats } : {}) };
 }
 
 export function createGroup(raw: unknown, deps: GroupIpcDeps): BotGroupResult {
