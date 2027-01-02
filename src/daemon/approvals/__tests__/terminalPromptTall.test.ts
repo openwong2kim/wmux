@@ -107,6 +107,17 @@ describe.each(['agent-60', 'lead-60'] as const)('a dialog taller than its pane (
     await t.withoutAllow();
   });
 
+  it('gets no Allow when the pane does not show the end of the whole dialog', async () => {
+    const t = make(name);
+    const ended = (text: string) => text.replaceAll('step 99', 'step 98');
+    const other = { ...t.fixture.call.input, command: ended(t.fixture.call.input.command!) };
+    t.call.input = other;
+    t.h.tall = t.fixture.tall.map(ended);
+    await t.hook(other);
+    await t.withoutAllow();
+    expect(t.h.looks).toBe(3);
+  });
+
   it('writes nothing when the whole dialog is another one at the second look', async () => {
     const t = make(name);
     await t.hook();
@@ -156,6 +167,8 @@ describe.each(['agent-60', 'lead-60'] as const)('a dialog taller than its pane (
     await never.hook();
     await never.withoutAllow();
     await never.registry.followReplacedPrompt('pty-a');
+    await never.registry.expireForSession('pty-a', 'screen-cleared', 'terminal_prompt');
+    await never.registry.noteTerminalPrompt({ sessionId: 'pty-a', agent: 'claude', source: 'detector' });
     expect(never.h.looks).toBe(3);
   });
 

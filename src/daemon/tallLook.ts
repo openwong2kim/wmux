@@ -83,6 +83,9 @@ export async function lookTall<P extends TallLookPane>(deps: TallLookDeps<P>): P
   const undisturbed = (): boolean => !look.resized && bridge.getKeyInputRevision() === keys && deps.pane() === pane;
   let output = '';
   let heardAt = 0;
+  /** How much was heard in all, and when the size went back. */
+  let heard = 0;
+  let back = 0;
   /** Wait for one drawing: output, and then none, outside a frame. */
   const drawn = async (until: () => boolean): Promise<boolean> => {
     const limit = now() + DRAW_LIMIT_MS;
@@ -96,29 +99,30 @@ export async function lookTall<P extends TallLookPane>(deps: TallLookDeps<P>): P
   };
   pane.tallLook = look;
   try {
-    bridge.holdOutput((data) => { output += data; heardAt = now(); });
+    bridge.holdOutput((data) => { output += data; heard += data.length; heardAt = now(); });
     let whole: string | null = null;
     try {
       pane.ptyProcess.resize(cols, TALL_ROWS);
       if (await drawn(undisturbed)) whole = output;
+      back = heard;
     } finally {
       // The recorded size, which is the owner's also when it changed meanwhile.
       if (!look.resized) pane.ptyProcess.resize(meta.cols, meta.rows);
       await drawn(() => deps.pane() === pane);
     }
     // Without a clear the drawing says nothing about the cells it leaves out.
-    return whole !== null && undisturbed() && whole.includes('\x1b[2J') ? { cols, output: whole } : null;
+    return whole !== null && undisturbed() && whole.includes(CLEAR) ? { cols, output: whole } : null;
   } catch {
     // The PTY ended meanwhile.
     return null;
   } finally {
     pane.tallLook = undefined;
-    bridge.releaseOutput(withoutTallDrawing);
+    bridge.releaseOutput((all) => withoutTallDrawing(all, back));
   }
 }
 
-/** A frame that starts with a clear: the whole screen anew. */
-const WHOLE_FRAME = `${FRAME_BEGIN}\x1b[2J`;
+/** Where the whole screen is drawn anew. */
+const CLEAR = '\x1b[2J';
 /* eslint-disable no-control-regex -- terminal output is made of them */
 /** What only draws: links, frame marks, cursor moves, erasing, scrolling, colours, text and its line breaks. */
 const DRAWS = /\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[\?2026[hl]|\x1b\[[\d;:]*[A-HJ-MPSTX@`adefm]|[\r\n\b\t]|[^\x00-\x1f\x7f]+/;
@@ -128,17 +132,20 @@ const SAYS = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b\[[
 const PIECES = new RegExp(`(${DRAWS.source})|${SAYS.source}`, 'gu');
 
 /**
- * The output of a look without what was drawn before its last whole frame, which
- * is the one at the pane's own size and paints over all of it. What is no
- * drawing stays, in order: titles, bells, notifications, modes, queries. With no
- * such frame, all of it stays.
+ * The output of a look without what was drawn on the tall screen: everything up
+ * to the last drawing of the whole screen after `back`, where the size went back.
+ * That one is handed on as one frame (in a pane Claude does not frame its
+ * drawings, and a viewer could paint half of one). If it has not come yet, the
+ * viewers keep the screen they have until it does. What is no drawing stays, in
+ * order: titles, bells, notifications, modes, queries.
  */
-export function withoutTallDrawing(output: string): string {
-  const last = output.lastIndexOf(WHOLE_FRAME);
-  if (last <= 0 || output.indexOf(FRAME_END, last) < 0) return output;
+export function withoutTallDrawing(output: string, back: number): string {
+  const last = output.lastIndexOf(CLEAR);
+  const from = last >= back ? last : back;
   let kept = '';
-  for (const [piece, draws] of output.slice(0, last).matchAll(PIECES)) if (draws === undefined) kept += piece;
-  return kept + output.slice(last);
+  for (const [piece, draws] of output.slice(0, from).matchAll(PIECES)) if (draws === undefined) kept += piece;
+  const rest = output.slice(from);
+  return last < back ? kept + rest : `${kept}${FRAME_BEGIN}${rest.replaceAll(FRAME_BEGIN, '').replaceAll(FRAME_END, '')}${FRAME_END}`;
 }
 
 /** `↑ 165 more lines`: stands in a blank row of a dialog that does not fit. */
