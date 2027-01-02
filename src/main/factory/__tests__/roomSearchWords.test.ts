@@ -86,8 +86,8 @@ describe('a question finds the message', () => {
 });
 
 it('cuts an ending only where two syllables are left', () => {
-  expect(Object.fromEntries(['서버에서는', '서버', '회의', '나이', '배포했습니다', '확정된', '김하늘님', 'servers', 'class', 'bus', '3월에', 'api를', 'deploy했어', '30만', '180도', 'v5.3.7은'].map((w) => [w, wordStem(w)]))).toEqual({
-    서버에서는: '서버', 서버: '서버', 회의: '회의', 나이: '나이', 배포했습니다: '배포', 확정된: '확정', 김하늘님: '김하늘', servers: 'server', class: 'class', bus: 'bus', '3월에': '3월', 'api를': 'api', 'deploy했어': 'deploy', '30만': '30만', '180도': '180도', 'v5.3.7은': 'v5.3.7',
+  expect(Object.fromEntries(['서버에서는', '서버', '회의', '나이', '배포했습니다', '확정된', '김하늘님', 'servers', 'files', 'class', 'bus', '3월에', 'api를', 'deploy했어', '30만', '180도', 'v5.3.7은'].map((w) => [w, wordStem(w)]))).toEqual({
+    서버에서는: '서버', 서버: '서버', 회의: '회의', 나이: '나이', 배포했습니다: '배포', 확정된: '확정', 김하늘님: '김하늘', servers: 'server', files: 'file', class: 'class', bus: 'bus', '3월에': '3월', 'api를': 'api', 'deploy했어': 'deploy', '30만': '30만', '180도': '180도', 'v5.3.7은': 'v5.3.7',
   });
 });
 

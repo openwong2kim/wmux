@@ -40,7 +40,7 @@ function wordForms(word: string): string[] {
     while (add(cut(forms[forms.length - 1], PARTICLE)));
     add(cut(forms[forms.length - 1], TITLE));
     add(cut(forms[forms.length - 1], VERB));
-  } else if (/^[a-z]{4,}[^s\W]s$/.test(word)) add(word.slice(0, -1)); // releases finds release
+  } else if (/^[a-z]{3,}[^s\W]s$/.test(word)) add(word.slice(0, -1)); // releases finds release
   return forms;
 }
 
