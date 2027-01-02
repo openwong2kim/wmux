@@ -6,18 +6,20 @@
 // owner message in a group to its members (humanMessage.ts). Every record is
 // checked again on read and a malformed one is dropped. A file that exists
 // but cannot be read, or carries another version, loads as no groups and is
-// not written over until the owner fixes or removes it.
+// not written over until the owner repairs it (`repair`), fixes or removes it.
 //
 // A deleted group stays as a record (`deletedAt`), hidden from every read:
 // its cards stay in the room, and the room it was made from (a migrated
 // `general` group) is never made into a group again. `migrated` marks the
 // one-time move of workspace rooms into groups (group.rpc.ts).
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { BOT_ID_RE } from '../../shared/bot';
-import { BOT_GROUP_LIMITS, GROUP_ID_RE, normalizeGroupName, type BotGroup, type BotGroupRefusal, type LostGroupChat } from '../../shared/botGroup';
+import { BOT_GROUP_LIMITS, GROUP_ID_RE, normalizeGroupName, type BotGroup, type BotGroupRefusal } from '../../shared/botGroup';
 import { GENERAL_THREAD, groupThreadGroup, groupThreadId, parseThreadId, type ThreadId } from '../../shared/room';
+import { copyToQuarantineSync } from '../../daemon/util/atomicWrite/quarantine';
 import { isRoomWorkspaceId } from './roomWriter';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 
@@ -73,6 +75,8 @@ export function parseStoredGroup(raw: unknown): StoredGroup | null {
   if (!thread || (thread !== GENERAL_THREAD && groupThreadGroup(thread) !== r.id)) return null;
   const name = r.name === '' ? '' : normalizeGroupName(r.name);
   if (name === null || (name === '' && thread !== GENERAL_THREAD)) return null;
+  // Deleted or not cannot be told: not read as a live one.
+  if (r.deletedAt !== undefined && typeof r.deletedAt !== 'number') return null;
   if (!Array.isArray(r.memberIds) || !r.memberIds.every((m) => typeof m === 'string' && BOT_ID_RE.test(m))) return null;
   const memberIds = [...new Set(r.memberIds as string[])].slice(0, BOT_GROUP_LIMITS.MEMBERS_MAX);
   return {
@@ -89,6 +93,16 @@ export function parseStoredGroup(raw: unknown): StoredGroup | null {
 
 const invalid = (field: 'name' | 'members' | 'workspace', message: string): BotGroupRefusal => ({ ok: false, code: 'invalid', field, message });
 
+/** A file of the list as it is, or null when it is no JSON object. */
+function rawList(file: string): Record<string, unknown> | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 export class GroupStore {
   private groups: StoredGroup[] = [];
   private migratedFlag = false;
@@ -96,6 +110,9 @@ export class GroupStore {
    *  kept there. */
   private lost: unknown[] = [];
   private unreadable: string | null = null;
+  /** Set by a repair that could not tell which workspaces had a shared chat:
+   *  where no entry says, no bot reads `general` up to then. */
+  private sharedClosedUntil: number | null = null;
   private readonly persister: FilePersister;
   private readonly now: () => number;
   private readonly newId: () => string;
@@ -105,13 +122,14 @@ export class GroupStore {
     this.now = opts.now ?? Date.now;
     this.newId = opts.newId ?? (() => `grp-${randomBytes(4).toString('hex')}`);
     this.log = opts.log ?? ((m) => console.warn(`[factory] groups: ${m}`));
-    this.persister = createFilePersister(file, () => ({ version: GROUPS_FILE_VERSION, groups: [...this.groups, ...this.lost], migrated: this.migratedFlag }));
+    this.persister = createFilePersister(file, () => ({ version: GROUPS_FILE_VERSION, groups: [...this.groups, ...this.lost], migrated: this.migratedFlag, ...(this.sharedClosedUntil === null ? {} : { sharedClosedUntil: this.sharedClosedUntil }) }));
   }
 
   load(): void {
     this.groups = [];
     this.migratedFlag = false;
     this.unreadable = null;
+    this.sharedClosedUntil = null;
     this.lost = [];
     let raw: Record<string, unknown> | null;
     try {
@@ -124,6 +142,7 @@ export class GroupStore {
     }
     if (!raw) return;
     this.migratedFlag = raw.migrated === true;
+    if (typeof raw.sharedClosedUntil === 'number') this.sharedClosedUntil = raw.sharedClosedUntil;
     for (const entry of raw.groups as unknown[]) {
       const g = parseStoredGroup(entry);
       if (!g || this.groups.some((o) => o.id === g.id)) {
@@ -137,7 +156,7 @@ export class GroupStore {
 
   /** Why nothing can be saved now, or null. */
   writeRefusal(): string | null {
-    return this.unreadable ? 'The group chats file cannot be read, so nothing is saved over it. Fix or remove factory/groups.json.' : null;
+    return this.unreadable ? 'The group chats file cannot be read, so nothing is saved over it. Choose Repair… on the Bots page.' : null;
   }
 
   /** The live groups (a workspace's, or every one), oldest first, with
@@ -165,22 +184,85 @@ export class GroupStore {
     return this.groups.some((g) => g.workspaceId === workspaceId && g.threadId === GENERAL_THREAD) || this.lostGeneral(workspaceId);
   }
 
-  /** Of these rooms, those whose `general` no bot reads in full because the
-   *  file, or an entry of it that may be theirs, cannot be read. */
-  closedRooms(workspaceIds: readonly string[]): string[] {
-    return workspaceIds.filter((ws) => this.unreadable !== null || (this.lostGeneral(ws) && !this.groups.some((g) => g.workspaceId === ws && g.threadId === GENERAL_THREAD)));
+  /** Whether part of the list cannot be read. */
+  damaged(): boolean {
+    return this.unreadable !== null || this.lost.length > 0;
   }
 
-  /** The group chats of their own whose entry cannot be read, so that they are
-   *  in no list: what the entry still says of them. */
-  lostChats(): LostGroupChat[] {
-    return this.lost.flatMap((entry) => {
+  /** Keep a copy of the file in factory/corrupted/ and put a group without bots
+   *  in the place of each entry that cannot be read, so that nothing opens: the
+   *  owner adds the bots. An entry that may be any workspace's shared chat, and
+   *  a list that cannot be read at all, give each workspace they close one. A
+   *  group chat of its own whose workspace is not told does not come back. It
+   *  works on what was read as wmux started: a file mended by hand since is
+   *  copied aside like a damaged one, and counts after a restart instead.
+   *  `unnamed`: the name for those whose name cannot be read. */
+  async repair(unnamed: string): Promise<{ ok: true } | BotGroupRefusal> {
+    // A save that is running has moved the file to its backup for a moment.
+    await this.persister.settled();
+    const bots = this.opts.bots?.() ?? null;
+    if (!bots) return { ok: false, code: 'not_started', message: 'The bots are not loaded yet. Try again in a moment.' };
+    const whole = this.unreadable !== null;
+    if (!this.damaged()) return { ok: true };
+    const bak = `${this.file}.bak`;
+    const raws = [this.file, bak].map(rawList);
+    if (whole && raws.some((r) => typeof r?.version === 'number' && r.version > GROUPS_FILE_VERSION)) {
+      return { ok: false, code: 'store_unreadable', message: 'A newer version of wmux saved the group chats. Update wmux to open them.' };
+    }
+    // What still tells of the chats: the file, where only its version is
+    // damaged, then its backup.
+    const told = whole ? raws.filter((r) => Array.isArray(r?.groups)) : [];
+    // Both: the list may have been read from its backup, and the saves that
+    // follow write over it.
+    for (const file of [bak, this.file]) {
+      if (!fs.existsSync(file)) continue;
+      try {
+        copyToQuarantineSync(file, 'the list of group chats, before its repair');
+      } catch (err) {
+        return { ok: false, code: 'error', message: `factory/${path.basename(file)} could not be copied aside, so nothing was changed: ${String(err)}` };
+      }
+    }
+    const entries = whole ? told.flatMap((r) => r!.groups as unknown[]) : this.lost;
+    const at = this.now();
+    const label = normalizeGroupName(unnamed) ?? 'Shared chat (repaired)';
+    const put = (workspaceId: string, threadId: ThreadId, name: string, deleted = false): void => {
+      const id = groupThreadGroup(threadId) ?? this.mintId();
+      if (this.groups.some((g) => g.id === id || (g.workspaceId === workspaceId && g.threadId === threadId))) return;
+      this.groups = [...this.groups, { id, workspaceId, name, memberIds: [], threadId, createdAt: at, updatedAt: at, ...(deleted ? { deletedAt: at } : {}) }];
+    };
+    // Which workspaces had a shared chat is told by a list saved after the move
+    // of rooms into groups, and by nothing else.
+    let everywhere = whole && !told.some((r) => r!.migrated === true);
+    for (const entry of entries) {
       const r = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
       const thread = parseThreadId(r.threadId);
-      if (!thread || thread === GENERAL_THREAD || typeof r.deletedAt === 'number' || this.groups.some((g) => g.threadId === thread)) return [];
-      const name = normalizeGroupName(r.name);
-      return [{ threadId: thread, ...(name ? { name } : {}), ...(isRoomWorkspaceId(r.workspaceId) ? { workspaceId: r.workspaceId } : {}) }];
-    });
+      const name = normalizeGroupName(r.name) ?? label;
+      const shared = !thread || thread === GENERAL_THREAD;
+      if (!isRoomWorkspaceId(r.workspaceId)) {
+        everywhere ||= shared;
+        continue;
+      }
+      // One that was deleted stays so, from now: what was said since was closed
+      // while the entry could not be read.
+      const deleted = typeof r.deletedAt === 'number';
+      // Without its thread it may be the shared chat, or one of its own.
+      if (shared) put(r.workspaceId, GENERAL_THREAD, r.name === '' ? '' : name, deleted && !!thread);
+      if (!thread && typeof r.id === 'string' && GROUP_ID_RE.test(r.id)) put(r.workspaceId, groupThreadId(r.id), name, deleted);
+      if (thread && groupThreadGroup(thread)) put(r.workspaceId, thread, name, deleted);
+    }
+    if (everywhere) {
+      for (const ws of new Set(bots.map((b) => b.workspaceId))) put(ws, GENERAL_THREAD, label);
+      this.sharedClosedUntil = at;
+    } else if (whole) {
+      // What an earlier repair closed stays so.
+      const until = raws.flatMap((r) => (typeof r?.sharedClosedUntil === 'number' ? [r.sharedClosedUntil] : []));
+      if (until.length > 0) this.sharedClosedUntil = Math.max(...until);
+    }
+    this.lost = [];
+    this.unreadable = null;
+    if (whole) this.migratedFlag = true;
+    this.changed();
+    return { ok: true };
   }
 
   /** Why a bot may not post in a group chat's thread: it is not in it, the
@@ -207,11 +289,11 @@ export class GroupStore {
 
   /** Until when the room's `general` was a group chat: null when it never was
    *  or is one now (byThread), Infinity when that cannot be told (the file, or
-   *  an entry of it, cannot be read). */
+   *  an entry of it, cannot be read), the time of a repair that could not. */
   roomGroupUntil(workspaceId: string): number | null {
     if (this.unreadable) return Infinity;
     const g = this.groups.find((x) => x.workspaceId === workspaceId && x.threadId === GENERAL_THREAD);
-    return g ? g.deletedAt ?? null : this.lostGeneral(workspaceId) ? Infinity : null;
+    return g ? g.deletedAt ?? null : this.lostGeneral(workspaceId) ? Infinity : this.sharedClosedUntil;
   }
 
   isMigrated(): boolean {
@@ -274,7 +356,9 @@ export class GroupStore {
     }
     let memberIds = g.memberIds;
     if (patch.memberIds !== undefined) {
-      const members = this.checkMembers(g.workspaceId, patch.memberIds);
+      // A repaired chat may be of a workspace with one bot.
+      const here = (this.opts.bots?.() ?? []).filter((b) => b.workspaceId === g.workspaceId && b.ownHermes !== true).length;
+      const members = this.checkMembers(g.workspaceId, patch.memberIds, here === 1 ? 1 : BOT_GROUP_LIMITS.MEMBERS_MIN);
       if (!members.ok) return members;
       memberIds = members.ids;
     }
@@ -300,10 +384,10 @@ export class GroupStore {
     return this.persister.schedule();
   }
 
-  private checkMembers(workspaceId: string, raw: readonly string[]): { ok: true; ids: string[] } | BotGroupRefusal {
+  private checkMembers(workspaceId: string, raw: readonly string[], min: number = BOT_GROUP_LIMITS.MEMBERS_MIN): { ok: true; ids: string[] } | BotGroupRefusal {
     if (!Array.isArray(raw) || !raw.every((m) => typeof m === 'string' && BOT_ID_RE.test(m))) return invalid('members', 'Pick the bots.');
     const ids = [...new Set(raw)];
-    if (ids.length < BOT_GROUP_LIMITS.MEMBERS_MIN) return invalid('members', 'A group chat needs two or more bots.');
+    if (ids.length < min) return invalid('members', min === 1 ? 'Pick the bot.' : 'A group chat needs two or more bots.');
     if (ids.length > BOT_GROUP_LIMITS.MEMBERS_MAX) return invalid('members', `A group chat holds at most ${BOT_GROUP_LIMITS.MEMBERS_MAX} bots.`);
     const bots = this.opts.bots?.() ?? null;
     if (bots) {
@@ -327,6 +411,7 @@ export class GroupStore {
       threadId: g.threadId,
       createdAt: g.createdAt,
       updatedAt: g.updatedAt,
+      ...(g.memberIds.length === 0 ? { repaired: true as const } : {}),
     };
   }
 
@@ -339,6 +424,10 @@ export class GroupStore {
 
   private changed(): void {
     void this.persister.schedule().catch((err) => this.log(`${path.basename(this.file)} not written: ${String(err)}`));
+    this.told();
+  }
+
+  private told(): void {
     try {
       this.opts.onChange?.();
     } catch { /* a listener never fails a store write */ }
