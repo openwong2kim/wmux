@@ -421,7 +421,7 @@ describe('a request goes only when it is over', () => {
   });
 
   it('not when another one\'s card settles while its dialog is up', async () => {
-    const t = make(run('agent-short-down-60x40'));
+    const t = make(run('agent-short-down-44x40'));
     await t.hook();
     expect(t.pending().choices).toHaveLength(2);
     // Another agent asks behind it; the first is answered at the desk.
@@ -438,7 +438,7 @@ describe('a request goes only when it is over', () => {
   });
 
   it('with its card, so that the next one is answered', async () => {
-    const t = make(run('agent-short-down-60x40'));
+    const t = make(run('agent-short-down-44x40'));
     await t.hook();
     t.h.transcript!.own = [];
     await settle(t);
