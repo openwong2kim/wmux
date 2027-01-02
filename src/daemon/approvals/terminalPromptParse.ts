@@ -1251,6 +1251,8 @@ const drawnAsWritten = (text: string): boolean => !/[^\P{C}\n\t]|[\p{M}\p{Defaul
 
 /** What a whole dialog of these tools always shows of its call. */
 const SHOWN_INPUT: Readonly<Record<string, string>> = { Bash: 'command', PowerShell: 'command', WebFetch: 'url', WebSearch: 'query', Read: 'file_path' };
+/** Is there a dialog of this tool that can be bound to its call? */
+export const hasKnownDialog = (tool: string): boolean => Object.hasOwn(SHOWN_INPUT, tool);
 
 /**
  * May this dialog be the one for ANOTHER waiting call? True unless it is proven

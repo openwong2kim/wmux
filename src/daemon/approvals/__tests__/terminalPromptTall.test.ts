@@ -63,8 +63,8 @@ function make(name: 'agent-60' | 'lead-60', opts: { canLook?: boolean } = {}) {
     now: () => h.now,
     newId: () => `req-${next++}`,
   });
-  const hook = (input: Record<string, string> = fixture.call.input, agentId: string | undefined = ofAgent ? AGENT : undefined) => registry.noteTerminalPrompt({
-    sessionId: 'pty-a', agent: 'claude', source: 'hook', toolName: 'Bash', toolInput: input, hookSessionId: 'session-1', ...(agentId ? { agentId } : {}),
+  const hook = (input: Record<string, string> = fixture.call.input, agentId: string | undefined = ofAgent ? AGENT : undefined, toolName = 'Bash') => registry.noteTerminalPrompt({
+    sessionId: 'pty-a', agent: 'claude', source: 'hook', toolName, toolInput: input, hookSessionId: 'session-1', ...(agentId ? { agentId } : {}),
   });
   const pending = (): ApprovalRequest => registry.list().pending.find((r) => r.kind === 'terminal_prompt')!;
   const press = (record = pending()) => {
@@ -200,6 +200,10 @@ it('nothing is drawn taller for a dialog that fits, or with no request pending',
   await noHook.registry.noteTerminalPrompt({ sessionId: 'pty-a', agent: 'claude', source: 'detector' });
   expect(noHook.pending()).not.toHaveProperty('choices');
   expect(noHook.h.looks).toBe(0);
+  // One that could not be allowed anyway.
+  const edit = make('lead-60');
+  await edit.hook({ file_path: 'list.txt', old_string: 'a', new_string: 'b' }, undefined, 'Edit');
+  expect(edit.h.looks).toBe(0);
 });
 
 it('where no dialog can be read whole, the lead\'s own is still offered by the part on screen, an agent\'s is not', async () => {
