@@ -513,14 +513,23 @@ export function ownerSetSecret(raw: unknown, deps: OwnerSecretDeps): OwnerSecret
     ...(card && card.actor.kind === 'bot' ? { requestedBy: card.actor.botId } : {}),
   });
   if (!r.ok) return { ok: false, code: r.code, message: r.message };
-  if (card && writer) {
-    settleRequest(
-      writer,
-      deps.ports(),
-      card,
-      `Key saved: ${r.entry.name}`,
-      `The owner saved the secret ${r.entry.name} you asked for. A worker you start with fanout_start secret_names ["${r.entry.name}"] gets it as that env var; you never see the value.${lockedNote(deps)}`,
-    );
+  const name = r.entry.name;
+  const saved = (w: RoomWriter, of: RoomCard): boolean => settleRequest(
+    w,
+    deps.ports(),
+    of,
+    `Key saved: ${name}`,
+    `The owner saved the secret ${name} you asked for. A worker you start with fanout_start secret_names ["${name}"] gets it as that env var; you never see the value.${lockedNote(deps)}`,
+    true,
+  );
+  if (card && writer) saved(writer, card);
+  // Entered in Settings: it answers the bots that asked for it and may use it.
+  if (!card && writer) {
+    try {
+      settleRequestsNowAllowed(store, writer, name, deps.bots?.() ?? [], (of) => saved(writer, of));
+    } catch (err) {
+      console.warn('[factory] secrets: requests for a key entered again were not answered', err instanceof Error ? err.message : '');
+    }
   }
   return { ok: true, entry: r.entry };
 }
@@ -619,18 +628,18 @@ function settleAllowed(writer: RoomWriter, deps: OwnerSecretDeps, card: RoomCard
   );
 }
 
-/** After a rule change: the open requests for `name` of the bots it had
- *  turned away (`waiting`) and lets in now are answered as by Allow, one
- *  wake a bot. A bot that could use the key already asks for a new value:
- *  its request stays. Best effort: the rule is stored, and a card left open
- *  can still be answered. */
-function settleRequestsNowAllowed(store: SecretStore, writer: RoomWriter, deps: OwnerSecretDeps, name: string, waiting: ReturnType<NonNullable<OwnerSecretDeps['bots']>>): void {
+/** The open requests for `name` of those of these bots that may use it now are
+ *  answered (`settle`), one wake a bot. After a rule change: of the bots it had
+ *  turned away, as by Allow; a bot that could use the key already asks for a
+ *  new value, and its request stays. Best effort: the change is stored, and a
+ *  card left open can still be answered. */
+function settleRequestsNowAllowed(store: SecretStore, writer: RoomWriter, name: string, waiting: ReturnType<NonNullable<OwnerSecretDeps['bots']>>, settle: (card: RoomCard) => boolean): void {
   for (const bot of waiting) {
     if (store.accessRefusal({ botId: bot.id, names: [name] }) !== null) continue;
     const card = writer.ownerCards(bot.workspaceId, (c) => c.kind === 'secret_request' && c.state === 'open'
       && c.actor.kind === 'bot' && c.actor.botId === bot.id && c.refs?.secretName === name).cards[0];
     if (!card) continue;
-    if (settleAllowed(writer, deps, card, name)) closeOtherRequests(writer, card, bot.id, name);
+    if (settle(card)) closeOtherRequests(writer, card, bot.id, name);
     else console.warn('[factory] secrets: a request for a key now allowed could not be closed');
   }
 }
@@ -657,7 +666,7 @@ export function ownerSetSecretRule(raw: unknown, deps: OwnerSecretDeps): OwnerSe
   const writer = deps.writer();
   if (writer) {
     try {
-      settleRequestsNowAllowed(store, writer, deps, name, waiting);
+      settleRequestsNowAllowed(store, writer, name, waiting, (card) => settleAllowed(writer, deps, card, name));
     } catch (err) {
       console.warn('[factory] secrets: requests for a key now allowed were not answered', err instanceof Error ? err.message : '');
     }
@@ -752,7 +761,7 @@ export function registerSecretIpc(getWindow: () => BrowserWindow | null, deps: O
       ok: true as const,
       secrets: store.list().map((e) => {
         const connections = lib.filter((c) => c.secrets.some((s) => s.secret === e.name)).map((c) => c.name);
-        return { ...e, usable: store.has(e.name), ...(connections.length > 0 ? { connections } : {}) };
+        return { ...e, usable: store.has(e.name), ...(store.looksCut(e.name) ? { cut: true as const } : {}), ...(connections.length > 0 ? { connections } : {}) };
       }),
       ...(refusalNow ? { cannotStore: { code: refusalNow.code, message: refusalNow.message } } : {}),
       ...(store.locked ? { locked: { ...store.locked, holders: (deps.holders?.() ?? []).length } } : {}),

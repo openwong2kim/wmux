@@ -38,7 +38,7 @@ import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandl
 import { ConnectorStore, connectorsFilePath, getConnectorStore, holdsStoredKeyValue, setConnectorStore } from '../../factory/connectorStore';
 import { resolveConnectorCommand, type ResolveCommandDeps } from '../../factory/connectorCommand';
 import { getSecretStore, type SecretStore } from '../../factory/secretStore';
-import { secretForms } from '../../factory/secretRedaction';
+import { respelledForms, secretForms } from '../../factory/secretRedaction';
 import { getBotStore } from '../../factory/botStore';
 import { isMainWindowSender } from '../../ipc/mainWindowSender';
 import { pruneWorkerLaunchFiles } from '../../agents/botWorkerMergeGuard';
@@ -59,7 +59,8 @@ function params(raw: unknown): Record<string, unknown> {
 const NOT_STARTED = { ok: false as const, code: 'not_started', message: 'Connections are not running yet.' };
 
 function viewOf(c: Connector, secrets: SecretStore | null): ConnectorView {
-  return { ...c, missingKeys: c.secrets.map((s) => s.secret).filter((n) => !secrets?.has(n)) };
+  const cutKeys = c.secrets.map((s) => s.secret).filter((n) => secrets?.looksCut(n));
+  return { ...c, missingKeys: c.secrets.map((s) => s.secret).filter((n) => !secrets?.has(n)), ...(cutKeys.length > 0 ? { cutKeys } : {}) };
 }
 
 export function listConnectors(deps: ConnectorIpcDeps): ConnectorListResult {
@@ -142,6 +143,15 @@ export async function saveConnector(raw: unknown, deps: ConnectorIpcDeps): Promi
 
   // A key name bots already use as a plain secret stays theirs.
   const lib = store.list();
+  // A header holds one line: here, and in another connection that uses a key
+  // typed here.
+  const inHeader = (x: Pick<Connector, 'secrets'>, n: string): boolean => x.secrets.some((s) => s.secret === n && s.as === 'header');
+  for (const n of names) {
+    const typedLines = /[\r\n]/.test(keyValues[n] ?? '');
+    const lines = keyValues[n] === undefined ? secrets?.hasLines(n) === true : typedLines;
+    const at = lines && inHeader(c, n) ? '' : typedLines ? lib.find((x) => x.id !== c.id && inHeader(x, n))?.name : undefined;
+    if (at !== undefined) return { ok: false, code: 'invalid', field: 'secrets', message: `${n} is sent in a header${at && ` by the connection ${at}`}, which holds one line: this key has several.` };
+  }
   const ownNames = new Set(prior?.secrets.map((s) => s.secret) ?? []);
   for (const n of names) {
     // Possibly a bot's key whose rule cannot be read now.
@@ -153,7 +163,7 @@ export async function saveConnector(raw: unknown, deps: ConnectorIpcDeps): Promi
   }
 
   // No text the owner wrote may hold a key value (stored, or typed now).
-  const typed = Object.values(keyValues).flatMap((v) => secretForms(v));
+  const typed = Object.values(keyValues).flatMap((v) => [...secretForms(v), ...respelledForms(v)]);
   const holds = deps.holdsStoredValue ?? holdsStoredKeyValue;
   for (const text of connectorTexts(c)) {
     if (holds(text) || typed.some((f) => text.includes(f))) {
