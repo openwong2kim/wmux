@@ -66,7 +66,7 @@ import type { BotProfile, BotRole } from '../../shared/bot';
 import { BOT_ID_RE, botTakesTurns, isBotRole, isCoordinatorBot } from '../../shared/bot';
 import type { FactDraft } from '../../shared/facts';
 import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, groupThreadGroup, groupThreadId, type RoomCard, type ThreadId } from '../../shared/room';
-import { capBody, type FactoryRoomPorts, type RoomWriter } from './roomWriter';
+import { capBody, isWorkThread, type FactoryRoomPorts, type RoomWriter } from './roomWriter';
 import { redactStoredSecrets } from './secretRedaction';
 import { HUMAN_RETRY_WINDOW_MS } from './wakeQueue';
 import { crossesGuestBoundary } from './guestWorkspaces';
@@ -438,13 +438,15 @@ function waitingOnOwner(writer: RoomWriter, workspaceId: string, threadId: Threa
 /** The live group whose work a thread is: the group a coordinator's
  *  request thread was opened in (RoomWriter.summary's groupId), else — for
  *  a thread no 1:1 started — the group living in General, whose view shows
- *  every other thread of the room. Null when there is none. */
+ *  every other thread of the room. Null when there is none. One without bots
+ *  (repaired, or all of them deleted) is none for a pull request's or an
+ *  issue's thread, which is the room's; a thread of its work stays its own. */
 function linkedGroup(writer: RoomWriter, ports: Partial<FactoryRoomPorts>, workspaceId: string, threadId: ThreadId) {
   if (threadId === GENERAL_THREAD || dmThreadBot(threadId) || groupThreadGroup(threadId)) return null;
   try {
     const summary = writer.summary(workspaceId, threadId);
-    if (summary.groupId) return safeGroup(ports, workspaceId, groupThreadId(summary.groupId));
-    return summary.dmBotId ? null : safeGroup(ports, workspaceId, GENERAL_THREAD);
+    const group = summary.groupId ? safeGroup(ports, workspaceId, groupThreadId(summary.groupId)) : summary.dmBotId ? null : safeGroup(ports, workspaceId, GENERAL_THREAD);
+    return group && (group.memberIds.length > 0 || isWorkThread(threadId)) ? group : null;
   } catch {
     return null;
   }
