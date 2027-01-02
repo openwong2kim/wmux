@@ -264,7 +264,7 @@ describe('a background agent\'s dialog when the lead\'s turn ends', () => {
     }
   });
 
-  it('ends with an agent that no longer runs, and with an answer on its way', async () => {
+  it('ends with an agent that no longer runs', async () => {
     const t = make(TALL);
     await t.hook();
     t.h.transcript!.own = [];
@@ -274,7 +274,9 @@ describe('a background agent\'s dialog when the lead\'s turn ends', () => {
     // Its request went with it: the same screen is nobody's now.
     await t.registry.noteTerminalPrompt({ sessionId: 'pty-a', agent: 'claude', source: 'detector' });
     expect(t.pending()).not.toHaveProperty('choices');
+  });
 
+  it('ends with an answer on its way', async () => {
     const answered = make(TALL);
     await answered.hook();
     const { id } = answered.pending();
