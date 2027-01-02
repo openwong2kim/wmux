@@ -1,0 +1,63 @@
+{
+ "version": "Claude Code 2.1.358",
+ "cols": 44,
+ "rows": 40,
+ "case": "agent-search",
+ "run": "show",
+ "agent": [
+  {
+   "tool": "WebSearch",
+   "input": {
+    "query": "how tall is a made up tower"
+   }
+  }
+ ],
+ "calls": [],
+ "buffer": "alternate",
+ "frames": [
+  {
+   "screen": [
+    "",
+    " ▐▛███▛█   Claude Code v2.1.358",
+    "▝▜██████▀  Opus 5.6 · API Usage Billing",
+    " ▝▝   ▝▝   ~/proj",
+    "",
+    "",
+    "❯ case agent-search                         ",
+    "",
+    "● One moment.",
+    "",
+    "● Agent(Look after the made up work)",
+    "  ⎿  Backgrounded agent (↓ to manage ·…",
+    "",
+    "● Done.",
+    "",
+    "✻ Waiting for 1 background agent to finish",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "────────────────────────────────────────────",
+    " Tool use · from the general-purpose agent",
+    " │ Claude wants to search the web for:",
+    " │ how tall is a made up tower",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " Web Search(\"how tall is a made up tower\")",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " │ This tool: Web Search",
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. Yes, and don't ask again for this",
+    "      tool in this project",
+    "   3. No",
+    "  ",
+    " tab to amend · ctrl+x ctr… · esc to cancel"
+   ]
+  }
+ ]
+}

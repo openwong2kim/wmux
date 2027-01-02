@@ -704,6 +704,8 @@ export interface TerminalPromptNote {
   hookSessionId?: string;
   /** The hook's `prompt_id` (the user turn): an extra discriminator, never proof alone. */
   promptId?: string;
+  /** The hook's `agent_id`: the subagent whose call it is. Absent for the lead's own call. */
+  agentId?: string;
   /** `hook` (PermissionRequest) or `detector` (confirmed screen attention). */
   source: 'hook' | 'detector';
   /**
@@ -804,6 +806,12 @@ export interface ApprovalHookSink {
     kind?: ApprovalRequest['kind'],
     answered?: Readonly<Record<string, string>>,
   ): void;
+  /**
+   * The lead's turn ended while these subagents still run: expire the pane's
+   * records but for what one of them asks. True when such a record stays.
+   * Optional so a sink that predates it ends the turn as any other.
+   */
+  endTurnBehindAgents?(sessionId: string, running: readonly string[]): boolean;
   /**
    * The agent is starting another tool: retire the pane's pending
    * AskUserQuestion record if a screen read shows its question is gone.

@@ -66,6 +66,7 @@ import {
 import {
   decisionForChoiceLabel,
   dialogMatchesToolCall,
+  mayBeDialogOf,
   normalizePromptText,
   parsePlanPrompt,
   parseTerminalPrompt,
@@ -77,6 +78,7 @@ import {
   type ParsedTerminalPrompt,
   type PromptParseOpts,
 } from './terminalPromptParse';
+import type { SessionToolUses } from '../transcript/agentToolUses';
 import { commandOfToolInput, type PendingToolUse } from '../transcript/pendingToolUse';
 import { screenShowsActiveDialog, screenShowsPermissionDialog } from '../transcript/chatScreenGate';
 import { terminalPromptTextRisk } from '../push/approvalRisk';
@@ -418,6 +420,8 @@ interface DialogRead {
 interface ToolCallBinding {
   /** The transcript `tool_use` id; absent for a hook binding. */
   id?: string;
+  /** The subagent whose call it is (the hook's `agent_id`); `id` is then from its own transcript. */
+  agentId?: string;
   name: string;
   input: Record<string, unknown>;
   /** Transcript bindings: unanswered `tool_use` blocks in the window (see PendingToolUse). */
@@ -426,6 +430,8 @@ interface ToolCallBinding {
   promptId?: string;
   /** A note's own input with no evidence behind it: summary and label only. */
   unbindable?: boolean;
+  /** Everybody else's waiting calls, where one of them could be the dialog's; null when not all are known. */
+  rivals?: readonly PendingToolUse[] | null;
 }
 
 /** JSON with object keys sorted, so the same input hashes the same from any source. */
@@ -436,6 +442,26 @@ function canonicalJson(value: unknown): string {
     return `{${Object.keys(obj).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(',')}}`;
   }
   return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * A tool call as its dialog draws it (dialogMatchesToolCall), with its WHOLE
+ * command; null for one that binds nothing. `description` is the dialog's second
+ * field: a shell call's (Bash, PowerShell) description, a WebFetch call's prompt,
+ * a WebSearch call's domain filter as its box draws it (null: a shape not
+ * measured). `unsandboxed`: only a call that asked to run outside the sandbox
+ * may bind a dialog titled `(unsandboxed)`.
+ */
+function dialogCallOf(name: string, input: Record<string, unknown>): { name: string; command: string; description?: string; unsandboxed?: true } | null {
+  const command = commandOfToolInput(name, input);
+  const detail = name === 'WebSearch' ? webSearchDetail(input) : input[name === 'WebFetch' ? 'prompt' : 'description'];
+  if (!command || detail === null) return null;
+  return {
+    name,
+    command,
+    ...(typeof detail === 'string' && detail ? { description: detail } : {}),
+    ...(input['dangerouslyDisableSandbox'] === true ? { unsandboxed: true as const } : {}),
+  };
 }
 
 /** sha256 (hex) of a tool call's WHOLE input — every field, untruncated. */
@@ -472,6 +498,8 @@ function bindFingerprint(
  * expires every pending record, so nothing is lost with it.
  */
 const IDENTITY: unique symbol = Symbol('terminal-prompt-identity');
+/** Stands for the id of a subagent that is not known; no `agent_id` is this. */
+const SOME_AGENT = '*';
 interface TerminalPromptIdentity {
   /** The screen hash of the dialog read at creation; absent when none was read. */
   screenFp?: string;
@@ -480,8 +508,13 @@ interface TerminalPromptIdentity {
   /**
    * The tool call the record was bound to, with its whole input's hash: by
    * its transcript id, or (no id) by the PermissionRequest hook's evidence.
+   * `agentId`: a subagent's call, its id from that subagent's transcript.
    */
-  call?: { id?: string; name: string; command: string; description?: string; unsandboxed?: true; inputHash: string; promptId?: string; inputKeys?: string[] };
+  call?: { id?: string; agentId?: string; name: string; command: string; description?: string; unsandboxed?: true; inputHash: string; promptId?: string; inputKeys?: string[] };
+  /** The subagent whose PermissionRequest raised the record, bound or not; SOME_AGENT when only its title says so. */
+  askedBy?: string;
+  /** The `seq` of the PermissionRequest its dialog was bound with. */
+  evidence?: number;
   /** The dialog read at creation spelled exactly that call's command. */
   matched: boolean;
   /** Matched with its top scrolled off (see buildTerminalPrompt). */
@@ -544,11 +577,63 @@ interface PermissionEvidence {
   input: Record<string, unknown>;
   inputHash: string;
   promptId?: string;
+  /** The subagent that asks (TerminalPromptNote.agentId); absent for the lead. */
+  agentId?: string;
   mark: { keyInputRevision: number; incarnation: string | null } | null;
   /** When the hook arrived (registry clock). */
   at: number;
+  /** Counts up over all requests. */
+  seq: number;
   /** See TerminalPromptNote.ruleSuggestion. */
   ruleSuggestion?: RuleSuggestion;
+}
+
+/**
+ * The waiting calls of everybody but one: the lead's, every subagent's, and the
+ * others of that one itself. Null when they are not all known.
+ */
+function rivalsOf(uses: SessionToolUses, agentId: string | undefined, callId: string | undefined): readonly PendingToolUse[] | null {
+  if (uses.lead === 'unreadable' || uses.agents === 'unreadable') return null;
+  const all: PendingToolUse[] = uses.lead.waiting.filter((c) => agentId !== undefined || c.id !== callId);
+  for (const [id, calls] of uses.agents) {
+    if (calls === 'unreadable') return null;
+    all.push(...calls.waiting.filter((c) => id !== agentId || c.id !== callId));
+  }
+  return all;
+}
+
+/**
+ * Can this dialog be nobody's but the bound call's? A title gives a subagent's
+ * name or type at most, which two may share, and the hook of another call may be
+ * late or lost. So every other waiting call must be proven not to fit, which
+ * without the title none is (mayBeDialogOf). `undefined`: the lead's, under its title.
+ */
+function nobodyElseFits(parsed: ParsedTerminalPrompt, rivals: readonly PendingToolUse[] | null | undefined): boolean {
+  return rivals === undefined || (rivals !== null && !rivals.some((c) => mayBeDialogOf(parsed, c.name, c.input)));
+}
+
+/** Is this the call a PermissionRequest was for, by its tool and whole input? */
+const sameRequest = (call: PendingToolUse, e: PermissionEvidence): boolean => call.name === e.name && toolInputHash(call.input) === e.inputHash;
+
+/**
+ * The call a subagent's PermissionRequest names: the one call waiting in that
+ * subagent's own transcript with the hook's tool and whole input, by its id. A
+ * transcript without it, or one that cannot be read, binds nothing. Only where
+ * there is no such transcript at all is the call the hook's alone (no id), which
+ * binds under a title that names its tool.
+ */
+function agentBinding(evidence: PermissionEvidence, agentId: string, uses: SessionToolUses | null): ToolCallBinding {
+  const own = !uses || uses.agents === 'unreadable' ? 'unreadable' : uses.agents.get(agentId);
+  const same = own === undefined || own === 'unreadable' ? [] : own.waiting.filter((c) => sameRequest(c, evidence));
+  const id = same.length === 1 ? same[0]!.id : undefined;
+  return {
+    name: evidence.name,
+    input: evidence.input,
+    agentId,
+    ...(evidence.promptId ? { promptId: evidence.promptId } : {}),
+    ...(own === undefined ? {} : id !== undefined ? { id } : { unbindable: true }),
+    rivals: uses ? rivalsOf(uses, agentId, id) : null,
+  };
 }
 
 /** One line of log-safe text: control characters gone, capped. */
@@ -692,6 +777,8 @@ export interface ApprovalRegistryDeps {
    * its dialog binds to this call (or to the PermissionRequest hook's input).
    */
   pendingToolUse?: (sessionId: string) => PendingToolUse | null;
+  /** Every call that waits in the pane's Claude session, by the transcripts of the lead and its subagents; null when it has none. */
+  sessionToolUses?: (sessionId: string) => Promise<SessionToolUses | null>;
   /**
    * The pane's own Claude session id (its transcript's basename), or null when
    * unknown. A PermissionRequest hook counts as evidence for this pane only
@@ -760,6 +847,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * than raising a card for a dialog that is already gone.
    */
   private readonly sweepSeq = new Map<string, number>();
+  /** The same for the sweeps that leave a subagent's dialog alone (endTurnBehindAgents). */
+  private readonly turnSeq = new Map<string, number>();
   /** Per pane: the pending refresh after a key/click (see noteFenceInput). */
   private readonly refreshTimers = new Map<string, () => void>();
   /**
@@ -767,6 +856,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * Set by a hook note, dropped by every sweep of the pane's records.
    */
   private readonly permissionEvidence = new Map<string, PermissionEvidence[]>();
+  private evidenceSeq = 0;
+  /** The calls whose PermissionRequest is gone already, by id. */
+  private readonly settledCalls = new Set<string>();
   /**
    * Per pending `terminal_prompt` record: the dialog read it was built from,
    * options and mark, so a key typed into the pane can be read against it
@@ -1430,14 +1522,22 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const staleId = this.staleQuestionFor(note)?.id;
     if (this.hasPending(sessionId) && !staleId) return;
     this.terminalPromptReads.add(sessionId);
-    const seq = this.sweepSeq.get(sessionId) ?? 0;
+    const swept = (): number => (this.sweepSeq.get(sessionId) ?? 0) + (note.agentId ? 0 : this.turnSeq.get(sessionId) ?? 0);
+    const seq = swept();
     try {
       const [read, packageCheck] = await Promise.all([
         this.readDialogForCreation(sessionId),
         note.packageCheckPending?.catch(() => undefined),
       ]);
       if (packageCheck) note = { ...note, packageCheck };
-      const binding = this.bindingFor(sessionId, note);
+      let binding = this.bindingFor(sessionId, note, read?.parsed ?? null, await this.toolUsesFor(sessionId, read?.parsed ?? null));
+      // A subagent's call is written to its transcript a moment after the hook.
+      const delay = this.deps.promptReadDelay
+        ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); }));
+      for (let attempt = 1; attempt < TERMINAL_PROMPT_CREATE_READS && binding?.agentId && binding.unbindable; attempt++) {
+        await delay(TERMINAL_PROMPT_CREATE_READ_GAP_MS);
+        binding = this.bindingFor(sessionId, note, read?.parsed ?? null, await this.toolUsesFor(sessionId, read?.parsed ?? null));
+      }
       // The question must be proven gone from the screen, not just outlived by
       // a hook: a subagent's permission request can arrive while the lead
       // turn's question is still up.
@@ -1447,7 +1547,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         const candidate = this.staleQuestionFor(note);
         const stale = candidate && candidate.id === staleId && staleGone ? candidate : undefined;
         if (this.hasPending(sessionId) && !stale) return [];
-        if ((this.sweepSeq.get(sessionId) ?? 0) !== seq) return [];
+        if (swept() !== seq) return [];
         // The pane must still be alive at the moment the record is minted.
         if (this.deps.promptScreenMark && this.deps.promptScreenMark(sessionId) === null) return [];
         const record = this.buildTerminalPrompt(note, read, binding);
@@ -1485,7 +1585,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * it was kept.
    */
   private notePermissionEvidence(note: TerminalPromptNote): boolean {
-    if (!note.toolInput || !note.toolName || !note.hookSessionId) return false;
+    // A question is no permission: it has a dialog, and a record, of its own.
+    if (!note.toolInput || !note.toolName || !note.hookSessionId || note.toolName === 'AskUserQuestion') return false;
     let own: string | null = null;
     try {
       own = this.deps.agentSessionId?.(note.sessionId) ?? null;
@@ -1496,10 +1597,12 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const mark = this.deps.promptScreenMark?.(note.sessionId) ?? null;
     const list = this.permissionEvidence.get(note.sessionId) ?? [];
     list.push({
+      seq: ++this.evidenceSeq,
       name: note.toolName,
       input: note.toolInput,
       inputHash: toolInputHash(note.toolInput),
       ...(note.promptId ? { promptId: note.promptId } : {}),
+      ...(note.agentId ? { agentId: note.agentId } : {}),
       mark: mark ? { keyInputRevision: mark.keyInputRevision, incarnation: mark.incarnation } : null,
       at: this.now(),
       ...(note.ruleSuggestion ? { ruleSuggestion: note.ruleSuggestion } : {}),
@@ -1510,17 +1613,31 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
 
   /**
    * A `terminal_prompt` record settled: its PermissionRequest is no longer
-   * pending. Drop every piece of evidence that is its (the same whole input)
-   * or older than it; a hook that arrived after it was minted, for another
-   * call, is the next dialog's and stays.
+   * pending. Only that one goes, and only when the dialog was proven to be its:
+   * another one's may be up now, and a request dropped then would leave the next
+   * one to look like the only one. Any other goes by the transcripts (dropSettled).
    */
   private pruneEvidence(record: ApprovalRequest): void {
-    const list = this.permissionEvidence.get(record.sessionId);
-    if (!list) return;
-    const hash = identityOf(record)?.call?.inputHash;
-    const kept = list.filter((e) => e.at > record.createdAt && e.inputHash !== hash);
-    if (kept.length > 0) this.permissionEvidence.set(record.sessionId, kept);
-    else this.permissionEvidence.delete(record.sessionId);
+    const identity = identityOf(record);
+    if (!identity?.matched) return;
+    const own = (this.permissionEvidence.get(record.sessionId) ?? []).find((e) => (identity.evidence !== undefined
+      ? e.seq === identity.evidence
+      // Its hook came after the record was made.
+      : e.inputHash === identity.call?.inputHash && e.agentId === identity.call?.agentId));
+    if (own) this.keepEvidence(record.sessionId, (e) => e !== own);
+    if (identity.call?.id) this.settledCalls.add(identity.call.id);
+  }
+
+  /** Drop the pane's evidence but what `keep` says. */
+  private keepEvidence(sessionId: string, keep: (e: PermissionEvidence) => boolean): void {
+    const kept = (this.permissionEvidence.get(sessionId) ?? []).filter(keep);
+    if (kept.length > 0) this.permissionEvidence.set(sessionId, kept);
+    else this.permissionEvidence.delete(sessionId);
+  }
+
+  /** Which PermissionRequests are pending on this pane. */
+  private askedNow(sessionId: string): string {
+    return (this.permissionEvidence.get(sessionId) ?? []).map((e) => e.seq).join();
   }
 
   /** The ONE pending PermissionRequest on this pane, or null (none, or two at once). */
@@ -1552,7 +1669,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       if (!stillStale()) return;
       const read = await this.readActiveDialog(note.sessionId);
       if (!read) continue;
-      const fresh = this.buildTerminalPrompt(note, read, this.bindingFor(note.sessionId, note));
+      const fresh = this.buildTerminalPrompt(note, read, this.bindingFor(note.sessionId, note, read.parsed, await this.toolUsesFor(note.sessionId, read.parsed)));
       if (!fresh.promptFingerprint) continue;
       await this.mutate(() => {
         const stale = stillStale();
@@ -1579,7 +1696,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const screen = await this.readPromptScreenSafely(note.sessionId);
     if (!screen) return;
     const parsed = parseTerminalPrompt(screen.rows, parseOptsOf(screen)) ?? parsePlanPrompt(screen.rows, parseOptsOf(screen));
-    const binding = this.bindingFor(note.sessionId, note);
+    const binding = this.bindingFor(note.sessionId, note, parsed, await this.toolUsesFor(note.sessionId, parsed));
     const why = !parsed ? 'no-dialog'
       : !parsed.active ? 'not-active'
         : !binding ? 'no-call'
@@ -1765,8 +1882,16 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * the transcript only after the dialog is answered). A note's own input
    * that is not such evidence (another session, two pending) is a label for
    * the card, never a binding.
+   *
+   * A subagent's dialog (`parsed`: its title says so, or its title is off the
+   * screen) is the exception when the hook named the subagent: its call is in
+   * that subagent's own transcript, never in the lead's (agentBinding).
    */
-  private bindingFor(sessionId: string, note: TerminalPromptNote): ToolCallBinding | null {
+  private bindingFor(sessionId: string, note: TerminalPromptNote, parsed: ParsedTerminalPrompt | null, uses: SessionToolUses | null): ToolCallBinding | null {
+    const evidence = this.soleEvidence(sessionId);
+    if (evidence?.agentId && parsed && !parsed.plan && parsed.topRuleFound && titleFromSubagent(parsed.title)) {
+      return agentBinding(evidence, evidence.agentId, uses);
+    }
     let pending: PendingToolUse | null = null;
     try {
       pending = this.deps.pendingToolUse?.(sessionId) ?? null;
@@ -1788,14 +1913,65 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         name: pending.name,
         input: pending.input,
         ...(pending.unanswered !== undefined ? { unanswered: pending.unanswered } : {}),
+        // Without its title, the dialog may be a subagent's.
+        ...(uses && !parsed?.topRuleFound ? { rivals: rivalsOf(uses, undefined, pending.id) } : {}),
       };
     }
-    const evidence = this.soleEvidence(sessionId);
     if (evidence) {
-      return { name: evidence.name, input: evidence.input, ...(evidence.promptId ? { promptId: evidence.promptId } : {}) };
+      return {
+        name: evidence.name,
+        input: evidence.input,
+        ...(evidence.promptId ? { promptId: evidence.promptId } : {}),
+        // The dialog is the lead's, or does not show whose it is; the request is a subagent's.
+        ...(evidence.agentId && parsed ? { unbindable: true } : {}),
+      };
     }
     if (note.toolInput && note.toolName) return { name: note.toolName, input: note.toolInput, unbindable: true };
     return null;
+  }
+
+  /**
+   * What waits in the pane's Claude session, read now: for a subagent's dialog,
+   * or one whose title is off the screen, or with more than one request pending.
+   * Null where nothing rests on it. On the way, requests that are over go (dropSettled).
+   */
+  private async toolUsesFor(sessionId: string, parsed: ParsedTerminalPrompt | null): Promise<SessionToolUses | null> {
+    const asked = this.permissionEvidence.get(sessionId) ?? [];
+    const needed = asked.length > 1 || asked.some((e) => e.agentId) || (parsed !== null && !parsed.plan && !parsed.topRuleFound);
+    if (!needed || !this.deps.sessionToolUses) return null;
+    let uses: SessionToolUses | null = null;
+    try {
+      uses = await this.deps.sessionToolUses(sessionId);
+    } catch (err) {
+      this.deps.log?.('warn', `[approvals] transcripts of ${sessionId} could not be read: ${String(err)}`);
+    }
+    if (uses) this.dropSettled(sessionId, uses);
+    return uses ?? { lead: 'unreadable', agents: 'unreadable' };
+  }
+
+  /**
+   * Drop the requests that are over: not every one had a card that was proven to
+   * be its and settled, and left here it would be a second pending request for
+   * good. Over is only what the asker's own transcript says: a result for that
+   * very call, or a message begun after the request. A call that is not in it may
+   * not be written yet (2.1.283 writes some only once they are answered).
+   */
+  private dropSettled(sessionId: string, uses: SessionToolUses): void {
+    const gone = new Set<PermissionEvidence>();
+    const asked = this.permissionEvidence.get(sessionId) ?? [];
+    for (const e of asked) {
+      const calls = !e.agentId ? uses.lead : uses.agents === 'unreadable' ? 'unreadable' : uses.agents.get(e.agentId);
+      if (gone.has(e) || !calls || calls === 'unreadable') continue;
+      // The same call may have been asked for twice: each result ends one.
+      const twins = asked.filter((t) => !gone.has(t) && t.agentId === e.agentId && t.inputHash === e.inputHash && t.name === e.name);
+      const waiting = calls.waiting.filter((c) => sameRequest(c, e)).length;
+      const results = calls.done.filter((c) => sameRequest(c, e) && c.at !== undefined && c.at > e.at && !this.settledCalls.has(c.id));
+      const over = calls.since !== undefined && calls.since > e.at;
+      if (twins.length <= waiting || (!over && results.length === 0)) continue;
+      gone.add(e);
+      if (!over) this.settledCalls.add(results[0]!.id);
+    }
+    if (gone.size > 0) this.keepEvidence(sessionId, (e) => !gone.has(e));
   }
 
   /**
@@ -1833,6 +2009,28 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const screen = await this.readPromptScreenSafely(sessionId);
     const read = screen ? this.parseActiveDialog(screen) : null;
     return read ? { ...read, readAt } : null;
+  }
+
+  /**
+   * For a watch over a pane that is not awaiting (nothing else tells it that a
+   * dialog was answered): when the dialog on screen is another one than the
+   * pane's card is for, the card becomes that one's. One whose answer was sent
+   * is settled, and the dialog there now gets a card of its own.
+   */
+  async followReplacedPrompt(sessionId: string): Promise<void> {
+    const record = this.requests.find((r) => r.state === 'pending' && r.sessionId === sessionId && r.kind === 'terminal_prompt' && !isNative(r));
+    const shown = record && identityOf(record)?.screenFp;
+    if (!record || !shown) return;
+    const live = await this.readActiveDialog(sessionId);
+    if (!live || live.parsed.fingerprint === shown || record.state !== 'pending') return;
+    if (record.pressedAt === undefined) {
+      await this.supersedeWithFresh(record, live);
+      return;
+    }
+    await this.expireForSession(sessionId, 'screen-cleared', 'terminal_prompt');
+    await this.noteTerminalPrompt({
+      sessionId, agent: record.agent, ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}), source: 'detector',
+    });
   }
 
   /**
@@ -1889,24 +2087,23 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     if (read?.parsed.plan) return this.buildPlanPrompt(note, read, binding);
     const parsed = read?.parsed ?? null;
     const command = binding ? commandOfToolInput(binding.name, binding.input) : undefined;
-    // The dialog's second field: a shell call's (Bash, PowerShell) description,
-    // a WebFetch call's prompt, a WebSearch call's domain filter as its box
-    // draws it (null: a shape not measured, which binds nothing).
     const webSearch = binding?.name === 'WebSearch' ? webSearchDetail(binding.input) : undefined;
-    const detail = binding?.name === 'WebSearch' ? webSearch : binding?.input[binding.name === 'WebFetch' ? 'prompt' : 'description'];
-    const description = typeof detail === 'string' && detail ? detail : undefined;
     const toolName = binding?.name ?? note.toolName ?? (parsed ? toolOfDialog(parsed) : undefined);
-    // The summary is capped for display; the binding takes the WHOLE command.
-    // A call that asked to run outside the sandbox: only that one may bind a
-    // dialog titled `(unsandboxed)` (dialogMatchesToolCall).
     const sandboxInput = binding?.input['dangerouslyDisableSandbox'];
-    const unsandboxed = sandboxInput === true;
-    const call = binding && command && !binding.unbindable && webSearch !== null
-      ? { name: binding.name, command, ...(description ? { description } : {}), ...(unsandboxed ? { unsandboxed: true as const } : {}) }
-      : null;
+    const call = binding && !binding.unbindable ? dialogCallOf(binding.name, binding.input) : null;
     const topCut = !!parsed && !parsed.topRuleFound;
     const mark = read?.mark ?? this.deps.promptScreenMark?.(note.sessionId) ?? null;
-    const bound = !!parsed && !!binding && !!call && (binding.id
+    const hookMark = this.soleEvidence(note.sessionId)?.mark;
+    const bound = !!parsed && !!binding && !!call && nobodyElseFits(parsed, binding.rivals) && (binding.id && binding.agentId
+      // By the id of the call in the subagent's own transcript, which the pane's
+      // ONE pending PermissionRequest names (agentBinding), on the same PTY. The
+      // dialog is on screen whole: its title says that a subagent asks and for
+      // which tool, its rows spell the whole command.
+      ? this.evidenceAgrees(note.sessionId, binding)
+        && !!mark && hookMark?.incarnation === mark.incarnation
+        && toolOfDialog(parsed) === binding.name
+        && dialogMatchesToolCall(parsed, call)
+      : binding.id
       // By the transcript's own call id. The hook's evidence, when there is
       // any, must name the same call. A dialog whose top scrolled off also
       // needs that evidence and the call to be provably the only one pending:
@@ -1963,6 +2160,11 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       ? sanitizeNewPackages(note.packageCheck.newPackages)
       : undefined;
     const inputHash = binding && !binding.unbindable ? toolInputHash(binding.input) : undefined;
+    // An unbound dialog need not be the pending request's: with no hook of its
+    // own, all that is known is that some subagent asks.
+    const askedBy = (bound ? binding?.agentId : undefined) ?? note.agentId
+      ?? (parsed?.title !== undefined && titleFromSubagent(parsed.title) ? SOME_AGENT : binding?.agentId);
+    const evidence = bound ? this.soleEvidence(note.sessionId)?.seq : undefined;
     const record: WithIdentity = {
       id: this.newId(),
       sessionId: note.sessionId,
@@ -2002,12 +2204,15 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
             call: {
               ...call,
               ...(binding?.id ? { id: binding.id } : {}),
+              ...(binding?.agentId ? { agentId: binding.agentId } : {}),
               ...(binding?.promptId ? { promptId: binding.promptId } : {}),
               inputHash,
               ...(binding ? { inputKeys: Object.keys(binding.input) } : {}),
             },
           }
         : {}),
+      ...(askedBy ? { askedBy } : {}),
+      ...(evidence !== undefined ? { evidence } : {}),
       matched: bound,
       topCut: bound && topCut,
       ...(bound && binding && this.evidenceAgrees(note.sessionId, binding) && this.soleEvidence(note.sessionId)?.ruleSuggestion
@@ -2180,11 +2385,16 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
   ): Promise<void> {
     // Stamped at call time. The cooldown remembers WHICH dialog was released,
     // so only a repeat of that same dialog is held back.
-    this.sweepSeq.set(sessionId, (this.sweepSeq.get(sessionId) ?? 0) + 1);
+    const seqs = reason === 'prompt-submitted' ? this.turnSeq : this.sweepSeq;
+    seqs.set(sessionId, (seqs.get(sessionId) ?? 0) + 1);
     // The turn, the session or the pane is over: no PermissionRequest from it
     // is pending any more. (A dialog leaving the screen settles its record,
-    // which prunes that record's own evidence — see pruneEvidence.)
-    if (reason !== 'screen-cleared' && reason !== 'answered-locally' && reason !== 'prompt-gone') {
+    // which prunes that record's own evidence — see pruneEvidence.) A prompt
+    // ends only what the lead asked: Claude Code also submits one by itself, to
+    // tell the lead that a subagent ended, with another one's dialog up.
+    if (reason === 'prompt-submitted') {
+      this.keepEvidence(sessionId, (e) => e.agentId !== undefined);
+    } else if (reason !== 'screen-cleared' && reason !== 'answered-locally' && reason !== 'prompt-gone') {
       this.permissionEvidence.delete(sessionId);
     }
     if (reason === 'screen-cleared') {
@@ -2210,6 +2420,22 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       answered,
       reason === 'answered-locally' ? desk : undefined,
     ));
+  }
+
+  /**
+   * The lead's turn is over while these subagents (the Stop hook's
+   * `background_tasks`) still run: everything of the pane expires as at any
+   * turn's end, but not what one of them asks. Its dialog stays up, and its
+   * PermissionRequest is sent only once. True when such a card stays: whoever
+   * called watches the screen for its end, as no turn of the lead says it.
+   */
+  endTurnBehindAgents(sessionId: string, running: readonly string[]): boolean {
+    // Not by `running`: it need not name a subagent's own subagents (dropSettled).
+    this.keepEvidence(sessionId, (e) => e.agentId !== undefined);
+    this.turnSeq.set(sessionId, (this.turnSeq.get(sessionId) ?? 0) + 1);
+    const stays = (r: ApprovalRequest): boolean => r.pressedAt === undefined && [SOME_AGENT, ...running].includes(identityOf(r)?.askedBy ?? '');
+    void this.mutate(() => this.expirePendingWhere((r) => r.sessionId === sessionId && !stays(r), 'turn-ended'));
+    return this.requests.some((r) => r.state === 'pending' && r.sessionId === sessionId && stays(r));
   }
 
   /**
@@ -2682,7 +2908,13 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * record was created, the same dialog text, and its rows still spelling that
    * call's command. Any doubt is `false`: the caller writes nothing.
    */
-  private provenDialog(record: ApprovalRequest, live: DialogRead): 'ok' | 'call' | 'input' | 'screen' {
+  private async provenDialog(record: ApprovalRequest, live: DialogRead): Promise<{ why: 'ok' | 'call' | 'input' | 'screen'; asked: string }> {
+    const uses = await this.toolUsesFor(record.sessionId, live.parsed);
+    // Nothing waits from here to the verdict; the write compares it once more.
+    return { why: this.dialogProof(record, live, uses), asked: this.askedNow(record.sessionId) };
+  }
+
+  private dialogProof(record: ApprovalRequest, live: DialogRead, uses: SessionToolUses | null): 'ok' | 'call' | 'input' | 'screen' {
     const identity = identityOf(record);
     const call = identity?.call;
     if (!identity?.matched || !call || !identity.mark || !identity.screenFp) return 'screen';
@@ -2694,8 +2926,19 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     }
     const sameCall = (c: { name: string; input: Record<string, unknown> }): boolean =>
       c.name === call.name && toolInputHash(c.input) === call.inputHash;
-    if (call.id) {
+    if (call.agentId) {
+      // A subagent's: still the one the pane's only pending PermissionRequest
+      // names, still waiting in its transcript (or still without one), and
+      // still the only call of the session that fits the dialog.
+      const evidence = this.soleEvidence(record.sessionId);
+      if (!evidence || evidence.agentId !== call.agentId || !sameCall(evidence)) return 'call';
+      const again = agentBinding(evidence, call.agentId, uses);
+      if (again.unbindable || again.id !== call.id) return 'call';
+      if (!nobodyElseFits(live.parsed, again.rivals)) return 'call';
+    } else if (call.id) {
       if (!pending || pending.id !== call.id || !sameCall(pending)) return 'call';
+      if (!live.parsed.topRuleFound && !live.parsed.plan
+        && (!this.evidenceAgrees(record.sessionId, pending) || (uses && !nobodyElseFits(live.parsed, rivalsOf(uses, undefined, call.id))))) return 'call';
     } else {
       // Bound by the hook: still the pane's ONE pending PermissionRequest, for
       // the same whole input (and the same turn, when the hook named one); a
@@ -2786,7 +3029,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       // terminal), or changed rows: never pressed through — the record is
       // refreshed from this read (a new id and fingerprint, the reflex guard
       // restarted), so the phone re-reads and can confirm what is up now.
-      const proven = this.provenDialog(record, live);
+      const { why: proven, asked } = await this.provenDialog(record, live);
       if (proven !== 'ok' || record.toolUseId !== identityOf(record)?.call?.id) {
         const superseded = await this.supersedeWithFresh(record, live);
         audit(`prompt-changed:${proven}`);
@@ -2819,9 +3062,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
           return { result: { ok: false, reason: 'already-answered', request: copyRequest(record) } };
         }
         const now = this.deps.promptScreenMark?.(record.sessionId) ?? null;
-        if (!now || now.incarnation !== live.mark.incarnation || now.keyInputRevision !== live.mark.keyInputRevision) {
+        if (!now || now.incarnation !== live.mark.incarnation || now.keyInputRevision !== live.mark.keyInputRevision || this.askedNow(record.sessionId) !== asked) {
           // Never retried: a human may just have answered in the pane.
-          keyMoved = !!now && now.incarnation === live.mark.incarnation;
+          keyMoved = !!now && now.incarnation === live.mark.incarnation && now.keyInputRevision !== live.mark.keyInputRevision;
           return { result: { ok: false, reason: 'prompt-changed', request: copyRequest(record) } };
         }
         if (redrawn(now, live.mark)) return { result: 'retry' };
@@ -2946,7 +3189,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     for (let attempt = 1; attempt <= TERMINAL_PROMPT_ANSWER_ATTEMPTS; attempt++) {
       const live = await this.readActiveDialog(record.sessionId);
       if (!live) return refuse('prompt-changed');
-      const proven = this.provenDialog(record, live);
+      const { why: proven, asked } = await this.provenDialog(record, live);
       if (proven !== 'ok') {
         audit(`prompt-changed:${proven}`);
         return { ok: false, reason: 'prompt-changed', request: copyRequest(record) };
@@ -2974,7 +3217,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
           return { result: { ok: false, reason: 'already-answered', request: copyRequest(record) } };
         }
         const now = this.deps.promptScreenMark?.(record.sessionId) ?? null;
-        if (!now || now.incarnation !== live.mark.incarnation || now.keyInputRevision !== live.mark.keyInputRevision) {
+        if (!now || now.incarnation !== live.mark.incarnation || now.keyInputRevision !== live.mark.keyInputRevision || this.askedNow(record.sessionId) !== asked) {
           return { result: { ok: false, reason: 'prompt-changed', request: copyRequest(record) } };
         }
         if (redrawn(now, live.mark)) return { result: 'retry' };
@@ -3305,7 +3548,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     for (let attempt = 1; attempt <= TERMINAL_PROMPT_ANSWER_ATTEMPTS; attempt++) {
       const live = await this.readActiveDialog(record.sessionId);
       if (!live) return refuse('prompt-changed');
-      const proven = this.provenDialog(record, live);
+      const { why: proven, asked } = await this.provenDialog(record, live);
       if (proven !== 'ok'
         || bindFingerprint(live.parsed.fingerprint, record.toolUseId, record.keyRevisionAtCreate, identity.call.inputHash) !== record.formFingerprint) {
         const superseded = await this.supersedeWithFresh(record, live);
@@ -3330,7 +3573,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
           return { result: { ok: false, reason: 'already-answered', request: copyRequest(record) } };
         }
         const now = this.deps.promptScreenMark?.(record.sessionId) ?? null;
-        if (!now || now.incarnation !== live.mark.incarnation || now.keyInputRevision !== live.mark.keyInputRevision) {
+        if (!now || now.incarnation !== live.mark.incarnation || now.keyInputRevision !== live.mark.keyInputRevision || this.askedNow(record.sessionId) !== asked) {
           return { result: { ok: false, reason: 'prompt-changed', request: copyRequest(record) } };
         }
         if (redrawn(now, live.mark)) return { result: 'retry' };
@@ -3594,7 +3837,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         // Output since the read: read again (and prove again, for the first key).
         if (at === 0) {
           const again = await this.readActiveDialog(sessionId);
-          if (!again || this.provenDialog(record, again) !== 'ok') return unwritten('retry');
+          if (!again || (await this.provenDialog(record, again)).why !== 'ok') return unwritten('retry');
           read = again;
         }
         if (this.now() > deadline) return at > 0 ? stop(changed(), 'deadline') : unwritten('deadline');
@@ -4117,9 +4360,13 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     // The package line carries over only while the fresh record's call is
     // still the command it was read from (buildTerminalPrompt checks).
     const previousCommand = identityOf(record)?.call?.command;
+    // The same dialog has the same asker.
+    const previous = identityOf(record);
+    const askedBy = previous?.screenFp === live.parsed.fingerprint ? previous?.askedBy : undefined;
     const note: TerminalPromptNote = {
       sessionId: record.sessionId,
       agent: record.agent,
+      ...(askedBy ? { agentId: askedBy } : {}),
       ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}),
       ...(record.toolName ? { toolName: record.toolName } : {}),
       ...(record.newPackages && previousCommand !== undefined
@@ -4127,7 +4374,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         : {}),
       source: 'detector',
     };
-    const fresh = this.buildTerminalPrompt(note, live, this.bindingFor(record.sessionId, note));
+    const fresh = this.buildTerminalPrompt(note, live, this.bindingFor(record.sessionId, note, live.parsed, await this.toolUsesFor(record.sessionId, live.parsed)));
     const replaced = await this.mutate<ApprovalRequest | null>(() => {
       // A stepwise answer owns the record from its first key: never replaced.
       if (record.state !== 'pending' || record.pressedAt !== undefined || record.step) return { result: null };
