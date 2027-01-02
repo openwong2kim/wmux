@@ -477,10 +477,10 @@ describe('buildWakePrompt — what the room says now', () => {
 
   it('a part that is as before again by the time it is told says so, with what came and went', () => {
     const of = (page: object): string => buildWakePrompt({ item: item({ kind: 'routine', routineId: 'r-abcdefgh', dueAt: 1, page: true }), profile, routinePage: { url: 'https://example.com/a', fresh: ['12'], differs: [], now: ['Price', '10'], ...page } as never });
-    expect(of({ passed: ['12'] })).toMatch(/as it was before again[^]*```page\nPrice\n10\n```[^]*gone again:\n```page\n12\n```/);
+    expect(of({ passed: ['12'] })).toMatch(/as it was before again[^]*```page\nPrice\n10\n```[^]*not in that part any more:\n```page\n12\n```/);
     expect(of({ passed: ['12'] })).not.toContain('another order');
     // What is merely past what fits has not gone.
-    expect(of({ differs: ['+ 12'] })).not.toContain('gone again');
+    expect(of({ differs: ['+ 12'] })).not.toContain('any more:');
   });
 
   it('a monthly routine that runs on a later day is told which day it is for', () => {

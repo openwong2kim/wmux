@@ -24,12 +24,13 @@
 // Every new or changed card is pushed to the renderer as ROOM_EVENT with its
 // thread's summary.
 
+import { withoutMessageLinks } from '../../shared/messageLink';
 import { isGuestId, sanitizeGuestName } from '../../shared/guestBots';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
-import { BOT_ID_RE, botTemplate, botWebSeen, normalizeBotJob, type BotProfile } from '../../shared/bot';
+import { BOT_ID_RE, botTemplate, botWebSeen, isCoordinatorBot, normalizeBotJob, type BotProfile } from '../../shared/bot';
 import { isBotSecretName } from '../../shared/botSecret';
 import type { Fact, FactDraft, FactRef } from '../../shared/facts';
 import type { Handoff, Party } from '../../shared/handoff';
@@ -408,6 +409,27 @@ export function namesOthersThread(ports: Partial<FactoryRoomPorts>, bot: { works
 
 export const OTHERS_THREAD_REFUSAL = 'a bot posts in a group chat it is in and in work it takes part in';
 
+/** The bot reads other workspaces' rooms: its live profile is a
+ *  Coordinator's (never the role tag). Unknown bot or no directory: no. */
+export function botReadsEveryRoom(ports: Partial<FactoryRoomPorts>, botId: string): boolean {
+  try {
+    return isCoordinatorBot(ports.bots?.get(botId));
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a bot reads the group chat living in a thread of a room: one of
+ *  its members now, or a Coordinator, which reads every room; one that a
+ *  repair left without bots is read by none. A group chat that was
+ *  deleted is read by none, in `general` what was said up to then
+ *  (`at`, default now); a `general` that never was one by every bot. */
+export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: string, threadId: ThreadId, botId: string, at = Infinity): boolean {
+  const group = ports.groups?.byThread(workspaceId, threadId);
+  if (!group) return threadId === GENERAL_THREAD && at > (ports.groups?.roomGroupUntil?.(workspaceId) ?? -Infinity);
+  return group.memberIds.includes(botId) || (!group.repaired && botReadsEveryRoom(ports, botId));
+}
+
 /** Why a bot may not name this thread for what it posts, the routines it sets
  *  or the workers it starts, or null: another bot's 1:1 is named only from
  *  the wake running in it; so is a group chat's thread by a bot that is no
@@ -501,11 +523,18 @@ const searchLimit = (limit: number | undefined): number => Math.max(1, Math.min(
 /** `forBot`: with what wmux knows of its words. */
 const searchHit = (c: RoomCard, title: string, snippet: string, forBot = false): RoomSearchHit => ({ seq: c.seq, cardId: c.id, threadId: c.threadId, kind: c.kind, at: c.at, actor: c.actor, title, snippet, ...(c.marks ? { marks: c.marks } : {}), ...(!forBot || knownClean(c) ? {} : fromBeforeStamp(c) ? { unverified: true as const } : { outside: true as const }) });
 
+/** What a search reads of a card: its words with stored secrets masked, and the
+ *  label of a link to a message in the link's place. */
+function searchText(c: RoomCard, title: string): string {
+  const text = c.body ? `${title}\n${redactStoredSecrets(c.body)}` : title;
+  return text.includes('wmux:') ? withoutMessageLinks(text) : text;
+}
+
 /** The card as a hit of a bot's search, and whether it holds the words as typed;
  *  null where one of them is missing. */
 function wordsHit(c: RoomCard, words: readonly SearchWord[]): { hit: RoomSearchHit; typed: boolean } | null {
   const title = redactStoredSecrets(c.title);
-  const text = c.body ? `${title}\n${redactStoredSecrets(c.body)}` : title;
+  const text = searchText(c, title);
   const lower = text.toLowerCase();
   let first = Infinity;
   for (const w of words) {
@@ -1679,7 +1708,7 @@ export class RoomWriter {
       if (isGuestSourcedCard(c) && opts.guests !== true) continue;
       if (ownerOnlyHidden(c, opts.owner)) continue;
       const title = redactStoredSecrets(c.title);
-      const text = c.body ? `${title}\n${redactStoredSecrets(c.body)}` : title;
+      const text = searchText(c, title);
       const snippet = matchSnippet(text, terms);
       if (snippet === null) continue;
       if (hits.length === limit) {

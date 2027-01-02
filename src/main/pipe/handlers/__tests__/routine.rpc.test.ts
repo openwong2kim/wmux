@@ -1,5 +1,6 @@
 // routine.* and bot.stopMyWork: who may call what, the owner's-words rule
 // for setting a routine, and what a bot's lifecycle does to its routines.
+import type { BotRoutine } from '../../../../shared/botRoutine';
 import { getSavedFrom } from '../../../factory/savedFrom';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -17,7 +18,7 @@ import { setBotStore, type BotStore } from '../../../factory/botStore';
 import { setFactorySettingsStore, type FactorySettingsStore } from '../../../factory/factorySettings';
 import { getWmuxDir } from '../../../../daemon/config';
 import { foldersOfRoutine } from '../../../factory/rememberedTexts';
-import { createRoutineModule, onBotLifecycle, registerRoutineHandlers, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords, filesFolderRefusal, mayWatchPages, pageRefusal, watchedFolder } from '../routine.rpc';
+import { createRoutineModule, onBotLifecycle, forOwner, registerRoutineHandlers, routineApprovalHost, routineMinIntervalMs, turnOnOwnerWords, filesFolderRefusal, mayWatchPages, pageRefusal, watchedFolder } from '../routine.rpc';
 import { conversationFolders, conversationRemembers, endConversation, foldersOfOrigins, noteConversationSaved, noteFoldersShown, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../../../factory/conversationMarks';
 import { __resetWebAddressesForTesting, noteOwnerAddresses } from '../../../factory/webAddresses';
 import { TAINTED_CONVERSATION_SAVES_NOTHING } from '../../../factory/conversationMarks';
@@ -47,7 +48,7 @@ function profile(id: string, extra: Partial<BotProfile> = {}): BotProfile {
   };
 }
 
-function rig(opts: { said?: string; savingFrom?: Parameters<typeof registerRoutineHandlers>[1]['savingFrom']; ownerWords?: boolean; guestWake?: boolean | 'unknown'; conversationTainted?: boolean; readFolder?: boolean; proposed?: unknown[]; quoted?: string[]; stop?: Parameters<typeof registerRoutineHandlers>[1]['stop'] } = {}) {
+function rig(opts: { said?: string; savingFrom?: Parameters<typeof registerRoutineHandlers>[1]['savingFrom']; ownerWords?: boolean; guestWake?: boolean | 'unknown'; conversationTainted?: boolean; readFolder?: boolean; proposed?: unknown[]; quoted?: string[]; stop?: Parameters<typeof registerRoutineHandlers>[1]['stop']; closedGeneral?: () => 'left' | 'unreadable' | null } = {}) {
   const store = new RoutineStore({
     file: routinesPath(dir),
     bots: () => ({ get: (id: string) => profile(id) }),
@@ -58,6 +59,8 @@ function rig(opts: { said?: string; savingFrom?: Parameters<typeof registerRouti
     apps: () => null,
     appsProblem: () => null,
     pageRefusal: () => null,
+    filesFolder: () => null,
+    closedThread: (_bot, thread) => (thread === 'general' ? opts.closedGeneral?.() ?? null : null),
     log: () => undefined,
   });
   stores.push(store);
@@ -92,6 +95,14 @@ beforeEach(() => setSavedTextFolders((o) => getSavedFrom().foldersOf(o)));
 afterEach(() => setSavedTextFolders(null));
 
 describe('a routine that a changed page starts', () => {
+  it('its page lists what the bot found nothing in, for the owner alone', () => {
+    const r = { id: 'r-1', schedule: { kind: 'page' }, page: { next: 1, part: ['Lamp 39'] } } as unknown as BotRoutine;
+    const nothing = [{ at: 5, line: 'Only the date changed' }];
+    expect(forOwner(r, () => nothing).page).toEqual({ next: 1, part: ['Lamp 39'], nothing });
+    expect(forOwner(r, () => []).page).toEqual({ next: 1, part: ['Lamp 39'] });
+    expect(forOwner(r, () => { throw new Error('unreadable'); }).page).toEqual({ next: 1, part: ['Lamp 39'] });
+  });
+
   const bot = { bot: { botId: A, workspaceId: 'ws-1', role: 'lead' } } as unknown as RpcContext;
   const on = (url: string, more: Record<string, unknown> = {}) => ({ title: 'Notices', prompt: 'Tell me of each.', schedule: { kind: 'page', url, everyMs: 3_600_000 }, ...more });
   const PAGE = 'https://example.com/notices?list=2';
@@ -101,7 +112,7 @@ describe('a routine that a changed page starts', () => {
     startConversation(A, { tainted: false, signedIn: false });
     const proposed: unknown[] = [];
     const r = rig({ said: `Watch ${PAGE} for me`, proposed, readFolder: false });
-    expect(await r.call(ROUTINE_RPC.set, on(PAGE), bot)).toMatchObject({ ok: true, routine: { schedule: { kind: 'page', url: PAGE } } });
+    expect(await r.call(ROUTINE_RPC.set, on(PAGE, { threadId: 'general' }), bot)).toMatchObject({ ok: true, routine: { schedule: { kind: 'page', url: PAGE }, threadId: `dm:${A}` }, note: expect.stringContaining('1:1') });
     expect(proposed).toEqual([]);
     for (const other of ['https://example.com/notices', `${PAGE}&who=me`, 'https://example.com/']) {
       expect(await r.call(ROUTINE_RPC.set, on(other, { clientRoutineId: undefined }), bot), other).toMatchObject({ ok: true, pending: true, message: expect.stringContaining('cannot tell that they wrote this address') });
@@ -109,6 +120,40 @@ describe('a routine that a changed page starts', () => {
     expect(proposed).toHaveLength(3);
     expect(proposed[0]).toMatchObject({ action: 'routine', routine: { schedule: { url: 'https://example.com/notices' }, threadId: `dm:${A}` } });
     expect(r.store.list(A)).toHaveLength(1);
+  });
+
+  it('keeps the addresses the owner wrote in the form\'s prompt, and no other site of theirs; a change takes them anew', async () => {
+    const r = rig();
+    const owner = (prompt: string, more: Record<string, unknown> = {}) => r.store.ownerSet({ botId: A, workspaceId: 'ws-1' }, { ...on(PAGE, { prompt }), botId: A, ...more } as never);
+    const made = owner('Compare it with https://example.org/list and shop.example');
+    if (!made.ok) throw new Error(made.message);
+    const web = () => r.store.get(made.routine.id)?.web;
+    const kept = { hosts: [], urls: ['https://example.org/list', 'https://shop.example/'] };
+    expect(web()).toEqual(kept);
+    await r.store.flush();
+    expect(rig().store.get(made.routine.id)?.web).toEqual(kept);
+    expect(owner('Only https://example.org/b', { routineId: made.routine.id })).toMatchObject({ ok: true });
+    expect(web()).toEqual({ hosts: [], urls: ['https://example.org/b'] });
+    expect(owner('Tell me of each.', { routineId: made.routine.id })).toMatchObject({ ok: true });
+    expect(web()).toBeUndefined();
+    expect(owner(Array.from({ length: 21 }, (_, i) => `https://example.org/${i}`).join(' '))).toMatchObject({ ok: false, message: expect.stringContaining('at most 20 web addresses') });
+  });
+
+  it('the bot is told of the 1:1 whenever a routine runs there, whatever thread is saved', async () => {
+    startConversation(A, { tainted: false, signedIn: false });
+    const note = { note: expect.stringContaining('1:1') };
+    const files = { schedule: { kind: 'files', folder: path.resolve('/d/in') }, clientRoutineId: undefined };
+    let closed: 'unreadable' | null = null;
+    const r = rig({ said: 'set it', closedGeneral: () => closed });
+    expect(await r.call(ROUTINE_RPC.set, { ...params, ...files }, bot)).toMatchObject({ ok: true, ...note });
+    const open = await r.call(ROUTINE_RPC.set, { ...params, clientRoutineId: 'k-3' }, bot) as { routine: { id: string } };
+    expect(open).not.toHaveProperty('note');
+    // General is closed while the list of group chats cannot be read.
+    closed = 'unreadable';
+    expect(await r.call(ROUTINE_RPC.set, { ...params, clientRoutineId: 'k-4' }, bot)).toMatchObject({ ok: true, ...note });
+    // On the owner's card the same.
+    const proposing = rig({ conversationTainted: true, proposed: [], readFolder: false });
+    expect(await proposing.call(ROUTINE_RPC.set, { ...params, ...files }, bot)).toMatchObject({ pending: true, message: expect.stringContaining('1:1 with the owner') });
   });
 
   it('changes its other words without asking, not its address; written earlier in the conversation is written', async () => {

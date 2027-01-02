@@ -1778,7 +1778,7 @@ export class BotRuntime {
       // turn starts from someone else's words. A check-back carries only
       // its numbers and sentence: it posts to the 1:1 but reads none of it.
       // Nor is a changed page's: a run that has read a chat follows no link
-      // (webAddresses.ts pageMayOpen).
+      // (webAddresses.ts pageBars).
       if (item.threadId && !this.googleWake(item) && r.kind !== 'checkback' && !page) {
         // Only a guest-sourced wake sees guest cards in its thread.
         const tail = ports.readThreadTail?.(item.workspaceId, item.threadId, WAKE_THREAD_TAIL_CARDS, { guests: this.wakeGuest(item) === true, dmReader: profile.id });

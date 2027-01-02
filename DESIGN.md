@@ -1443,6 +1443,18 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   before it runs, so the panel starts at the agent's own screen. Under a 720px chat area the panel covers the chat until Close.
   One side panel at a time: a worker's, a thread's, or the bot's Work or
   Files.
+  A bot's answer may hold a link to an earlier message (`[2 Dec](…)`): accent
+  blue and underlined like a web link, tooltip "Open message". A click leads to
+  the message: it scrolls into view in its chat, another chat opening first
+  where it stands there, and its bubble (a line without one: the line) takes a
+  deeper neutral fill, 18% of `--text-main`, for two seconds (no state
+  colour). One in a thread of work opens that thread in the side panel, at the
+  message. One older than what the chat has loaded opens in the side panel:
+  44px header "Earlier message" with its date and time muted after it, and
+  Close; the message with up to five before and after it in its thread, drawn
+  as in the chat, to read only, with no message box. One no longer kept is one
+  quiet toast. Such a link is one in a bot's words in the Bots page only;
+  anywhere else its label stands as text.
   A file a bot attached opens in that side panel from its chip (44px header:
   the name, "· its size", Save a copy, Close). An HTML file opens as Preview,
   the same Preview / Code control in the header before Save a copy, the page
@@ -1886,7 +1898,9 @@ as always.
   `ui-note` line under its row: "Ran in the shared default Chrome profile".
 - **Bot routines:** under the schedules, a muted "Bot routines" heading and
   one row per routine a bot keeps for itself (its title over a muted
-  `bot · schedule · next run` line; a paused one dimmed, with why). One that
+  `bot · schedule · next run` line; a paused one dimmed, with why). The line is
+  cut at its end, so a state that needs the owner (paused, cannot be read)
+  stands first in it, and the address of a web page last. One that
   runs monthly says its day, and for a day not every month has, that the last
   day stands in for it. Routines a newer wmux made are not listed: one muted
   line under the rows says how many are kept. When the file of the monthly ones
@@ -1895,8 +1909,16 @@ as always.
   New schedule row's look), opens a form in the main pane for a routine that
   new files start: the bot, one of its connected folders, file endings
   (optional), what the bot should do, the name (it follows the first line),
-  one `ui-note` sentence of what such a run may do, Cancel and Create. The
-  section is not drawn with neither a routine nor such a bot. A row selects like a schedule row, and the main pane
+  one `ui-note` sentence of what such a run may do, Cancel and Create. Under it,
+  as soon as a bot is on Claude, "When a web page changes" opens the same form
+  for a page: the bot, the address of the page, "Tell me about" (anything new,
+  changes in one section, certain words appearing or disappearing; the last three
+  ask for the words), how often to look, what the bot should do, the name; its
+  sentence on what a run may do says too that the bot tells them in the 1:1.
+  Its words name what the owner gets, never how it is watched. A bot that may not search the web says
+  so under its name with "Open its settings" (secondary, small), and Create is
+  off until it may. The section is not drawn with neither a routine nor such a
+  bot. A row selects like a schedule row, and the main pane
   shows the routine in the Detail grammar: its title, the muted
   `bot · schedule · state` line, then Run now (secondary; an active routine
   only), Pause or Resume (ghost) and Delete (ghost). Under them, "What the
@@ -1907,7 +1929,14 @@ as always.
   what the bot is told: why its folder cannot be read now (an error line, only
   while it lasts), how many files wait, how many came while wmux was not
   watching with "Start with them" (secondary, small) beside it, and the
-  sentence of what a run may do. Delete opens the same alertdialog as a schedule's:
+  sentence of what a run may do. One that a changed page starts has **Look
+  now** for Run now, and a "Web page" part: its address, why it cannot be read
+  or is not watched (an error line, only while it lasts), what waits, what is
+  remembered (how many lines, the lines of the part as plain text in the run
+  output's block, or whether the words are there), that only the first part of
+  a long page is read, when it was read and is next looked at, the newest
+  changes in which the bot found nothing for the owner (when, and its one line),
+  and what a run may do. Delete opens the same alertdialog as a schedule's:
   "Delete this routine?", one line that only that routine is removed and
   the bot is not changed, Cancel and Delete (danger). A refused action is an
   error toast with the reason; Run now that was queued says "Routine

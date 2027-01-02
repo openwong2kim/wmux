@@ -1147,10 +1147,13 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       change = { url: 'https://example.com/', some: ['x'], word: 'Sold out' };
       expect(await handleRoomPost(nothing, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('"Sold out"') });
       expect(s.writer.ownerCards('ws1', () => true).cards).toEqual([]);
-      change = { url: 'https://example.com/', some: ['Car park closed', 'for a day'], more: 2 };
+      change = { url: 'https://example.com/', some: ['x'], more: 2, unseen: true };
+      expect(await handleRoomPost(nothing, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('there is more') });
+      expect(s.writer.ownerCards('ws1', () => true).cards).toEqual([]);
+      change = { url: 'https://example.com/', some: ['Car park closed', 'for a day'] };
       const first = await handleRoomPost({ ...nothing, title: 'Only the\n\ndate changed' }, asBot(mine), clean) as { card: RoomCard };
-      expect(first).toMatchObject({ ok: true, card: { threadId: dm, kind: 'status', actor: { kind: 'system' }, title: 'Nothing for you: Notices', notice: { code: 'page.nothing', args: { routine: 'Notices', more: 2 } }, refs: { routineId: 'r-1', botId: mine.id } } });
-      expect(first.card.body).toBe('```\nOnly the date changed\n```\n\nWhat changed on the page, with 2 more lines not shown:\n\n```\nhttps://example.com/\n\nCar park closed\nfor a day\n```');
+      expect(first).toMatchObject({ ok: true, card: { threadId: dm, kind: 'status', actor: { kind: 'system' }, title: 'Nothing for you: Notices', notice: { code: 'page.nothing', args: { routine: 'Notices', more: 0 } }, refs: { routineId: 'r-1', botId: mine.id } } });
+      expect(first.card.body).toBe('```\nOnly the date changed\n```\n\nWhat changed on the page:\n\n```\nhttps://example.com/\n\nCar park closed\nfor a day\n```');
       change = null;
       expect(s.writer.ownerCards('ws1', () => true).cards[0].routineRun).toMatchObject({ routineId: 'r-1', dueAt: 7 });
       expect(await handleRoomPost({ ...nothing, title: 'Again' }, asBot(mine), clean)).toMatchObject({ ok: true, duplicate: true, card: { id: first.card.id } });
@@ -2247,6 +2250,21 @@ describe('room.search', () => {
       setConversationMarkSaver(null);
       __resetConversationMarksForTesting();
     }
+  });
+
+  it('gives a bot with each hit the link that opens it, also where its words are left out; the owner\'s search has none', () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const mine = s.writer.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: 'plum one' })!;
+    const outside = s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: 'bot-0000cafe' }, title: 'plum two', clean: false })!;
+    const r = handleRoomSearch({ query: 'plum' }, asBot(a), s.deps) as { hits: Array<Record<string, unknown>> };
+    expect(r.hits.map((h) => [h.link, 'title' in h])).toEqual([[`wmux:message/${outside.id}`, false], [`wmux:message/${mine.id}`, true]]);
+    // An address in an earlier answer is no word of it.
+    s.writer.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: 'See [2 Dec](wmux:message/c-9f9f)' });
+    for (const query of ['message', '9f9f']) expect((handleRoomSearch({ query }, asBot(a), s.deps) as { hits: unknown[] }).hits, query).toEqual([]);
+    expect(handleRoomSearch({ query: 'see' }, asBot(a), s.deps)).toMatchObject({ hits: [{ snippet: 'See 2 Dec' }] });
+    const owner = handleRoomSearch({ workspaceId: 'ws1', query: 'plum' }, OPERATOR, s.deps) as { hits: Array<Record<string, unknown>> };
+    expect(owner.hits.some((h) => 'link' in h)).toBe(false);
   });
 
   it('says how many older cards with the words as typed stand at the end of a page', () => {

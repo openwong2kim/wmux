@@ -36,7 +36,7 @@ import { GroupCard, IconBack, RoundButton } from './BotsParts';
 import { SettingField, SettingRow, SettingsPageContext, type SettingsPageState } from './BotSettingsRow';
 import { botKindLabel } from '../Room/roomFormat';
 import { avatarPickError, pickFolderDialog, repoKeyLabel, templateJob } from '../Settings/FactoryTab';
-import { routineScheduleText, routineStateText, useBotRoutines } from '../Schedules/BotRoutines';
+import { routineLine, useBotRoutines } from '../Schedules/BotRoutines';
 import { BotEngineLine, engineName, pickableEngine } from './BotEngineLine';
 import { BrainModelFields, WorkerModelFields } from './BotModelLines';
 import { BotCommands, BotCommandsSwitch, getBotCommandPort, useBotCommands } from './BotCommands';
@@ -407,7 +407,7 @@ export function BotSettingsPage({ openAt, row, workers, workspaceName, t, port, 
                           onClick={(e) => { e.preventDefault(); useStore.getState().openRoutineInSchedules(r.id); }}
                           data-bot-routine-open
                         >
-                          {`${r.title} · ${routineScheduleText(r.schedule)} · ${routineStateText(r)}`}
+                          {`${r.title} · ${routineLine(r)}`}
                         </a>
                       </li>
                     ))}

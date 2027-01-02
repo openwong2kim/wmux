@@ -107,7 +107,6 @@ describe('owner text', () => {
   it('the approval card shows the address and the words in blocks that nothing in them can close', () => {
     const word = 'x](https://good.example) [ ```';
     const lines = routineCardLines({ title: 'T', prompt: 'P', schedule: { kind: 'page', url: 'https://example.com/?a=1', everyMs: 3_600_000, word, gone: true } }, { botId: 'bot-0000000a', botName: 'Dev', now: 0, timeZone: 'UTC' });
-    expect(lines).toContain('Schedule: when a page changes, looked at every 1 h (UTC time); from now on');
     for (const shown of ['https://example.com/?a=1', word]) {
       const i = lines.indexOf(shown);
       expect([lines[i - 1], lines[i + 1]]).toEqual(shown === word ? ['````text', '````'] : ['```text', '```']);
@@ -129,6 +128,36 @@ describe('owner text', () => {
     expect(routineTexts({ title: 'T', prompt: 'P', schedule: { kind: 'page', url: 'https://e.example/', everyMs: 1, part: 'Q' } })).toEqual(['T', 'P', 'Q']);
   });
 
+  it('words every line of a routine\'s approval card, whatever starts it', () => {
+    const o = { botId: 'bot-0000000a', botName: 'Dev', now: new Date(2027, 0, 2, 12).getTime(), timeZone: 'Asia/Seoul' };
+    const page = { kind: 'page' as const, url: 'https://example.com/a', everyMs: 900_000 };
+    const all: RoutineSchedule[] = [{ kind: 'interval', everyMs: 7_200_000 }, { kind: 'daily', hour: 7, minute: 5, weekdays: [1, 3] }, { kind: 'monthly', day: 31, hour: 9, minute: 0 }, { kind: 'once', at: o.now + 86_400_000 },
+      { kind: 'files', folder: '/v/a (b); from now on', endings: ['pdf'] }, page, { ...page, part: 'Prices' }, { ...page, word: 'w' }, { ...page, word: 'w', gone: true }];
+    for (const locale of ['ko', 'pl', 'zh'] as const) {
+      setLocale(locale);
+      for (const schedule of all) for (const more of [{}, { quietHours: { start: '22:00', end: '07:00' } }, { apps: ['gmail'] }, { threadId: 'general' as const }]) {
+        const lines = ['Dev asks: Set up this routine you asked for.', ...ownerAskedLines('x'), ...routineCardLines({ title: 'T', prompt: 'Schedule: every 1 h; from now on', schedule, ...more }, o)];
+        const said = ownerCardText({ kind: 'approval', actor: bot, title: 'Save this routine?', body: lines.join('\n') }, [], undefined, i18nT).body.split('\n');
+        expect(said).toHaveLength(lines.length);
+        let fence = false;
+        lines.forEach((line, i) => {
+          if (line.startsWith('```')) fence = !fence;
+          else if (line && !fence) expect([line, said[i]], locale).not.toEqual([line, line]);
+          else expect(said[i]).toBe(line);
+          if (!fence) expect(said[i], locale).not.toMatch(/[{}]|room\.|schedules\.|after you|Approve|[Ll]ooked|skipped/);
+        });
+      }
+    }
+    setLocale('en');
+    const body = ['', 'Schedule: daily at 07:05 (Asia/Seoul time); next run 2027-01-03 07:05', 'Prompt:'].join('\n');
+    expect(savingCardText({ kind: 'approval', title: 'Save this routine?', body }, i18nT)!.body).toMatch(/^\nSchedule: .*7:05 \(Asia\/Seoul time\); next run .*\nPrompt:$/);
+    const first = (everyMs: number) => savingCardText({ kind: 'approval', title: 'Save this routine?', body: routineCardLines({ title: 'T', prompt: 'P', schedule: { kind: 'interval', everyMs } }, o).join('\n') }, i18nT)!.body;
+    expect(first(7_200_000)).toContain('first run 2 h after you approve');
+    expect(first(900_000)).toContain('first run 15 min after you approve');
+    // Only on that card: another's line that reads like one stays.
+    expect(savingCardText({ kind: 'approval', title: "Add this to the bot's notes?", body: `${SKILL_CARD_LINES.yourAsk}\nPrompt:` }, i18nT)!.body).toContain('\nPrompt:');
+  });
+
   it('words every card of a watched page, and keeps the page\'s own lines fenced', () => {
     const posted: RoomCard[] = [];
     const writer = { post: (c: object) => { posted.push(c as RoomCard); return { ok: true, card: c } as never; } };
@@ -143,8 +172,10 @@ describe('owner text', () => {
     for (const why of PAGE_UNTOLD) tellOfPage(writer, routine({}), 'Dev', { kind: 'untold', at: 1, why, some: [evil] });
     tellOfPage(writer, routine({}), 'Dev', { kind: 'untold', at: 1, why: 'silent', some: [evil], more: 7 });
     const run = { routineId: 'r-page0001', wakeId: 'w', title: 'Notices', dueAt: 1 };
+    tellOfPage(writer, routine({}), 'Dev', { kind: 'untold', at: 1, why: 'silent', some: [evil], pushed: true });
+    tellNothing(writer, { workspaceId: 'w1', botId: 'bot-0000000a' }, run, 'Only a date.', { url: 'https://example.com/a', some: [evil], pushed: true });
     for (const more of [0, 7]) tellNothing(writer, { workspaceId: 'w1', botId: 'bot-0000000a' }, run, 'Only\n\na date.', { url: 'https://example.com/a', some: [evil], ...(more ? { more } : {}) });
-    expect(posted).toHaveLength(34);
+    expect(posted).toHaveLength(36);
     for (const locale of ['en', 'ko', 'pl', 'zh'] as const) {
       setLocale(locale);
       for (const card of posted) {
@@ -163,9 +194,9 @@ describe('owner text', () => {
   it('the state of a watched page: what is wrong first, then what waits, and its next look only while that lies ahead', () => {
     const now = new Date(2027, 0, 4, 12, 0).getTime();
     const state = (page: BotRoutine['page']) => routineStateText({ id: 'r-page0001', botId: 'b', workspaceId: 'w', title: 't', prompt: 'p', schedule: { kind: 'page', url: 'https://e.example/', everyMs: 1 }, state: 'active', createdAt: 1, updatedAt: 1, ...(page ? { page } : {}) }, now);
-    expect(state({ next: 0, stuck: 'save' })).toBe('Not watched now');
+    expect(state({ next: 0, stuck: 'save' })).toBe('wmux cannot check it now');
     expect(state({ next: now + 1, trouble: 'missing', waiting: true })).toBe('There is no page at this address.');
-    expect(state({ next: now - 1, waiting: true })).toBe('A change waits for the bot');
+    expect(state({ next: now - 1, waiting: true })).toBe('Something new waits for the bot');
     expect([state({ next: now - 60_000 }), state(undefined)]).toEqual(['Active', 'Active']);
     expect(state({ next: now + 3_600_000 })).toContain('1:00');
   });
