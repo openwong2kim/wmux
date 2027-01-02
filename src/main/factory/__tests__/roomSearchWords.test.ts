@@ -37,7 +37,7 @@ describe('a question finds the message', () => {
   const ROOM = {
     oven: '오븐 온도는 180도로 맞춰 주세요',
     flour: '밀가루를 창고에 넣었습니다. 다음 주문은 4월입니다',
-    price: '재료비는 2,340,000원으로 정했어',
+    price: '재료비는 2,340,000원으로 확정했어',
     move: '가게 이전 날짜는 6월 첫째 주야',
     clean: '대청소 안내문을 붙였습니다',
     baker: '한서진 기사님이 반죽 담당이야',
@@ -53,7 +53,7 @@ describe('a question finds the message', () => {
     // as it is, two syllables
     ['오븐', 'oven'], ['창고 밀가루', 'flour'],
     // with a particle, an ending or a title on it
-    ['오븐은 온도가', 'oven'], ['밀가루가 창고에서', 'flour'], ['재료비를 정한', 'price'], ['한서진씨', 'baker'], ['기사님에게 반죽을', 'baker'],
+    ['오븐은 온도가', 'oven'], ['밀가루가 창고에서', 'flour'], ['재료비를 확정한', 'price'], ['한서진씨', 'baker'], ['기사님에게 반죽을', 'baker'],
     // spaces set another way
     ['가게이전', 'move'], ['대청소안내문', 'clean'],
     // numbers, versions, codes
@@ -63,7 +63,7 @@ describe('a question finds the message', () => {
     // mixed, and English
     ['printer-kit을 설치', null], ['releases tuesday', 'release'], ['Spring MENU', 'release'],
     // every word must be there, and a longer number is another one
-    ['오븐 밀가루', null], ['340000', null], ['정전', null],
+    ['오븐 밀가루', null], ['340000', null], ['2340', null], ['정전', null],
   ])('%s', (query, want) => {
     expect(found(query)).toEqual(want ? [ROOM[want]] : []);
   });

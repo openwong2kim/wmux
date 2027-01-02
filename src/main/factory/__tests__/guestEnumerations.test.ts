@@ -184,6 +184,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/room.rpc.ts#handleRoomPost': { kind: 'one-workspace', why: 'the poster\'s own room' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomRead': { kind: 'guest-skip', why: 'readableWorkspace: a Coordinator never reads a guest workspace\'s room' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomResolve': { kind: 'owner', why: 'the operator\'s resolve' },
+  'src/main/pipe/handlers/room.rpc.ts#search': { kind: 'one-workspace', why: 'handleRoomSearch for a bot: its own room only, without a guest\'s cards' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomSearch': { kind: 'one-workspace', why: 'a bot searches its own room only, and never gets a guest\'s cards from it' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomThreads': { kind: 'owner', why: 'operator only' },
   'src/main/pipe/handlers/room.rpc.ts#postTurnText': { kind: 'one-workspace', why: 'the bot\'s own room' },

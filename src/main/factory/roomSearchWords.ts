@@ -44,10 +44,10 @@ export function searchWords(query: string): SearchWord[] {
       const whole = either(stem);
       return { typed, near: (text) => { const at = text.search(spaced); return at >= 0 ? at : whole(text); } };
     }
-    // 1250000원 finds 1,250,000원.
+    // 1250000원 finds 1,250,000원, and 340000 no part of 2,340,000.
     const number = /^(\d{4,})(\D*)$/.exec(stem);
     if (number) {
-      const grouped = new RegExp(`(?<!\\d)${number[1].split('').join(',?')}${escape(number[2])}`);
+      const grouped = new RegExp(`(?<!\\d,?)${number[1].split('').join(',?')}${escape(number[2])}(?!,?\\d)`);
       return { typed, near: (text) => { const at = text.search(grouped); return at >= 0 ? at : typed(text); } };
     }
     return { typed, near: either(stem) };

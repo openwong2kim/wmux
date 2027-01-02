@@ -978,37 +978,39 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
   if (caller.kind !== 'bot') return { ok: true, workspaceId: ws, ...writer.search(ws, terms, { ...from, guests: true, owner: true }) } satisfies RoomSearchResult;
   const { botId } = caller.bot;
   const turn = (): ThreadId | null => runningWakeThread(deps.ports(), botId);
+  const conversation = conversationId(botId);
   const search = (): RoomSearchResult | FactoryRefusal | Promise<RoomSearchResult | FactoryRefusal> => {
-    const conversation = conversationId(botId);
     const scan = writer.searchFor(botId, ws, searchWords(p.query as string), { ...from, turnThread: turn() });
     const first = scan.next();
     if (first.done) return searchAnswer(botId, ws, first.value, p.outside === true);
-    return (async () => {
+    const paused = (async (): Promise<RoomSearchPage> => {
       for (;;) {
         await new Promise<void>((done) => { setImmediate(done); });
         const next = scan.next();
-        if (!next.done) continue;
-        // Others ran meanwhile: the answer is for the conversation that asked,
-        // and holds what the bot may have now.
-        if (conversationId(botId) !== conversation) return refusal('not_now', 'the conversation that asked for this search has ended');
-        const reads = writer.searchReader(botId, ws, turn());
-        const hits = next.value.hits.filter((h) => { const c = writer.get(ws, h.cardId); return !!c && reads(c); });
-        return searchAnswer(botId, ws, { ...next.value, hits }, p.outside === true);
+        if (next.done) return next.value;
       }
-    })();
+    })().finally(() => searching.delete(botId));
+    searching.set(botId, paused.then(() => undefined, () => undefined));
+    return paused.then((page) => {
+      // Others ran meanwhile: the answer holds what the bot may have now.
+      if (conversationId(botId) !== conversation) return SEARCH_ENDED;
+      const reads = writer.searchReader(botId, ws, turn());
+      const hits = page.hits.filter((h) => { const c = writer.get(ws, h.cardId); return !!c && reads(c); });
+      return searchAnswer(botId, ws, { ...page, hits }, p.outside === true);
+    });
   };
   // One at a time for each bot.
-  const running = searching.get(botId);
-  const answer = running ? running.then(search) : search();
-  if (!(answer instanceof Promise)) return answer;
-  const done = answer.then(() => undefined, () => undefined);
-  searching.set(botId, done);
-  void done.then(() => { if (searching.get(botId) === done) searching.delete(botId); });
-  return answer;
+  if (!searching.has(botId)) return search();
+  return (async () => {
+    while (searching.has(botId)) await searching.get(botId);
+    return conversationId(botId) === conversation ? search() : SEARCH_ENDED;
+  })();
 }
 
-/** The search of each bot that is not answered yet. */
+/** The search of each bot that let others run and is not done yet. */
 const searching = new Map<string, Promise<void>>();
+/** The answer is for the conversation that asked. */
+const SEARCH_ENDED = refusal('not_now', 'the conversation that asked for this search has ended');
 
 /** A page of hits as the bot gets it, its conversation marked first. */
 function searchAnswer(botId: string, ws: string, page: RoomSearchPage, outside: boolean): RoomSearchResult | Promise<RoomSearchResult | FactoryRefusal> {

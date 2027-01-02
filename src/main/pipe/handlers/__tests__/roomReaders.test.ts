@@ -465,6 +465,7 @@ describe('who reads what in a room', () => {
   });
 
   it('a bot\'s search meets a room that the start has loaded', async () => {
+    now = Date.now();
     write('general', 'plum', member);
     void mod.dispose?.();
     mod = createRoomModule({ wmuxDir: () => dir, getMainWindow: () => null }, () => ports);
