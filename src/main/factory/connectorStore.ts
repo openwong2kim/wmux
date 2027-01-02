@@ -88,7 +88,7 @@ export class ConnectorStore {
     this.now = opts.now ?? Date.now;
     this.newId = opts.newId ?? (() => `con-${randomBytes(4).toString('hex')}`);
     this.log = opts.log ?? ((m) => console.warn(`[factory] connectors: ${m}`));
-    this.persister = createFilePersister(file, () => ({ version: CONNECTORS_FILE_VERSION, connectors: this.connectors }));
+    this.persister = createFilePersister(file, () => ({ version: CONNECTORS_FILE_VERSION, connectors: this.connectors }), { durable: true });
   }
 
   load(): void {
