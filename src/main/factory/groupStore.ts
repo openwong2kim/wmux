@@ -298,6 +298,15 @@ export class GroupStore {
     return g ? g.deletedAt ?? null : this.lostGeneral(workspaceId) ? Infinity : this.sharedClosedUntil;
   }
 
+  /** Until when what stands in this thread was said in a group chat the owner
+   *  deleted since, or null. A group chat's own thread is so for good, and as
+   *  long as it cannot be told (the file, or its entry, cannot be read);
+   *  `general` only where the record says it. */
+  goneUntil(workspaceId: string, threadId: ThreadId): number | null {
+    if (groupThreadGroup(threadId)) return this.groups.some((x) => x.threadId === threadId && x.deletedAt === undefined) ? null : Infinity;
+    return this.groups.find((x) => x.workspaceId === workspaceId && x.threadId === threadId)?.deletedAt ?? null;
+  }
+
   isMigrated(): boolean {
     return this.migratedFlag;
   }

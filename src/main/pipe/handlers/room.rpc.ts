@@ -1167,6 +1167,13 @@ export function registerRoomHandlers(router: Pick<FactoryRouter, 'register'>, de
   router.register(ROOM_RPC.resolve, (raw, ctx) => handleRoomResolve(raw, ctx, deps));
 }
 
+/** Whether the thread is of a task that is on record and neither completed nor
+ *  cancelled: a failed one may be taken up again. */
+function taskOpen(threadId: ThreadId): boolean {
+  const row = threadId.startsWith('task:') ? getTaskLedger().get(threadId.slice('task:'.length)) : null;
+  return !!row && row.status !== 'completed' && row.status !== 'cancelled';
+}
+
 // ── Module ─────────────────────────────────────────────────────────────────
 
 export function createRoomModule(
@@ -1182,6 +1189,8 @@ export function createRoomModule(
         readsGroup: (workspaceId, threadId, botId, at) => readsGroupChat(resolve(), workspaceId, threadId, botId, at),
         readsEveryRoom: (botId) => botReadsEveryRoom(resolve(), botId),
         workOf: (threadId) => workRecord(threadId, { task: (id) => getTaskLedger().get(id), handoff: (id) => getHandoffRouter()?.get(id), kept: (t) => writer.keptWork(t, true) }),
+        chatGoneUntil: (workspaceId, threadId) => resolve().groups?.goneUntil?.(workspaceId, threadId) ?? null,
+        workOpen: (threadId) => taskOpen(threadId) || getHandoffRouter()?.workOpen(threadId) === true,
         emit: (payload: RoomEventPayload) => {
           const win = deps.getMainWindow();
           if (win && !win.isDestroyed()) win.webContents.send(ROOM_EVENT, payload);

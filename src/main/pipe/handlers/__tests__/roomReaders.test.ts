@@ -13,6 +13,7 @@ import type { RoomCard, ThreadId } from '../../../../shared/room';
 import type { RpcContext } from '../../../../shared/rpc';
 import type { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
 import { setTaskLedgerForTests } from '../../../deck/taskLedgerHost';
+import { threadTail } from '../../../factory/factoryWiring';
 import { GroupStore, groupsFilePath } from '../../../factory/groupStore';
 import { setHandoffRouter, type HandoffRouter } from '../../../factory/handoffRouter';
 import { getRoomWriter, ofOthersThreads, setFactoryRoomPorts, type FactoryRoomPorts } from '../../../factory/roomWriter';
@@ -54,7 +55,7 @@ beforeEach(() => {
   };
   setFactoryRoomPorts(() => ports);
   setTaskLedgerForTests({ get: (id: string) => records.tasks.get(id) ?? null } as unknown as TaskLedger);
-  setHandoffRouter({ get: (id: string) => records.handoffs.get(id) ?? null } as unknown as HandoffRouter);
+  setHandoffRouter({ get: (id: string) => records.handoffs.get(id) ?? null, workOpen: (t: string) => records.handoffs.has(t.slice('handoff:'.length)) } as unknown as HandoffRouter);
   mod = createRoomModule({ wmuxDir: () => dir, getMainWindow: () => null }, () => ports);
   mod.start?.();
 });
@@ -121,8 +122,24 @@ describe('who reads what in a room', () => {
     turn.clear();
     expect(reads(outsider, g.threadId)).toEqual(['plum which one']);
     groups.remove(g.id);
-    for (const b of [member, outsider]) expect(reads(b, g.threadId)).toEqual([b === member ? ['plum for you', 'plum the second'] : ['plum which one']].flat());
-    expect(reads(hq, g.threadId)).toBe(GROUP_REASON);
+    // Their own cards there too, also in a turn that still runs in it.
+    for (const b of [member, outsider, hq]) expect(reads(b, g.threadId)).toBe(GROUP_REASON);
+    for (const b of [member, outsider]) {
+      expect(threadTail(getRoomWriter(), 'ws1', g.threadId, 8, { dmReader: b.id })?.cards).toEqual([]);
+      expect(getRoomWriter()!.find('ws1', (c) => c.title.includes('plum'), { dmReader: b.id, turnThread: g.threadId })).toBeNull();
+      turn.set(b.id, g.threadId);
+      expect(reads(b, g.threadId)).toBe(GROUP_REASON);
+    }
+    // The owner's view keeps them.
+    expect(getRoomWriter()!.read('ws1', { threadId: g.threadId, owner: true }).cards).toHaveLength(5);
+  });
+
+  it('3 and 4: a bot taken out of a live chat still reads what it wrote there', () => {
+    const g = group('ws1', [member, other, outsider]);
+    write(g.threadId, 'plum mine', outsider);
+    write(g.threadId, 'plum two');
+    expect(groups.update(g.id, { memberIds: [member.id, other.id] })).toMatchObject({ ok: true });
+    expect(reads(outsider, g.threadId)).toEqual(['plum mine']);
   });
 
   it('5 to 8: General is the room\'s, but for what is said while it is a group chat', () => {
@@ -144,8 +161,8 @@ describe('who reads what in a room', () => {
     groups.remove(g.id);
     now = 3_000;
     write('general', 'plum after');
-    expect(reads(outsider, 'general')).toEqual([...own, 'plum after']);
-    expect(reads(hq, 'general')).toEqual(['Bot 1 has no workers', 'plum after']);
+    for (const b of [member, outsider, hq]) expect(reads(b, 'general'), b.name).toEqual(['plum after']);
+    expect(threadTail(getRoomWriter(), 'ws1', 'general', 8, { dmReader: outsider.id })?.cards.map((c) => c.title)).toEqual(['plum after']);
   });
 
   it('9: while the group chats cannot be read, every General is as a group chat to all', () => {
@@ -204,18 +221,72 @@ describe('who reads what in a room', () => {
     expect(reads(outsider, 'handoff:h-2')).toBe(WORK_REASON);
   });
 
-  it('12, 13 and 19: work from a group chat is its members\', those\' that take part and a Coordinator\'s; of a deleted one only theirs that take part', () => {
+  it('12, 13 and 19: work from a group chat is its members\', those\' that take part and a Coordinator\'s; of a deleted one only theirs that take part, until it is closed', () => {
     const g = group();
     task('t-1', part, g.threadId);
     write('task:t-1', 'plum stopped', 'main');
+    write('task:t-1', 'plum noted', part);
+    const both = ['plum stopped', 'plum noted'];
+    const row = records.tasks.get('t-1') as { status?: string };
     for (const pruned of [false, true]) {
       if (pruned) prune();
-      for (const b of [member, part, hq]) expect(reads(b, 'task:t-1'), b.name).toEqual(['plum stopped']);
+      for (const b of [member, part, hq]) expect(reads(b, 'task:t-1'), b.name).toEqual(both);
       expect(reads(outsider, 'task:t-1')).toBe(WORK_REASON);
     }
     groups.remove(g.id);
+    records.tasks.set('t-1', row);
     for (const b of [member, outsider, hq]) expect(reads(b, 'task:t-1')).toBe(WORK_REASON);
-    expect(reads(part, 'task:t-1')).toEqual(['plum stopped']);
+    for (const status of ['working', 'input_required', 'review_requested', 'failed']) {
+      row.status = status;
+      expect(reads(part, 'task:t-1'), status).toEqual(both);
+    }
+    for (const status of ['completed', 'cancelled']) {
+      row.status = status;
+      expect(reads(part, 'task:t-1'), status).toBe(WORK_REASON);
+      // The turn that its end starts reads it.
+      turn.set(part.id, 'task:t-1');
+      expect(reads(part, 'task:t-1'), status).toEqual(both);
+      turn.clear();
+    }
+    // A question in it that waits keeps it open; once the row is gone it is closed.
+    const asked = write('task:t-1', 'plum which', part, { kind: 'question', state: 'open' });
+    expect(asked.state).toBe('open');
+    expect(reads(part, 'task:t-1')).toEqual([...both, 'plum which']);
+    getRoomWriter()!.setState('ws1', asked.id, 'resolved');
+    expect(reads(part, 'task:t-1')).toBe(WORK_REASON);
+    prune();
+    expect(reads(part, 'task:t-1')).toBe(WORK_REASON);
+  });
+
+  it('13: work on work from a deleted group chat is as that, each by its own end; work that came from elsewhere as well stays', () => {
+    const g = group();
+    handoff('h-1', member, part, g.threadId);
+    task('t-1', part, 'handoff:h-1');
+    write('handoff:h-1', 'plum asked', part);
+    write('task:t-1', 'plum done', part);
+    task('t-2', part, `dm:${part.id}`);
+    write('task:t-2', 'plum own', part);
+    write('task:t-2', 'plum linked', 'main', { refs: { threadId: g.threadId } });
+    groups.remove(g.id);
+    expect([reads(part, 'handoff:h-1'), reads(part, 'task:t-1')]).toEqual([['plum asked'], ['plum done']]);
+    // The one that asked reads the work of the handoff it is an end of.
+    expect(reads(member, 'task:t-1')).toEqual(['plum done']);
+    records.handoffs.clear();
+    expect(reads(part, 'handoff:h-1')).toBe(WORK_REASON);
+    expect(reads(member, 'task:t-1')).toBe(WORK_REASON);
+    expect(reads(part, 'task:t-1')).toEqual(['plum done']);
+    prune();
+    expect(reads(part, 'task:t-1')).toBe(WORK_REASON);
+    expect(reads(part, 'task:t-2')).toEqual(['plum own', 'plum linked']);
+  });
+
+  it('4: while the list of group chats cannot be read, a group chat\'s thread is as deleted', () => {
+    const g = group();
+    write(g.threadId, 'plum mine', member);
+    fs.mkdirSync(path.join(dir, 'factory'), { recursive: true });
+    fs.writeFileSync(groupsFilePath(dir), 'not json');
+    groups.load();
+    expect(reads(member, g.threadId)).toBe(GROUP_REASON);
   });
 
   it('14 and 19: work from General is as General was when it was asked for, also once its record is gone', () => {
@@ -237,7 +308,8 @@ describe('who reads what in a room', () => {
     task('t-3', part);
     write('task:t-3', 'plum after', 'main');
     prune();
-    closed('deleted and pruned');
+    // Nothing of it goes on any more.
+    for (const t of ['handoff:h-1', 'task:t-1', 'task:t-2'] as ThreadId[]) for (const b of [outsider, part, member]) expect(reads(b, t), t).toBe(WORK_REASON);
     expect(reads(outsider, 'task:t-3')).toEqual(['plum after']);
   });
 

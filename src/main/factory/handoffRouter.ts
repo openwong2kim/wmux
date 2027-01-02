@@ -1443,6 +1443,16 @@ export class HandoffRouter {
     return woken;
   }
 
+  /** Whether work goes on in the thread a handoff opened, or has: a dispatch
+   *  without its result, or a question without its answer. */
+  workOpen(threadId: ThreadId): boolean {
+    for (const h of this.records.values()) {
+      if ((h.status !== 'queued' && h.status !== 'delivered') || (h.threadId !== threadId && `handoff:${h.id}` !== threadId)) continue;
+      if (h.kind === 'ask_person' || (h.kind === 'dispatch' && !this.answered(h.id))) return true;
+    }
+    return false;
+  }
+
   /** Whether a delivered result / refusal already answers this handoff. */
   private answered(parentId: string): boolean {
     for (const h of this.records.values()) {
