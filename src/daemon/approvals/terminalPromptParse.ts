@@ -1272,10 +1272,11 @@ export function mayBeDialogOf(parsed: ParsedTerminalPrompt, name: string, input:
     const command = text('command');
     const described = text('description') ?? '';
     if (command === undefined || !drawnAsWritten(command) || !drawnAsWritten(described)) return true;
-    const [c, d] = [withoutSpaces(command), withoutSpaces(described || SHELL_LABEL)];
-    // The whole dialog is there: so is the whole command.
-    if (tool !== undefined && parsed.topRuleFound) return [c, c + d, d + c].includes(rows.join(''));
-    return (c + d).includes(rows[0]!) || (d + c).includes(rows[0]!);
+    const own = withoutSpaces(command);
+    // The whole dialog is there: so would be the whole command.
+    if (tool !== undefined && parsed.topRuleFound) return rows.join('').includes(own);
+    const label = withoutSpaces(described || SHELL_LABEL);
+    return rows.some((row) => (own + label).includes(row) || (label + own).includes(row));
   }
   const field = tool === undefined ? undefined : ({ WebFetch: 'url', WebSearch: 'query', Read: 'file_path' } as Record<string, string>)[name];
   const shown = field === undefined ? undefined : text(field);

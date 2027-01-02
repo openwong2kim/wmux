@@ -1621,9 +1621,10 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
   private pruneEvidence(record: ApprovalRequest): void {
     const identity = identityOf(record);
     const list = this.permissionEvidence.get(record.sessionId) ?? [];
-    const own = list.find((e) => e.seq === identity?.evidence)
-      // Its hook came after the record was made.
-      ?? list.find((e) => e.inputHash === identity?.call?.inputHash && e.agentId === identity?.call?.agentId);
+    const own = list.find((e) => (identity?.evidence !== undefined
+      ? e.seq === identity.evidence
+      // Its hook came after the record was made, or its dialog was never read.
+      : (identity?.matched || !identity?.screenFp) && e.inputHash === identity?.call?.inputHash && e.agentId === identity?.call?.agentId));
     if (own) this.keepEvidence(record.sessionId, (e) => e !== own);
   }
 
