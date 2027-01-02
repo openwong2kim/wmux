@@ -60,7 +60,7 @@ import path from 'node:path';
 import { net, powerMonitor } from 'electron';
 import { BOT_EVENT, BOT_RPC, BOT_ID_RE, isOwnHermesEngine, type BotBinding, type BotEventPayload, type BotProfile } from '../../../shared/bot';
 import { ROUTINE_RPC, ROUTINE_LIMITS, routineTexts, type BotRoutine, type RoutineSchedule, type RoutineOwnerSetParams, type RoutineResult, type RoutineSetParams } from '../../../shared/botRoutine';
-import { dmThreadId, parseThreadId } from '../../../shared/room';
+import { dmThreadId, isNothingNotice, parseThreadId } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationNoted, conversationSignedIn, conversationTainted, noteFoldersShown, noteMarkRefusal, saveConversationNotes, savesHeldBy } from '../../factory/conversationMarks';
@@ -472,12 +472,13 @@ const watchedRoutines = (of: () => RoutineStore): FileWatchDeps['routines'] => (
 });
 
 /** Whether the bot posted anything in the run of one of the wakes `dueAts`, or
- *  in what that run started. Main's own cards say nothing of that. Throws while
+ *  in what that run started, or said that nothing is for the owner. Main's
+ *  other cards say nothing of that. Throws while
  *  the cards are not known: "not posted" would have it told again. */
 export function pageToldBy(writer: Pick<RoomWriter, 'ownerCards'> | null, r: BotRoutine | null, dueAts: readonly number[]): boolean {
   if (!r) return false;
   if (!writer) throw new Error('the rooms are not up');
-  const { cards, whole } = writer.ownerCards(r.workspaceId, (c) => c.actor.kind === 'bot' && c.routineRun?.routineId === r.id && c.routineRun.dueAt !== undefined && dueAts.includes(c.routineRun.dueAt));
+  const { cards, whole } = writer.ownerCards(r.workspaceId, (c) => (c.actor.kind === 'bot' || isNothingNotice(c)) && c.routineRun?.routineId === r.id && c.routineRun.dueAt !== undefined && dueAts.includes(c.routineRun.dueAt));
   if (cards.length === 0 && !whole) throw new Error('the room\'s cards cannot be read');
   return cards.length > 0;
 }

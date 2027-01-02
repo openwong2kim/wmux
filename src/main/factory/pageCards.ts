@@ -7,7 +7,8 @@
 // in roomFormat.ts.
 
 import type { BotRoutine, PAGE_FIRSTS, PAGE_UNTOLD, RoutinePageStuck, RoutinePageTrouble } from '../../shared/botRoutine';
-import { dmThreadId, type RoomCard } from '../../shared/room';
+import { withoutHiddenText } from '../../shared/botTextScan';
+import { PAGE_NOTHING, dmThreadId, type CardRoutineRun, type RoomCard } from '../../shared/room';
 import type { PageTold } from './pageWatch';
 import type { RoomWriter } from './roomWriter';
 import { fenceData } from './wakePrompt';
@@ -63,6 +64,26 @@ function firstOf(r: BotRoutine, word: boolean | undefined): First {
 
 /** Told apart from other troubles, and so also beside one (pageWatch.ts). */
 const LASTING: ReadonlySet<RoutinePageTrouble> = new Set(['long', 'replaced']);
+
+/** The bot looked at a change and found nothing for the owner (room_post
+ *  `nothing`): wmux's own quiet notice, one for the run, with the bot's line. It
+ *  carries the run's key, so the change is told. Null: no run of a page. */
+export function tellNothing(writer: Pick<RoomWriter, 'post'>, bot: { workspaceId: string; botId: string }, run: CardRoutineRun | null | undefined, line: string, marks?: Pick<Parameters<RoomWriter['post']>[0], 'marks' | 'origin'>): ReturnType<RoomWriter['post']> | null {
+  if (run?.dueAt === undefined) return null;
+  return writer.post({
+    workspaceId: bot.workspaceId,
+    threadId: dmThreadId(bot.botId),
+    kind: 'status',
+    actor: { kind: 'system' },
+    title: `Nothing for you: ${run.title}`,
+    body: fenceData(withoutHiddenText(line).trim(), ''),
+    notice: { code: PAGE_NOTHING, args: { routine: run.title } },
+    refs: { routineId: run.routineId, botId: bot.botId },
+    ...marks,
+    routineRun: run,
+    clientPostId: `page:${run.routineId}:nothing:${run.dueAt}`,
+  });
+}
 
 /** Throws when the card was not written: it is told again later. */
 export function tellOfPage(writer: Pick<RoomWriter, 'post'> | null, r: BotRoutine, bot: string, what: PageTold): void {

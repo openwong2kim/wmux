@@ -394,6 +394,14 @@ export function isRerunCard(c: Pick<RoomCard, 'actor' | 'notice' | 'refs'>): boo
   return c.actor.kind === 'system' && c.notice?.code === RERUN_NOTICE && typeof c.refs?.botId === 'string';
 }
 
+/** The notice of a change on a watched page in which the bot found nothing for
+ *  the owner (main/factory/pageCards.ts). It is quiet: no unread, no "New", and
+ *  the chat folds it with the ones before it. */
+export const PAGE_NOTHING = 'page.nothing';
+export function isNothingNotice(card: Pick<RoomCard, 'actor' | 'notice'>): boolean {
+  return card.actor.kind === 'system' && card.notice?.code === PAGE_NOTHING;
+}
+
 /** A card as a bot's tool returns it: without main's marks. Pure. */
 export function cardForBot(card: RoomCard): RoomCard {
   const out = { ...card };
@@ -488,6 +496,9 @@ export interface RoomPostParams {
    *  Main takes it once a turn, in the thread of a turn on the owner's message
    *  to that bot alone, and refuses it anywhere else. */
   readBack?: boolean;
+  /** A bot only, in a run that a changed page started: none of it is for the
+   *  owner. Main writes its own quiet notice with the title as the bot's line. */
+  nothing?: boolean;
 }
 
 /** `room.read` — cards in arrival (seq) order. threadId omitted: every card

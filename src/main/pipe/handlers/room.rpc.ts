@@ -33,6 +33,7 @@
 import fs from 'node:fs';
 import { hasHiddenText } from '../../../shared/botTextScan';
 import { getAppAsks } from '../../factory/appAsks';
+import { tellNothing } from '../../factory/pageCards';
 import { filesTurn, guestOfRunningWake, pageTurn, type GuestProvenance } from '../../factory/wakeTaint';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { botWorkRoots } from '../../factory/botWorkFolder';
@@ -46,6 +47,7 @@ import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
 import { GUEST_TURN_SURFACE_REFUSAL, SHARED_SURFACE, type BotToolName, type FactoryRefusal } from '../../../shared/botSurface';
 import {
+  isNothingNotice,
   BOT_POSTABLE_CARD_KINDS,
   GENERAL_THREAD,
   dmThreadId,
@@ -419,6 +421,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
   if (p.clientPostId !== undefined && !isClientId(p.clientPostId)) return refusal('invalid', 'clientPostId is not a valid key');
   if (p.replyTo !== undefined && (typeof p.replyTo !== 'string' || !p.replyTo)) return refusal('invalid', 'replyTo is not a card id');
   if (p.readBack !== undefined && typeof p.readBack !== 'boolean') return refusal('invalid', 'readBack is not a boolean');
+  if (p.nothing !== undefined && typeof p.nothing !== 'boolean') return refusal('invalid', 'nothing is not a boolean');
   const ports = deps.ports();
   const refs = sanitizeRefs(p.refs);
   // Whom a card is for is main's to settle (mentions below), never a ref;
@@ -486,6 +489,12 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     const fromGuest = isGuestSourcedTurn(bot.botId);
     const asked = cardMarksOf(bot.botId);
     const routineRun = routineRunNow(bot.botId) ?? null;
+    if (p.nothing === true) {
+      if (p.body || (Array.isArray(filePaths) && filePaths.length > 0) || (mentions?.length ?? 0) > 0) return refusal('invalid', 'with nothing: true you give one line in title, and no body, files or mentions');
+      const r = by === 'a changed page' ? tellNothing(writer, bot, routineRun, p.title, { marks: cardMarksAfter(bot.botId, asked) ?? null, origin: fromGuest ? 'guest' : 'clean' }) : null;
+      if (!r) return refusal('not_now', 'nothing: true is only for a run that a changed page started; post what you have to say without it');
+      return r.ok ? { ...r, card: cardForBot(r.card) } : r;
+    }
     const turn = sourcesTurn(bot.botId);
     const clientPostId = readBack ? readBackKey(readBack.wakeId) : p.clientPostId ?? wakeOrdinals.next(wake, 'post');
     // A card the bot names no parent for answers the owner message its wake
@@ -632,9 +641,10 @@ export async function postTurnText(
   // retried room_post returns that card), already answered: nothing more.
   // The instruction said back is no answer.
   const attemptKey = `wake:${item.id}:`;
-  const own = writer.find(profile.workspaceId, (c) => c.threadId === threadId
-    && c.actor.kind === 'bot' && c.actor.botId === profile.id
-    && !isReadBack(c) && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true), { guests: true });
+  // So did wmux's notice that it found nothing for the owner.
+  const own = writer.find(profile.workspaceId, (c) => c.threadId === threadId && ((isNothingNotice(c) && c.routineRun?.wakeId === item.id)
+    || (c.actor.kind === 'bot' && c.actor.botId === profile.id
+    && !isReadBack(c) && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true))), { guests: true });
   if (own) return null;
   const nl = trimmed.indexOf('\n');
   const first = nl < 0 ? trimmed : trimmed.slice(0, nl);

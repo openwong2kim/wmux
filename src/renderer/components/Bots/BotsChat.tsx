@@ -121,7 +121,7 @@ import { BOTS_SESSION_START, selectWorkerPanelHost } from '../../stores/slices/r
 import { HandCard } from '../Pane/HandChip';
 import { handGrantsOfBot, useHandState } from './botHands';
 import { onToggleBotsTerminal } from './botsTerminalKey';
-import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage, liveNewAfter, mainEvent, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
+import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage, liveNewAfter, mainEvent, nothingLine, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
 import { conversationStartedThreads, workView } from './botsWork';
 import BotsWorkCard from './BotsWorkCard';
 import BotsReportCard from './BotsReportCard';
@@ -841,6 +841,7 @@ function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; threa
   }
   const last = cards[cards.length - 1];
   const main = mainEvent(cards);
+  const nothing = nothingLine(cards, t);
   const word = main.kind === 'refusal' || main.kind === 'budget' ? kindLabel(main.kind, t) : null;
   return (
     <div className="wmux-bots-row wmux-bots-row-system" data-bots-system-group={cards.length} data-room-card-id={cards[0].id}>
@@ -852,8 +853,8 @@ function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; threa
         className={`wmux-bots-system hover:text-[var(--text-main)] ${FOCUS_RING}`}
       >
         {word && <span className={main.kind === 'refusal' ? 'text-[var(--accent-red)]' : 'text-[var(--accent-yellow)]'}>{`${word} `}</span>}
-        <span data-bots-notice>{noticeLine(main, t) ?? ownerCardText(main, ctx.botNames, undefined, t).title}</span>
-        <span className="tabular-nums">{` · ${t('botsPage.chat.eventsMore', { count: cards.length - 1 })} · ${clockTime(last.at)}`}</span>
+        <span data-bots-notice>{nothing ?? noticeLine(main, t) ?? ownerCardText(main, ctx.botNames, undefined, t).title}</span>
+        <span className="tabular-nums">{`${nothing ? '' : ` · ${t('botsPage.chat.eventsMore', { count: cards.length - 1 })}`} · ${clockTime(last.at)}`}</span>
       </button>
       {summary}
     </div>
