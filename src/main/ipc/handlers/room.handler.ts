@@ -231,8 +231,8 @@ export interface ConversationSearchScope {
 }
 
 /** One matching conversation: a bot's 1:1 or a group chat, with a one-line
- *  excerpt of its newest matching message. */
-export interface ConversationMatch { kind: 'bot' | 'group'; id: string; snippet: string }
+ *  excerpt of its newest matching message, that message's place and time. */
+export interface ConversationMatch { kind: 'bot' | 'group'; id: string; snippet: string; workspaceId: string; cardId: string; at: number }
 
 export type ConversationSearchResult = { ok: true; matches: ConversationMatch[] } | RoomRefusal;
 
@@ -293,7 +293,7 @@ export function searchConversations(raw: unknown, writer: RoomWriter | null, sco
     return { ok: false, code: 'invalid', message: `query has more than ${ROOM_LIMITS.SEARCH_TERMS_MAX} distinct words` };
   }
   if (!writer) return { ok: true, matches: [] };
-  const found = new Map<string, ConversationMatch & { at: number }>();
+  const found = new Map<string, ConversationMatch>();
   for (const ws of scope.workspaceIds) {
     if (!isRoomWorkspaceId(ws)) continue;
     const ownerOf = chatsOf(ws, writer, scope);
@@ -306,14 +306,13 @@ export function searchConversations(raw: unknown, writer: RoomWriter | null, sco
         const key = `${owner.kind}:${owner.id}`;
         const prev = found.get(key);
         if (prev && prev.at >= hit.at) continue;
-        found.set(key, { ...owner, snippet: oneLine(hit.snippet, CONVERSATION_SNIPPET_MAX), at: hit.at });
+        found.set(key, { ...owner, snippet: oneLine(hit.snippet, CONVERSATION_SNIPPET_MAX), workspaceId: ws, cardId: hit.cardId, at: hit.at });
       }
       if (!r.hasMore) break;
       before = r.nextBefore;
     }
   }
-  const matches = [...found.values()].sort((a, b) => b.at - a.at).map(({ kind, id, snippet }) => ({ kind, id, snippet }));
-  return { ok: true, matches };
+  return { ok: true, matches: [...found.values()].sort((a, b) => b.at - a.at) };
 }
 
 // ── One message ─────────────────────────────────────────────────────────────
