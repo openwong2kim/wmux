@@ -110,7 +110,7 @@ async function harness(bots: BotProfile[], opts: { noFactLog?: boolean; wakes?: 
     currentWake: () => wake.id,
   };
   // What the room module does with every fact.
-  factLog.subscribe((f) => void writeFactCards(rooms, f, directory));
+  factLog.subscribe((f) => void writeFactCards(rooms, f, directory, (id) => router.get(id)));
   const router = new HandoffRouter({
     file: path.join(dir, 'factory', HANDOFFS_FILENAME),
     decisions: deckDecisionPort(dir),

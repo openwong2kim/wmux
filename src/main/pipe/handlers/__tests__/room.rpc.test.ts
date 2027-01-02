@@ -1332,8 +1332,6 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       expect(stored((await card('What the sign-in showed')).card.id)).toMatchObject({ botId: a.id, tainted: true, signedIn: true });
       s.writer.append({ workspaceId: 'ws1', threadId: 'general', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'Private figures' });
       expect((handleRoomSearch({ query: 'figures' }, asBot(b), s.deps) as { hits: unknown[] }).hits).toHaveLength(1);
-      expect(conversationMarks(b.id)).toEqual(clean);
-      await handleRoomSearch({ query: 'figures', outside: true }, asBot(b), s.deps);
       expect(conversationMarks(b.id)).toEqual({ tainted: true, signedIn: true });
       // What it wrote in a wake's own conversation it reads unmarked.
       endConversation(a.id);

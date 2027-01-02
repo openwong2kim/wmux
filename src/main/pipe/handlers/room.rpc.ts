@@ -977,7 +977,7 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
   const brought = told.some((h) => h.outside);
   // A hit says that its words are there: one that may hold something from a
   // signed-in app marks as reading it does, also where they are left out.
-  markReader(botId, hits);
+  markReader(botId, hits.filter((h) => told.includes(h) || h.marks?.signedIn || h.marks?.maybeSignedIn));
   const result: RoomSearchResult = {
     ok: true,
     workspaceId: ws,
