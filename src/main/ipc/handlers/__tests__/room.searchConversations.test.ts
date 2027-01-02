@@ -71,6 +71,11 @@ describe('ROOM_SEARCH_CONVERSATIONS', () => {
     expect(Object.keys(r.matches[0]).sort()).toEqual(['id', 'kind', 'snippet']);
   });
 
+  it('a link to a message stands as its label in the snippet', () => {
+    say(`dm:${BOT_A}`, 'the zebra of [2 Dec](wmux:message/c-1) again');
+    expect(searchConversations({ query: 'zebra' }, writer, scope)).toMatchObject({ matches: [{ snippet: 'the zebra of 2 Dec again' }] });
+  });
+
   it('a chatty conversation does not hide an older match in another', () => {
     say(`dm:${BOT_B}`, 'zebra once');
     for (let i = 0; i < 120; i += 1) say(`dm:${BOT_A}`, `zebra ${i}`);

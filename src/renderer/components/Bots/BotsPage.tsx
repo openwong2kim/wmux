@@ -35,6 +35,7 @@ import { useT } from '../../hooks/useT';
 import { selectWorkspaceIdName } from '../../stores/selectors/workspaceProjections';
 import { isTimelineLoaded, loadRoomActors, refreshRoomStatus, roomsApi, type RoomsApi } from '../../hooks/useRoomSync';
 import { dmThreadBot, dmThreadId, groupThreadGroup, type RoomCard, type ThreadId } from '../../../shared/room';
+import { withoutMessageLinks } from '../../../shared/messageLink';
 import { timelineKey } from '../../stores/slices/roomSlice';
 import { FOCUS_RING } from '../focusRing';
 import Button from '../ui/Button';
@@ -116,14 +117,14 @@ export function conversationPreview(
 ): string {
   if (c.kind === 'bot' && c.elsewhere) {
     const group = titleOf(c.elsewhere.conversationId);
-    const text = wordedCard(c.elsewhere.card, t)?.title ?? c.elsewhere.card.title;
+    const text = wordedCard(c.elsewhere.card, t)?.title ?? withoutMessageLinks(c.elsewhere.card.title);
     return group ? t('botsPage.inGroup', { group, text }) : text;
   }
   const last: RoomCard | null = c.last;
   if (!last) return t('botsPage.noMessages');
   if (last.actor.kind === 'human') return t('botsPage.you', { text: last.title });
   // A card main words by its code (a question about a key) is in the reader's language here too.
-  const text = wordedCard(last, t)?.title ?? last.title;
+  const text = wordedCard(last, t)?.title ?? withoutMessageLinks(last.title);
   if (c.kind === 'room' && last.actor.kind === 'bot') return `${actorLabel(last.actor, t, bots, actors)}: ${text}`;
   return text;
 }
@@ -819,17 +820,21 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   // where the message stands, and its chat shows it (BotsChat). An answer that
   // comes after another click, or after the owner went elsewhere, opens nothing.
   const [messageAsk, setMessageAsk] = useState<{ conversationId: string; workspaceId: string; found: LinkedMessage; nonce: number } | null>(null);
-  const atNow = useRef({ selectedId, conversations: model.conversations, clicks: 0 });
-  atNow.current.selectedId = selectedId;
-  atNow.current.conversations = model.conversations;
-  const openMessage = (workspaceId: string, cardId: string) => {
-    const from = selectedId;
-    const click = ++atNow.current.clicks;
+  const clicks = useRef(0);
+  const atNow = useRef({ conversations: model.conversations, place: '' });
+  atNow.current = { conversations: model.conversations, place: `${selectedId} ${view} ${settingsBotId}` };
+  useEffect(() => () => { clicks.current += 1; }, []);
+  const openMessage = (to: { workspaceId: string; cardId: string } | null) => {
+    const click = ++clicks.current;
+    if (!to) return;
+    const { workspaceId, cardId } = to;
+    const { place } = atNow.current;
+    const gone = () => click !== clicks.current || place !== atNow.current.place;
     const say = (key: string) => useStore.getState().pushToast({ message: t(key), level: 'info' });
     const read = (api === undefined ? roomsApi() : api)?.message;
     if (typeof read !== 'function') { say('botsPage.chat.messageFailed'); return; }
     void read(workspaceId, cardId).then((found) => {
-      if (click !== atNow.current.clicks || from !== atNow.current.selectedId) return;
+      if (gone()) return;
       if (!found.ok) { say(found.code === 'gone' ? 'botsPage.chat.messageGone' : 'botsPage.chat.messageFailed'); return; }
       const at = found.conversation;
       const conversationId = at && (at.kind === 'bot' ? botConversationId(at.id) : groupConversationId(at.id));
@@ -838,7 +843,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
         selectNow(conversationId);
         setMessageAsk({ conversationId, workspaceId, found, nonce: Date.now() });
       });
-    }, () => say('botsPage.chat.messageFailed'));
+    }, () => { if (!gone()) say('botsPage.chat.messageFailed'); });
   };
   // The ask the open settings came from, and the section it named.
   const [settingsAt, setSettingsAt] = useState<{ botId: string; section?: 'memory'; nonce: number } | null>(null);
@@ -1456,7 +1461,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
             {...(selected.c.kind === 'bot' && !selected.c.removed ? { onOpenSettings: openSettingsOf(selected.c.row.bot.id) } : {})}
             {...(botPort.clearRemoved && selected.c.kind === 'bot' && selected.c.removed ? { onClearArchived: clearArchived(selected.c.row.bot.id) } : {})}
             onMessage={openMessage}
-            {...(messageAsk && messageAsk.conversationId === selected.c.id ? { messageAsk } : {})}
+            {...(messageAsk && messageAsk.conversationId === selected.c.id ? { messageAsk, onMessageAskTaken: () => setMessageAsk(null) } : {})}
             {...(threadAsk && threadAsk.conversationId === selected.c.id ? { threadAsk } : {})}
             {...(workAsk && workAsk.conversationId === selected.c.id ? { workAsk, onWorkAskTaken: () => setWorkAsk(null) } : {})}
             {...(shownGroup && groupsPort.available ? { onEditGroup: () => setGroupDialog({ kind: 'edit', group: shownGroup }) } : {})}

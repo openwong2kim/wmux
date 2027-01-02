@@ -1379,6 +1379,100 @@ describe('Bots page', () => {
       expect([openRowId(), !!q('[data-bots-message-panel]')]).toEqual([`bot:${LEAD}`, false]);
     });
 
+    const thread = async (more: RoomCard[] = []) => {
+      await openGroup('See [the report](wmux:message/c-reply)', [card({ id: 'c-reply', workspaceId: 'w1', actor: by('w1', LEAD), threadId: 'pr:github.com/acme/api#1', title: 'Reran the tests', at: 420 }), card({ workspaceId: 'w1', actor: by('w1', LEAD), threadId: 'pr:github.com/acme/api#1', title: 'All green', at: 430 }), ...more]);
+      message.mockResolvedValue({ ok: true, conversation: { kind: 'group', id: 'grp-000000a1' }, threadId: 'pr:github.com/acme/api#1', cardId: 'c-reply', cards: [], earlier: false, later: false });
+      await click('c-reply');
+    };
+    const older = async (cardsAround = [old('c-old', 'general')]) => {
+      await openGroup('On [2 Dec](wmux:message/c-old), and [now](wmux:message/c2)');
+      message.mockResolvedValue({ ok: true, conversation: { kind: 'group', id: 'grp-000000a1' }, threadId: 'general', cardId: 'c-old', cards: cardsAround, earlier: false, later: false });
+      await click('c-old');
+    };
+
+    it('does not open again by itself once the chat comes back from elsewhere', async () => {
+      await older();
+      act(() => q('[data-bots-message-close]')!.click());
+      act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+      act(() => q(GROUP_ROW)!.click());
+      expect(q('[data-bots-message-panel]')).toBeNull();
+    });
+
+    it('an answer still to come moves nobody once another link was shown here', async () => {
+      await openGroup('On [2 Dec](wmux:message/c-old), and [now](wmux:message/c2)');
+      let answer: (v: unknown) => void = () => undefined;
+      let fail: (e: unknown) => void = () => undefined;
+      message.mockImplementation(() => new Promise((done, no) => { answer = done; fail = no; }));
+      await click('c-old');
+      await click('c2');
+      await act(async () => { answer({ ok: true, conversation: { kind: 'bot', id: VERIFIER }, threadId: `dm:${VERIFIER}`, cardId: 'c-old', cards: [old('c-old', `dm:${VERIFIER}`)], earlier: false, later: false }); });
+      expect(openRowId()).toBe('group:grp-000000a1');
+      await click('c-old');
+      await click('c2');
+      await act(async () => { fail(new Error('x')); });
+      expect(toasts).toEqual([]);
+    });
+
+    it('is looked for in the room of the bot that wrote it', async () => {
+      await openGroup('On [2 Dec](wmux:message/c-far)', [], by('w2', LEAD));
+      message.mockResolvedValue({ ok: false, code: 'gone', message: 'x' });
+      await click('c-far');
+      expect(message).toHaveBeenCalledWith('w2', 'c-far');
+    });
+
+    it('to an event in a folded run leads to that run, in the chat and in the panel', async () => {
+      const event = (id: string, at: number) => card({ id, workspaceId: 'w1', actor: { kind: 'system' }, kind: 'fact', title: `event ${id}`, at });
+      await openGroup('See [this](wmux:message/e3)', [event('e1', 411), event('e2', 412), event('e3', 413)]);
+      await click('e3');
+      expect(q('[data-bots-messages] [data-bots-linked]')?.getAttribute('data-bots-holds')).toContain('e3');
+      expect(message).not.toHaveBeenCalled();
+      act(() => root.unmount());
+      root = createRoot(container);
+      await older([old('c-old', 'general')].concat([event('c-old', 51), event('e5', 52)]).slice(1));
+      expect(q('[data-bots-message-panel] [data-bots-linked]')?.getAttribute('data-bots-holds')).toContain('c-old');
+    });
+
+    it('shows it again when it is clicked again, and then follows the thread\'s end', async () => {
+      await thread();
+      expect(scrolled).toEqual(['c-reply']);
+      const writes: number[] = [];
+      await click('c-reply');
+      expect([scrolled, linked()]).toEqual([['c-reply', 'c-reply'], ['c-reply']]);
+      const scroll = q('[data-bots-thread-panel] .wmux-bots-side-scroll')!;
+      Object.defineProperty(scroll, 'scrollHeight', { configurable: true, get: () => 900 });
+      Object.defineProperty(scroll, 'scrollTop', { configurable: true, get: () => writes.at(-1) ?? 0, set: (v: number) => { writes.push(v); } });
+      const key = timelineKey('w1', 'pr:github.com/acme/api#1');
+      const has = useStore.getState().roomTimelines[key];
+      const say = (id: string) => card({ id, workspaceId: 'w1', actor: { kind: 'human' }, kind: 'human', threadId: 'pr:github.com/acme/api#1', title: id, at: 600 });
+      act(() => useStore.setState({ roomTimelines: { ...useStore.getState().roomTimelines, [key]: { ...(has ?? { nextSinceSeq: 0 }), cards: [...(has?.cards ?? []), say('first')], hasMore: false, loading: false } } } as never));
+      act(() => useStore.setState({ roomTimelines: { ...useStore.getState().roomTimelines, [key]: { ...useStore.getState().roomTimelines[key], cards: [...useStore.getState().roomTimelines[key].cards, say('second')] } } } as never));
+      expect(writes.at(-1)).toBe(900);
+    });
+
+    it('closes a panel that lies over the chat to show one in the chat', async () => {
+      await older();
+      const panel = q('[data-bots-message-panel]')!;
+      await click('c2');
+      expect(q('[data-bots-message-panel]')).not.toBeNull();
+      panel.style.position = 'absolute';
+      await click('c2');
+      expect([q('[data-bots-message-panel]'), linked()]).toEqual([null, ['c2']]);
+    });
+
+    it('has nothing to press in the panel, a tidied note\'s Review included', async () => {
+      const tidied = card({ id: 'c-old', workspaceId: 'w1', actor: { kind: 'system' }, kind: 'fact', threadId: `dm:${LEAD}` as never, title: 'Tidied its notes', notice: { code: 'memory.tidied' }, at: 50 });
+      await older([tidied]);
+      expect(q('[data-bots-message-panel] [data-room-card-id="c-old"]')).not.toBeNull();
+      expect(q('[data-bots-message-panel] [data-bots-tidy-review]')).toBeNull();
+    });
+
+    it('stands as its label in the list', async () => {
+      await openGroup('Settled on [2 Dec](wmux:message/c2)');
+      const row = q(GROUP_ROW)!.textContent!;
+      expect(row).toContain('Settled on 2 Dec');
+      expect(row).not.toContain('wmux:');
+    });
+
     it('is a link in a bot\'s words alone and in its exact form', async () => {
       await openGroup('[a](wmux:message/c2?x) [b](wmux:settings) [c]( wmux:message/c2) [d](WMUX:message/c2)');
       expect(q('[data-bots-message-link]')).toBeNull();

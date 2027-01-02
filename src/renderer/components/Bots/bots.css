@@ -927,9 +927,9 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
 .wmux-bots-message-link { padding: 0; border: 0; background: none; font: inherit; color: var(--accent-blue); text-decoration: underline; cursor: pointer; border-radius: 2px; }
 /* The message a link led to, for two seconds (BotsChat showLinked): its
    bubble, or a line without one. */
-.wmux-bots-look .wmux-bots-bubble { transition: background-color 200ms; }
-.wmux-bots-look [data-bots-linked] .wmux-bots-bubble,
-.wmux-bots-look [data-bots-linked]:not(:has(.wmux-bots-bubble)) { background: color-mix(in srgb, var(--text-main) 18%, var(--bg-base)); border-radius: 18px; }
+.wmux-bots-look :is(.wmux-bots-bubble, .wmux-bots-waiting) { transition: background-color 200ms; }
+.wmux-bots-look [data-bots-linked] :is(.wmux-bots-bubble, .wmux-bots-waiting),
+.wmux-bots-look [data-bots-linked]:not(:has(.wmux-bots-bubble, .wmux-bots-waiting)) { background: color-mix(in srgb, var(--text-main) 18%, var(--bg-base)); border-radius: 18px; }
 .wmux-bots-side-count { margin: 8px 0 0; font-size: 13px; color: var(--text-muted); }
 /* A bot's Work panel (BotsWorkPanel.tsx): grouped rows, no fills; colour on
    the status word only. Secondary actions are muted text buttons. */

@@ -80,7 +80,8 @@ import { CardSources } from './CardSources';
 import { renderBrainMarkdown, type MarkdownOptions } from '../shared/BrainMarkdown';
 import { getLocale } from '../../i18n';
 import { normalizeRepoKey } from '../../../shared/repoKey';
-import { roomsApi, type RoomsApi } from '../../hooks/useRoomSync';
+import { isTimelineLoaded, roomsApi, type RoomsApi } from '../../hooks/useRoomSync';
+import { withoutMessageLinks } from '../../../shared/messageLink';
 import { useStore } from '../../stores';
 import { showWorkspaces } from '../../utils/showWorkspaces';
 import { getFactoryBotPort, type FactoryBotPort, type FactoryBotRow } from '../Room/factoryPorts';
@@ -118,7 +119,7 @@ import { useBotWorkItems } from './useBotWorkItems';
 import { needsYouSummary, type NeedsYouHome } from './botsNeedsYou';
 import { useMessageFold } from './messageFold';
 import { displayWorkspaceName } from '../../utils/fanoutProvenance';
-import { BOTS_SESSION_START, selectWorkerPanelHost } from '../../stores/slices/roomSlice';
+import { BOTS_SESSION_START, selectWorkerPanelHost, timelineKey } from '../../stores/slices/roomSlice';
 import { HandCard } from '../Pane/HandChip';
 import { handGrantsOfBot, useHandState } from './botHands';
 import { onToggleBotsTerminal } from './botsTerminalKey';
@@ -391,7 +392,13 @@ function JobChangeUndo({ card, t, jobPort }: { card: RoomCardData; t: T; jobPort
 /** What every row of a timeline reads. */
 /** How a card's text renders: a link to a message opens in a bot's words alone,
  *  not in the owner's or an external guest's. */
-const markdownOf = (card: RoomCardData, ctx: RowCtx): MarkdownOptions => (card.actor.kind === 'bot' ? ctx.markdown : { ...ctx.markdown, messageLink: undefined });
+const markdownOf = (card: RoomCardData, ctx: RowCtx): MarkdownOptions => {
+  const { onMessage } = ctx;
+  if (card.actor.kind !== 'bot' || !onMessage) return ctx.markdown;
+  // A bot finds it in its own workspace's room, wherever it speaks.
+  const { workspaceId } = card.actor;
+  return { ...ctx.markdown, messageLink: messageLinkTo(ctx.t, (cardId) => onMessage(workspaceId, cardId)) };
+};
 
 /** A message that a link leads to, as main reads it, and where it stands. */
 export type LinkedMessage = Extract<LinkedMessageResult, { ok: true }>;
@@ -407,7 +414,11 @@ function showLinked(el: HTMLElement): void {
   el.setAttribute('data-bots-linked', '');
   window.setTimeout(() => el.removeAttribute('data-bots-linked'), LINKED_MARK_MS);
 }
-const cardIn = (scope: HTMLElement | null, cardId: string): HTMLElement | null => [...(scope?.querySelectorAll<HTMLElement>('[data-room-card-id]') ?? [])].find((n) => n.dataset.roomCardId === cardId) ?? null;
+/** A card's row, or the folded run of events it is in. */
+const cardIn = (scope: HTMLElement | null, cardId: string): HTMLElement | null => {
+  const rows = [...(scope?.querySelectorAll<HTMLElement>('[data-room-card-id]') ?? [])];
+  return rows.find((n) => n.dataset.roomCardId === cardId) ?? rows.find((n) => n.dataset.botsHolds?.split(' ').includes(cardId)) ?? null;
+};
 
 interface RowCtx {
   t: T;
@@ -439,6 +450,8 @@ interface RowCtx {
   onOpenBot?: (botId: string) => void;
   /** Brings a card of the chat into view, or opens the thread it is in. */
   onCard?: (cardId: string) => void;
+  /** Opens the message a link in a bot's words names (absent: no link). */
+  onMessage?: (workspaceId: string, cardId: string) => void;
   /** How message text renders: links (PR and issue links as chips), rich
    *  code blocks. */
   markdown: MarkdownOptions;
@@ -743,7 +756,7 @@ function WorkRow({ item, ctx, group }: { item: Extract<TimelineItem, { kind: 'wo
   const showName = !!delegatorId && (group || (!!ctx.selfBot && delegatorId !== ctx.selfBot));
   const textOf = (c: RoomCardData): string => {
     const title = (noticeLine(c, t) ?? ownerCardText(c, ctx.botNames, c.actor.kind === 'bot' ? ctx.idLabels : undefined, t).title).split('\n')[0].trim();
-    return c.actor.kind === 'human' ? `${t('room.actor.you')}: ${title}` : title;
+    return c.actor.kind === 'human' ? `${t('room.actor.you')}: ${title}` : withoutMessageLinks(title);
   };
   const refChip = view.refUrl ? ctx.markdown.linkChip?.(view.refUrl, null) : null;
   // The newest folded card offering Resume, and the newest task of the work
@@ -865,7 +878,7 @@ function SystemGroup({ cards: all, thread, ctx }: { cards: RoomCardData[]; threa
   const nothing = nothingLine(cards, t);
   const word = main.kind === 'refusal' || main.kind === 'budget' ? kindLabel(main.kind, t) : null;
   return (
-    <div className="wmux-bots-row wmux-bots-row-system" data-bots-system-group={cards.length} data-room-card-id={cards[0].id}>
+    <div className="wmux-bots-row wmux-bots-row-system" data-bots-system-group={cards.length} data-room-card-id={cards[0].id} data-bots-holds={cards.map((c) => c.id).join(' ')}>
       <button
         type="button"
         aria-expanded={false}
@@ -1399,6 +1412,8 @@ function BotsThreadPanel({ conversation, cards, workspaceId, threadId, at, ctx: 
   // then is made when the window is shown again.
   const missedPin = useRef(false);
   const wanted = useRef(at ?? null);
+  const isRead = useStore((s) => { const tl = s.roomTimelines[timelineKey(workspaceId, threadId)]; return !!tl && isTimelineLoaded(tl) && !tl.hasMore; });
+  const wasRead = useRef(false);
   useEffect(() => {
     const el = wanted.current ? cardIn(scrollRef.current, wanted.current) : null;
     if (!el) return;
@@ -1407,11 +1422,13 @@ function BotsThreadPanel({ conversation, cards, workspaceId, threadId, at, ctx: 
   }, [cards.length, lastId]);
   useEffect(() => {
     const el = scrollRef.current;
-    // One opened at a card stays there while the rest of it is read.
-    if (!el || at) return;
+    // One opened at a card stays there while the rest of it is read; then a new
+    // card leads to the end as in any other.
+    if (!el || (at && !wasRead.current)) return;
     if (document.visibilityState === 'hidden') missedPin.current = true;
     else el.scrollTop = el.scrollHeight;
   }, [lastId]);
+  useEffect(() => { wasRead.current = isRead; }, [isRead, lastId]);
   useEffect(() => {
     const onVisible = () => {
       const el = scrollRef.current;
@@ -1509,7 +1526,7 @@ function SystemLine({ card, t, onThread, now, botNames = [], taskTitle, requestT
   const [resuming, setResuming] = useState(false);
   const [applied, setApplied] = useState<FactoryTaskApplyResult | null>(null);
   // A memory tidy-up's line opens its review (BotMemoryTidy.tsx).
-  const tidyBot = card.actor.kind === 'system' && card.notice?.code === 'memory.tidied' ? dmThreadBot(card.threadId) : null;
+  const tidyBot = card.actor.kind === 'system' && card.notice?.code === 'memory.tidied' && !readOnly ? dmThreadBot(card.threadId) : null;
   // A bot whose sign-in ran out: Sign in opens it for that bot's account.
   const signInBot = card.actor.kind === 'system' && card.notice?.code === 'bot.signedOut' && !readOnly && typeof card.refs?.botId === 'string' ? card.refs.botId : null;
   // A skill too long for a card opens in a window of its own.
@@ -2816,7 +2833,7 @@ function useChatMarkdown(
   }), [cards, roomThreads, onThread, pattern, bots]);
 }
 
-export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api, now, readOnly: pausedView = false, stopPort = {}, jobPort, resumePort, onOpenBot, onEditGroup, onOpenSettings, threadAsk, workAsk, onWorkAskTaken, onMessage, messageAsk, onClearArchived }: {
+export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api, now, readOnly: pausedView = false, stopPort = {}, jobPort, resumePort, onOpenBot, onEditGroup, onOpenSettings, threadAsk, workAsk, onWorkAskTaken, onMessage, messageAsk, onMessageAskTaken, onClearArchived }: {
   conversation: Conversation;
   roomCards: readonly RoomCardData[];
   /** Every bot (names for senders and the addressee check). */
@@ -2853,10 +2870,13 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   /** The chat took `workAsk`: a later mount must not take it again. */
   onWorkAskTaken?: () => void;
   /** A link to a message this chat does not have loaded: opens it where it
-   *  stands, or says why not. */
-  onMessage?: (workspaceId: string, cardId: string) => void;
+   *  stands, or says why not. null: one was shown here, so an answer still to
+   *  come for an earlier link moves nobody. */
+  onMessage?: (to: { workspaceId: string; cardId: string } | null) => void;
   /** The message such a link led here to; a new nonce shows it again. */
   messageAsk?: { workspaceId: string; found: LinkedMessage; nonce: number };
+  /** The chat took `messageAsk`: a later mount must not take it again. */
+  onMessageAskTaken?: () => void;
   /** A deleted bot's 1:1: takes it out of the Archive; a failure's reason,
    *  or null (absent: no Remove from Archive). */
   onClearArchived?: () => Promise<string | null>;
@@ -2878,7 +2898,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   }, [sent, bots, started]);
   /** `at`: a card a link led to. `found`: that message alone with those around
    *  it, in place of the thread. */
-  const [openThread, setOpenThread] = useState<{ workspaceId: string; threadId: ThreadId; at?: string; found?: LinkedMessage } | null>(null);
+  const [openThread, setOpenThread] = useState<{ workspaceId: string; threadId: ThreadId; at?: string; found?: LinkedMessage; nonce?: number } | null>(null);
   // The file a bot attached that the side panel shows.
   const [openFile, setOpenFile] = useState<OpenRoomFile | null>(null);
   // A bot's work items in the side panel (a 1:1 only).
@@ -3212,9 +3232,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   }, [tasks, tree, openWorkspaceIds]);
   // PR and issue links become chips: titled from a thread this conversation
   // holds, which they open beside the chat.
-  const chatMarkdown = useChatMarkdown(bots, cards, roomThreads, onThread);
-  const openMessageRef = useRef<(cardId: string) => void>(() => undefined);
-  const markdown = useMemo(() => (onMessage ? { ...chatMarkdown, messageLink: messageLinkTo(t, (cardId) => openMessageRef.current(cardId)) } : chatMarkdown), [chatMarkdown, !onMessage, t, locale]);
+  const markdown = useChatMarkdown(bots, cards, roomThreads, onThread);
   // The Resume on a system card saying a stopped worker can resume: the
   // same resume as the panel's menu.
   // Every task the bots list, not only the few the panel shows.
@@ -3238,6 +3256,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   // goes where Work's own link goes (openAsk, defined below).
   const openAskRef = useRef<(cardId: string) => void>(() => undefined);
   const openWaitingRef = useRef<(cardId: string) => void>(() => undefined);
+  const openMessageRef = useRef<(workspaceId: string, cardId: string) => void>(() => undefined);
   const openItem = useCallback((n: number) => {
     useStore.getState().setBotsWorkerPanel(null);
     setOpenThread(null);
@@ -3285,7 +3304,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
       },
     }),
   }), [taskById, roomCards, openWorker, readOnly]);
-  const ctx: RowCtx = { report: reportCtx, t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, onCard: (cardId) => openWaitingRef.current(cardId), onFold, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
+  const ctx: RowCtx = { report: reportCtx, t, bots, actors, api, now, readOnly, jobPort: readOnly ? undefined : jobPort, nameOf, botNames, taskTitle, requestTitle, idLabels, sent, started, onThread, onOpenBot, onCard: (cardId) => openWaitingRef.current(cardId), ...(onMessage ? { onMessage: (workspaceId, cardId) => openMessageRef.current(workspaceId, cardId) } : {}), onFold, markdown, ...(itemsCtx ? { items: itemsCtx } : {}), ...(conversation.kind === 'bot' ? { selfBot: conversation.row.bot.id } : {}), ...(cardResume ? { resume: cardResume } : {}), ...(cardApply ? { apply: cardApply } : {}), work: workCtx, onOpenFile, shownFileId: openFile?.file.id ?? null };
   // The open thread is read whole, from its first card (the cached room
   // timeline holds only its newest page), and shown from every card read
   // for the room — not only this conversation's.
@@ -3417,17 +3436,23 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     linked.current = cardId;
     const shownHere = showCard(cardId);
     if (!shownHere) linked.current = null;
+    // In a narrow window a side panel lies over the chat.
+    else if ([...(areaRef.current?.querySelectorAll('.wmux-bots-side, .wmux-bots-worker') ?? [])].some((el) => getComputedStyle(el).position === 'absolute')) {
+      useStore.getState().setBotsWorkerPanel(null);
+      setOpenThread(null);
+      setOpenFile(null);
+      setSide(null);
+    }
     return shownHere;
   };
-  openMessageRef.current = (cardId) => {
-    if (!showMessage(cardId)) onMessage?.(conversation.kind === 'bot' ? conversation.row.bot.workspaceId : conversation.workspaceId, cardId);
-  };
+  openMessageRef.current = (workspaceId, cardId) => onMessage?.(showMessage(cardId) ? null : { workspaceId, cardId });
   const messageNonce = messageAsk?.nonce;
   useEffect(() => {
     if (!messageAsk) return;
     const { workspaceId, found } = messageAsk;
-    if (!isConversationThread(found.threadId)) besideChat({ workspaceId, threadId: found.threadId, at: found.cardId });
-    else if (!showMessage(found.cardId)) besideChat({ workspaceId, threadId: found.threadId, found });
+    onMessageAskTaken?.();
+    if (!isConversationThread(found.threadId)) besideChat({ workspaceId, threadId: found.threadId, at: found.cardId, nonce: messageAsk.nonce });
+    else if (!showMessage(found.cardId)) besideChat({ workspaceId, threadId: found.threadId, found, nonce: messageAsk.nonce });
   }, [messageNonce]);
   useEffect(() => {
     const id = pendingAsk.current;
@@ -3552,11 +3577,11 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     </section>
     {(openThread || (shownId && shown) || openFile || workPanel || filesPanel || activityPanel || suggestionsPanel || tasksPanel) && <SideSplitter areaRef={areaRef} split={split} t={t} onChange={onSplit} />}
     {openThread?.found && (
-      <BotsMessagePanel key={openThread.found.cardId} found={openThread.found} ctx={ctx} group={conversation.kind === 'room'} onClose={() => setOpenThread(null)} style={sideStyle} />
+      <BotsMessagePanel key={`${openThread.found.cardId}:${openThread.nonce}`} found={openThread.found} ctx={ctx} group={conversation.kind === 'room'} onClose={() => setOpenThread(null)} style={sideStyle} />
     )}
     {openThread && threadShown && (
       <BotsThreadPanel
-        key={`${openThread.workspaceId}:${openThread.threadId}:${openThread.at ?? ''}`}
+        key={`${openThread.workspaceId}:${openThread.threadId}:${openThread.nonce ?? ''}`}
         conversation={conversation}
         cards={threadShown}
         workspaceId={openThread.workspaceId}
@@ -3712,7 +3737,7 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
   onOpen: (conversationId: string, thread?: { workspaceId: string; threadId: ThreadId }) => void;
   onOpenWorker: (botId: string, workspaceId: string) => void;
   /** Opens the message a link in a card names, in its chat. */
-  onMessage?: (workspaceId: string, cardId: string) => void;
+  onMessage?: (to: { workspaceId: string; cardId: string }) => void;
   onBack: () => void;
 }): React.ReactElement {
   const actors = useStore((s) => s.roomActors);
@@ -3766,7 +3791,7 @@ export function BotsNeedsYou({ home, roomCards, bots, t, api, now, readOnly = fa
               const bot = b.conversation.row.bot;
               const ctx: RowCtx = {
                 t, bots, actors, api, now, readOnly, ...(readOnly || !jobPort ? {} : { jobPort }), nameOf, botNames, taskTitle, requestTitle, idLabels,
-                sent: NO_SENT, started: NO_STARTED, selfBot: bot.id, markdown: onMessage ? { ...markdown, messageLink: messageLinkTo(t, (cardId) => onMessage(bot.workspaceId, cardId)) } : markdown, onOpenFile: setOpenFile, shownFileId: openFile?.file.id ?? null,
+                sent: NO_SENT, started: NO_STARTED, selfBot: bot.id, markdown, ...(onMessage ? { onMessage: (workspaceId, cardId) => onMessage({ workspaceId, cardId }) } : {}), onOpenFile: setOpenFile, shownFileId: openFile?.file.id ?? null,
                 onThread: (workspaceId, threadId) => onOpen(b.waiting.find((w) => w.card.threadId === threadId)?.conversationId ?? b.conversation.id, { workspaceId, threadId }),
               };
               return (
