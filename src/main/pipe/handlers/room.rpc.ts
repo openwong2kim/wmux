@@ -40,7 +40,7 @@ import { decideConnectedRead, within, type ConnectedDecision } from '../../facto
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
-import { noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationClean, conversationId, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
+import { noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -106,6 +106,7 @@ import {
   writeBotHookCard,
   isWorkThread,
   knownClean,
+  writesCleanIn,
   type HiddenThread,
   wakeOrdinals,
   emitHumanCorrection,
@@ -507,7 +508,8 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     // provenance even if that wake ends meanwhile.
     const fromGuest = isGuestSourcedTurn(bot.botId);
     const asked = cardMarksOf(bot.botId);
-    const cleanFrom = conversationClean(bot.botId) ? conversationId(bot.botId) : null;
+    const cleanIn = (): string | null => writesCleanIn(deps.ports().bots?.get(bot.botId));
+    const cleanFrom = cleanIn();
     const routineRun = routineRunNow(bot.botId) ?? null;
     const turn = sourcesTurn(bot.botId);
     const clientPostId = readBack ? readBackKey(readBack.wakeId) : p.clientPostId ?? wakeOrdinals.next(wake, 'post');
@@ -551,7 +553,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       origin: fromGuest ? 'guest' as const : 'clean' as const,
       marks: cardMarksAfter(bot.botId, asked) ?? null,
       // Before the wait and after it, in one conversation.
-      clean: !fromGuest && cleanFrom !== null && cleanFrom === conversationId(bot.botId) && conversationClean(bot.botId),
+      clean: !fromGuest && cleanFrom !== null && cleanFrom === cleanIn(),
       routineRun,
       ...(groupTurn ? { groupTurn: true as const } : {}),
     });
@@ -973,7 +975,9 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
   const hits = page.hits.filter((h) => !(signedInStaysOut(botId) && cardMarkNews(botId, h.marks) === 'signedIn'));
   const told = hits.filter((h) => p.outside === true || !h.outside);
   const brought = told.some((h) => h.outside);
-  markReader(botId, told);
+  // A hit says that its words are there: one that may hold something from a
+  // signed-in app marks as reading it does, also where they are left out.
+  markReader(botId, hits);
   const result: RoomSearchResult = {
     ok: true,
     workspaceId: ws,

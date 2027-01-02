@@ -21,9 +21,9 @@ const ROOM_TITLE_MAX = ROOM_LIMITS.TITLE_MAX;
 const ROOM_BODY_MAX = ROOM_LIMITS.CARD_BODY_MAX;
 import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
-import { RoomWriter, type FactoryRoomPorts, type RunningWake } from '../../../factory/roomWriter';
+import { RoomWriter, type FactoryRoomPorts, type RunningWake, writesCleanIn } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
-import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationFolders, conversationMarks, endConversation, noteConversationSaved, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation, takeMarkRefusals } from '../../../factory/conversationMarks';
+import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationFolders, conversationMarks, endConversation, noteConversationSaved, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation, takeMarkRefusals, conversationId } from '../../../factory/conversationMarks';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
 import { islandRooms, writeFactCards } from '../../../factory/roomWriter';
 import { clearSources, noteWebPage, placeSources } from '../../../factory/botWeb';
@@ -1920,6 +1920,42 @@ describe('room.search', () => {
       expect(JSON.stringify(handleRoomRead({ threadId: `dm:${a.id}` }, asBot(a), s.deps))).not.toMatch(/"clean"|"drafted"/);
     } finally {
       __resetLookPendingForTesting();
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a Researcher\'s words, and a bot\'s nobody knows, are not stamped clean', async () => {
+    const [a, b] = [bot('ws1', 'lead'), { ...bot('ws1', 'lead'), template: 'researcher' as const }];
+    const s = setup([a, b]);
+    try {
+      for (const by of [a, b]) {
+        startConversation(by.id, { tainted: false, signedIn: false }, { fresh: true });
+        const r = await handleRoomPost({ kind: 'status', title: 'plum', threadId: 'general' }, asBot(by), s.deps) as { card: RoomCard };
+        expect(s.writer.get('ws1', r.card.id)?.clean, by.id).toBe(by === a ? true : undefined);
+      }
+      expect(writesCleanIn(a)).toBe(conversationId(a.id));
+      expect([writesCleanIn(b), writesCleanIn(null)]).toEqual([null, null]);
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a hit on words that may come from a signed-in app marks the bot, also where they are left out', async () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const clean = { tainted: false, signedIn: false };
+    try {
+      for (const [mark, is] of [['tainted', clean], ['signedIn', { tainted: true, signedIn: true }]] as const) {
+        s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: 'bot-0000beef' }, title: `figures ${mark} 42`, marks: { botId: 'bot-0000beef', conversation: 'x', [mark]: true } });
+        startConversation(a.id, clean, { fresh: true });
+        expect(await handleRoomSearch({ query: `figures ${mark} 9` }, asBot(a), s.deps)).toMatchObject({ hits: [] });
+        expect(conversationMarks(a.id)).toEqual(clean);
+        // That 42 is in it is told by the hit.
+        const got = await handleRoomSearch({ query: `figures ${mark} 42` }, asBot(a), s.deps) as { hits: object[] };
+        expect(got.hits).toEqual([expect.not.objectContaining({ title: expect.anything() })]);
+        expect(conversationMarks(a.id), mark).toEqual(is);
+      }
+    } finally {
       __resetConversationMarksForTesting();
     }
   });

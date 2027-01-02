@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
-import { BOT_ID_RE, normalizeBotJob, type BotProfile } from '../../shared/bot';
+import { BOT_ID_RE, botTemplate, normalizeBotJob, type BotProfile } from '../../shared/bot';
 import { isBotSecretName } from '../../shared/botSecret';
 import type { Fact, FactDraft, FactRef } from '../../shared/facts';
 import type { Handoff, Party } from '../../shared/handoff';
@@ -66,7 +66,7 @@ import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { formatLaneRefusal } from './laneRefusalText';
 import type { LedgerEntry } from '../../shared/ledger';
-import { fitOrigins, cardMarksOf } from './conversationMarks';
+import { fitOrigins, cardMarksOf, conversationClean, conversationId } from './conversationMarks';
 import { redactStoredSecrets, redactStoredSecretsDeep } from './secretRedaction';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import type { BotGroup } from '../../shared/botGroup';
@@ -644,7 +644,7 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
     ...(typeof c.changedSeq === 'number' && Number.isSafeInteger(c.changedSeq) && c.changedSeq > c.seq ? { changedSeq: c.changedSeq } : {}),
     ...(c.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
     ...(marks ? { marks } : {}),
-    ...(c.clean === true && actor.kind !== 'system' ? { clean: true as const } : {}),
+    ...(c.clean === true ? { clean: true as const } : {}),
     ...(c.drafted === true && actor.kind === 'human' ? { drafted: true as const } : {}),
     ...(work ? { work } : {}),
     ...(routineRun ? { routineRun } : {}),
@@ -726,8 +726,8 @@ export interface RoomCardInput {
   /** RoomCard.marks of the bot's words this card repeats, or null when they
    *  had none. Absent on a bot's card: its live conversation's. */
   marks?: CardMarks | null;
-  /** RoomCard.clean: the caller decided it. Only for a bot's own words, and
-   *  the owner's answer to a card. */
+  /** RoomCard.clean: the caller decided it. Only for a bot's own words, and the
+   *  owner's answer to a card or a question. */
   clean?: boolean;
   /** RoomCard.drafted. */
   drafted?: boolean;
@@ -804,13 +804,21 @@ export function isWorkThread(threadId: ThreadId): boolean {
   return WORK_THREAD_RE.test(threadId);
 }
 
+/** The conversation a bot writes in now when its words count as clean
+ *  (RoomCard.clean), else null. A Researcher's never do, as with what it hands on
+ *  (wakeTaint.ts), nor those of a bot nobody knows. */
+export function writesCleanIn(bot: BotProfile | null | undefined): string | null {
+  return bot && botTemplate(bot) !== 'researcher' && conversationClean(bot.id) ? conversationId(bot.id) : null;
+}
+
 /** Whether wmux holds a card to have no outside text: the owner's own message, a
  *  card stamped so (RoomCard.clean), or a line of wmux's with nobody's words in
  *  it. A card that carries a mark is never one, whatever its stamp says. */
 export function knownClean(c: Pick<RoomCard, 'kind' | 'actor' | 'notice' | 'body' | 'clean' | 'drafted' | 'origin' | 'marks'>): boolean {
   if (isGuestSourcedCard(c) || c.drafted || c.marks?.tainted || c.marks?.signedIn || c.marks?.maybeSignedIn) return false;
+  if (c.clean) return true;
   if (c.actor.kind === 'system') return WORDLESS_NOTICES.has(c.notice?.code ?? '') && !(ENGINE_NOTICES.has(c.notice?.code ?? '') && c.body);
-  return c.clean === true || (c.actor.kind === 'human' && c.kind === 'human' && !c.marks);
+  return c.actor.kind === 'human' && c.kind === 'human' && !c.marks;
 }
 
 function cardId(): string {
@@ -1095,7 +1103,7 @@ export class RoomWriter {
       ...(fromGuestTurn ? { origin: 'guest' as const } : {}),
       ...(input.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
       ...(marks ? { marks } : {}),
-      ...(input.clean === true && actor.kind !== 'system' ? { clean: true as const } : {}),
+      ...(input.clean === true ? { clean: true as const } : {}),
       ...(input.drafted === true && actor.kind === 'human' ? { drafted: true as const } : {}),
       ...(work ? { work } : {}),
       ...(routineRun ? { routineRun } : {}),
@@ -2099,7 +2107,7 @@ function taskWordMarks(fact: Fact, taskOf: ((taskId: string) => Pick<LedgerEntry
   return read && botId ? { botId, conversation: `task:${taskId}`, connectedRead: read } : undefined;
 }
 
-export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi, handoffOf?: (handoffId: string) => Pick<Handoff, 'marks' | 'payload'> | null | undefined, taskOf?: (taskId: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined): RoomCard[] {
+export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi, handoffOf?: (handoffId: string) => Pick<Handoff, 'marks' | 'payload' | 'kind' | 'clean'> | null | undefined, taskOf?: (taskId: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined): RoomCard[] {
   // A handoff's title is its bot's words: the card keeps their marks, and the
   // words of a signed-in one, which its fact does not carry.
   const handoff = HANDOFF_CARD_FACTS.has(fact.kind) && fact.ref?.handoffId ? handoffOf?.(fact.ref.handoffId) : undefined;
@@ -2129,6 +2137,7 @@ export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirecto
       ...(spec.notice ? { notice: spec.notice } : {}),
       ...(guest ? { origin: 'guest' as const } : {}),
       ...(marks ? { marks } : {}),
+      clean: handoff?.kind === 'answer' && handoff.clean === true,
       at: fact.at,
     });
     if (card) out.push(card);

@@ -37,7 +37,7 @@ import type { PrVerdictRecord } from '../../../shared/prVerdict';
 import { GENERAL_THREAD, ROOM_LIMITS, cardForBot, issueThreadId, prThreadId, type RoomCard, type ThreadId } from '../../../shared/room';
 import type { FactoryRouter } from '../../factory/factoryHost';
 import type { BotDirectoryApi } from '../../factory/botStore';
-import { resolveRoomPorts, runningWake, runningWakeThread, type RoomWriter } from '../../factory/roomWriter';
+import { resolveRoomPorts, runningWake, runningWakeThread, writesCleanIn, type RoomWriter } from '../../factory/roomWriter';
 import { DAY_MS, type TrustReadResult } from '../../factory/trustMetrics';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, lookGate, type GuestProvenance } from '../../factory/wakeTaint';
 import { noteFoldersShown, noteWordsShown, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, noteMarkRefusal, savesHeldBy, wordsHeldBack } from '../../factory/conversationMarks';
@@ -701,8 +701,7 @@ export async function handlePlanPropose(raw: unknown, ctx: RpcContext | undefine
     state: 'open',
     // Where the turn that proposes it runs: who reads the plan follows.
     work,
-    // Refused above unless its conversation is.
-    clean: true,
+    clean: writesCleanIn(own) !== null,
     ...(clientPostId ? { clientPostId } : {}),
   });
   if (!r.ok) return refusal('invalid', r.message);

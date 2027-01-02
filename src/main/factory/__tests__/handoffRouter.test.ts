@@ -23,7 +23,7 @@ import {
 } from '../handoffRouter';
 import { conversationHoldsBoth, expectWakeTaint } from '../wakeTaint';
 import { runFactoryMigrations } from '../migrate';
-import { RoomWriter, writeFactCards, type FactoryRoomPorts } from '../roomWriter';
+import { knownClean, RoomWriter, writeFactCards, type FactoryRoomPorts } from '../roomWriter';
 import { TriggerEngine, botSeesFact } from '../triggerEngine';
 import { botReadsEveryRoom, handleRoomPost, readsGroupChat, workRecord } from '../../pipe/handlers/room.rpc';
 import type { RpcContext } from '../../../shared/rpc';
@@ -290,6 +290,11 @@ describe('handoff.send — addressee, attribution, delivery', () => {
         expect(await late).toMatchObject({ ok: true });
       }
       expect(clean()).toEqual([true, false, false, false]);
+      // The owner's answer is as its question.
+      for (const q of h.router.list({ limit: 50 }).filter((x) => x.kind === 'ask_person')) expect(await h.router.answer(q.id, 'Postgres 16')).toBeTruthy();
+      const answers = h.rooms.read('ws1').cards.filter((c) => c.body === 'Postgres 16');
+      expect(answers.filter((c) => c.clean).map((c) => c.title)).toEqual([expect.stringContaining('Which false?')]);
+      expect([answers.length, answers.map(knownClean).filter(Boolean).length]).toEqual([4, 1]);
     } finally {
       __resetConversationMarksForTesting();
     }

@@ -294,8 +294,8 @@ export interface RoomCard {
    *  shown to a bot (cardForBot) or a phone. */
   marks?: CardMarks;
   /** Main-written, on a bot's own words: wmux held the conversation they come
-   *  from to be clean (conversationClean); on the owner's answer to a card: that
-   *  card was. Absent: it was not, or nobody knows (every card from before
+   *  from to be clean (roomWriter.ts writesCleanIn); on the owner's answer to a
+   *  card or a question: that was. Absent: it was not, or nobody knows (every card from before
    *  this). It means what it means for a handoff: no turn of that conversation
    *  was started by outside text, and nothing marked it since. It does not mean
    *  that the bot read nothing: a PR or an issue read with its tools in a clean

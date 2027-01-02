@@ -82,7 +82,7 @@ import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
 import { readFileRetryingSync, rollbackBakSync } from '../../daemon/util/atomicWrite/core';
 import { keepCopyOrMoveSync, moveAsideSync } from '../../daemon/util/atomicWrite/quarantine';
-import { answerWithoutQuestion, cardMarkNews, cardMarksOf, conversationClean, conversationId, noteWordsShown, signedInStaysOut } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, cardMarksOf, noteWordsShown, signedInStaysOut } from './conversationMarks';
 import { redactStoredSecretsDeep } from './secretRedaction';
 import { BOT_ID_RE, BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, delegatesFromConversation, isBotRole, isCoordinatorBot, type BotBinding, type BotProfile } from '../../shared/bot';
 import { SHARED_SURFACE, type BotToolName } from '../../shared/botSurface';
@@ -133,6 +133,7 @@ import {
   wakeOrdinals,
   wakeReplyTo,
   writeFactCards,
+  writesCleanIn,
   type FactoryRoomPorts,
   type RoomWriter,
 } from './roomWriter';
@@ -1694,7 +1695,8 @@ export class HandoffRouter {
     // Read now too: the question may be stored after this wake has ended.
     const askingGuest = this.runningGuest(sender.botId) !== false;
     const marks = cardMarksOf(sender.botId);
-    const cleanFrom = conversationClean(sender.botId) ? conversationId(sender.botId) : null;
+    const cleanIn = (): string | null => writesCleanIn(ports.bots?.get(sender.botId));
+    const cleanFrom = cleanIn();
     const ask = async (): Promise<HandoffResult> => {
       const title = oneLine(params?.title, HANDOFF_STORE_LIMITS.TITLE_MAX);
       if (!title) return invalid('title is required');
@@ -1748,7 +1750,7 @@ export class HandoffRouter {
         ...(marks ? { marks } : {}),
         askedAt: asking?.askedAt ?? this.now(),
         // When it asked and now, in one conversation.
-        ...(cleanFrom !== null && cleanFrom === conversationId(sender.botId) && conversationClean(sender.botId) ? { clean: true as const } : {}),
+        ...(cleanFrom !== null && cleanFrom === cleanIn() ? { clean: true as const } : {}),
         createdAt: this.now(),
         updatedAt: this.now(),
       };
@@ -2245,6 +2247,7 @@ export class HandoffRouter {
       guestSourced: ask.guestSourced !== false,
       // What is done on a late answer is still about what was asked then.
       ...(ask.askedAt !== undefined ? { askedAt: ask.askedAt } : {}),
+      ...(ask.clean ? { clean: true as const } : {}),
       ...(ask.marks ? { marks: { ...ask.marks, ...(picked >= 0 ? { option: picked + 1 } : {}) } } : {}),
       status: 'queued',
       createdAt: this.now(),
