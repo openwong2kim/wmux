@@ -275,8 +275,11 @@ function phoneRoomFile(payload: Record<string, unknown>, ports: PhoneFactoryPort
 /** `owner`: the owner's phone (PhoneWorkspaces), which reads owner-only
  *  cards; any other caller (a guest bot's read, handleGuestCards) does not. */
 export function handlePhoneRoomCommand(command: string, payload: Record<string, unknown>, ports: PhoneFactoryPorts = defaultPhoneFactoryPorts(), opts: { owner?: boolean } = {}): RoomCommandReply | null {
-  // No phone or guest opens a link to a message: its label stands alone.
-  return plainMessageLinks(roomCommandReply(command, payload, ports, opts));
+  // No phone or guest opens a link to a message: its label stands alone. Not
+  // in what the owner approves there, which they read word for word.
+  const reply = roomCommandReply(command, payload, ports, opts);
+  if (opts.owner !== true || !reply || !('cards' in reply)) return plainMessageLinks(reply);
+  return { ...reply, cards: reply.cards.map((c) => (c.kind === 'approval' ? c : plainMessageLinks(c))) };
 }
 
 function roomCommandReply(command: string, payload: Record<string, unknown>, ports: PhoneFactoryPorts, opts: { owner?: boolean }): RoomCommandReply | null {

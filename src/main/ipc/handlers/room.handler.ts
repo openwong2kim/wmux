@@ -336,7 +336,11 @@ export function linkedMessage(raw: unknown, writer: RoomWriter | null, scope: Co
   if (found === 'unreadable') return { ok: false, code: 'unreadable', message: 'the saved chat could not be read' };
   const card = found?.cards.find((c) => c.id === cardId);
   if (!found || !card) return { ok: false, code: 'gone', message: 'this message is no longer kept' };
-  return { ok: true, conversation: chatsOf(workspaceId, writer, scope)(card.threadId), threadId: card.threadId, cardId, ...found };
+  // With several bots and no group chat in the room, what was said in it stands
+  // in the 1:1 of the bot that said it, or that it was for (botsModel.ts).
+  const botId = scope.generalGroup(workspaceId) ? undefined : card.actor.kind === 'bot' ? card.actor.botId : card.refs?.botId;
+  const conversation = chatsOf(workspaceId, writer, scope)(card.threadId) ?? (botId ? { kind: 'bot' as const, id: botId } : null);
+  return { ok: true, conversation, threadId: card.threadId, cardId, ...found };
 }
 
 // ── Photos ─────────────────────────────────────────────────────────────────
