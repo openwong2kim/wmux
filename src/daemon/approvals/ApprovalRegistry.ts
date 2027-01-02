@@ -781,7 +781,7 @@ export interface ApprovalRegistryDeps {
    */
   pendingToolUse?: (sessionId: string) => PendingToolUse | null;
   /** Every call that waits in the pane's Claude session, by the transcripts of the lead and its subagents; null when it has none. */
-  sessionToolUses?: (sessionId: string) => Promise<SessionToolUses | null>;
+  sessionToolUses?: (sessionId: string, asking: ReadonlySet<string>) => Promise<SessionToolUses | null>;
   /**
    * The pane's own Claude session id (its transcript's basename), or null when
    * unknown. A PermissionRequest hook counts as evidence for this pane only
@@ -860,8 +860,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    */
   private readonly permissionEvidence = new Map<string, PermissionEvidence[]>();
   private evidenceSeq = 0;
-  /** When the first of the latest looks in a row that showed no dialog was made (dialogGoneFromScreen). */
-  private readonly noDialogSince = new Map<string, number>();
+  /** When the last look was made, if it showed no dialog (dialogGoneFromScreen). */
+  private readonly noDialogAt = new Map<string, number>();
   /** The calls whose PermissionRequest is gone already, by id. */
   private readonly settledCalls = new Set<string>();
   /**
@@ -1946,7 +1946,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     if (!needed || !this.deps.sessionToolUses) return null;
     let uses: SessionToolUses | null = null;
     try {
-      uses = await this.deps.sessionToolUses(sessionId);
+      uses = await this.deps.sessionToolUses(sessionId, new Set(asked.flatMap((e) => e.agentId ?? [])));
     } catch (err) {
       this.deps.log?.('warn', `[approvals] transcripts of ${sessionId} could not be read: ${String(err)}`);
     }
@@ -2055,13 +2055,15 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const screen = await this.readPromptScreenSafely(sessionId);
     if (!screen || !screen.rows.some((row) => row.trim().length > 0)) return false;
     const gone = this.parseActiveDialog(screen) === null && !screenShowsActiveDialog(screen.rows) && !screenShowsPermissionDialog(screen.rows);
-    const since = this.noDialogSince.get(sessionId);
-    if (!gone) this.noDialogSince.delete(sessionId);
-    else if (since === undefined) this.noDialogSince.set(sessionId, at);
-    // Twice in a row: whoever asked before the first look no longer waits. A
-    // stopped subagent's hook says nothing, and its request would stand in the
-    // way of every later Allow.
-    else this.keepEvidence(sessionId, (e) => e.at > since - REQUEST_DRAWN_MS);
+    const before = this.noDialogAt.get(sessionId);
+    if (gone) this.noDialogAt.set(sessionId, at);
+    else this.noDialogAt.delete(sessionId);
+    // Twice in a row: whoever asked well before the first of the two no longer
+    // waits. No hook tells that a subagent was stopped, or that its dialog was
+    // answered at the desk, and its request would stand in the way of every
+    // later Allow. (A transcript cannot tell either: an allowed call that runs
+    // looks like one that waits.)
+    if (gone && before !== undefined) this.keepEvidence(sessionId, (e) => e.at > before - REQUEST_DRAWN_MS);
     return gone;
   }
 

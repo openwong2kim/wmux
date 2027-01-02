@@ -6,9 +6,19 @@ import { getProcessCreatedAtFt } from '../phantomExit';
 const FILETIME_EPOCH_MS = 11_644_473_600_000;
 /** Linux counts in ticks of this length, whatever its HZ. */
 const LINUX_TICK_MS = 10;
+const FUTURE_SLACK_MS = 1_000;
 
-/** When the process that has `pid` now started (epoch ms, a second off at most); undefined when that cannot be read. */
+/**
+ * When the process that has `pid` now started (epoch ms, a second off at most);
+ * undefined when that cannot be read. Nor can it when it comes out in the future:
+ * in some Linux containers the uptime is the container's, the ticks are the host's.
+ */
 export function processStartedAt(pid: number): number | undefined {
+  const at = startOf(pid);
+  return at !== undefined && at <= Date.now() + FUTURE_SLACK_MS ? at : undefined;
+}
+
+function startOf(pid: number): number | undefined {
   if (process.platform === 'win32') {
     const created = getProcessCreatedAtFt(pid);
     return created === null ? undefined : Number(created / 10_000n) - FILETIME_EPOCH_MS;

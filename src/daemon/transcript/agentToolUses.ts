@@ -72,9 +72,10 @@ export class AgentToolUsesReader {
    * The last calls of everybody in the session this lead transcript is of.
    * `startedAt`: when the Claude that runs it now started (ms). A subagent lives
    * in that process, so one whose transcript was last written before then waits
-   * for nothing, whatever its last line says. Never throws.
+   * for nothing, whatever its last line says. Not one of `asking`: the ids of
+   * those whose request is pending, which outweighs any clock. Never throws.
    */
-  async read(leadTranscriptPath: string, startedAt?: number): Promise<SessionToolUses> {
+  async read(leadTranscriptPath: string, { startedAt, asking }: { startedAt?: number; asking?: ReadonlySet<string> } = {}): Promise<SessionToolUses> {
     const budget = { bytes: READ_BYTES_MAX };
     const lead = await this.waiting(leadTranscriptPath, false, budget);
     if (!leadTranscriptPath.endsWith('.jsonl')) return { lead, agents: 'unreadable' };
@@ -85,8 +86,8 @@ export class AgentToolUsesReader {
     await Promise.all(Array.from({ length: Math.min(PARALLEL, files.length) }, async () => {
       while (next < files.length) {
         const file = files[next++]!;
-        const calls = await this.waiting(file, true, budget, startedAt);
         const id = /^agent-(.*)\.jsonl$/.exec(path.basename(file))![1]!;
+        const calls = await this.waiting(file, true, budget, asking?.has(id) ? undefined : startedAt);
         // Two files of one agent: which one goes on is not known.
         agents.set(id, agents.has(id) ? 'unreadable' : calls);
       }

@@ -1153,10 +1153,10 @@ function createApprovalRegistry(sessionManager: DaemonSessionManager): ApprovalR
       const transcriptPath = transcriptProjector?.transcriptPath(sessionId) ?? null;
       return transcriptPath ? readPendingToolUse(transcriptPath) : null;
     },
-    sessionToolUses: async (sessionId) => {
+    sessionToolUses: async (sessionId, asking) => {
       const transcriptPath = transcriptProjector?.transcriptPath(sessionId) ?? null;
       const pid = claudePid?.(sessionId);
-      return transcriptPath ? agentToolUsesReader.read(transcriptPath, pid === undefined ? undefined : processStartedAt(pid)) : null;
+      return transcriptPath ? agentToolUsesReader.read(transcriptPath, { asking, ...(pid === undefined ? {} : { startedAt: processStartedAt(pid) }) }) : null;
     },
     // The pane's own Claude session: its bound transcript's basename.
     agentSessionId: (sessionId) => {
@@ -9440,8 +9440,9 @@ function wireEvents(
       running.rebase = true;
       return;
     }
-    const hasPrompt = (): boolean => registry.subagentAsks(sessionId) || registry.list().pending
+    const hasCard = (): boolean => registry.list().pending
       .some((r) => r.sessionId === sessionId && r.kind === 'terminal_prompt');
+    const hasPrompt = (): boolean => registry.subagentAsks(sessionId) || hasCard();
     const requests = (): number => hookIngest?.permissionRequestCount(sessionId) ?? 0;
     if (!hasPrompt()) return;
     let baseline = requests();
@@ -9469,7 +9470,8 @@ function wireEvents(
         await sweepDelay(DIALOG_RECHECK_MS);
         if (!(await registry.dialogGoneFromScreen(sessionId))) continue;
         if (sweep.rebase || requests() !== baseline) continue;
-        await registry.expireForSession(sessionId, 'screen-cleared', 'terminal_prompt');
+        // Without a card there is nothing to expire, and no quiet period to start anew.
+        if (hasCard()) await registry.expireForSession(sessionId, 'screen-cleared', 'terminal_prompt');
         // A request too young for two looks to end it: looked at once more.
         if (!registry.subagentAsks(sessionId)) return;
       }
