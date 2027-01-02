@@ -140,8 +140,11 @@ export function isStillStarting(c: Conversation | undefined): boolean {
 /** After this long a new bot's chat opens even without its greeting. */
 const STARTING_MAX_MS = 120_000;
 
-function ConversationRow({ c, title, preview, selected, t, onSelect, now, unread = 0, toggleRoom = false, picked = false }: {
-  c: Conversation; title: string; preview: string; selected: boolean; t: T; onSelect: (e: React.MouseEvent) => void; now?: number;
+function ConversationRow({ c, title, preview, at, selected, t, onSelect, now, unread = 0, toggleRoom = false, picked = false }: {
+  c: Conversation; title: string; preview: string;
+  /** When the message shown was written; null for none. */
+  at: number | null;
+  selected: boolean; t: T; onSelect: (e: React.MouseEvent) => void; now?: number;
   /** In a multi-selection with the open bot: the same highlight, though not the open row. */
   picked?: boolean;
   /** The workers' fold toggle sits at the end of the preview line. */
@@ -152,7 +155,6 @@ function ConversationRow({ c, title, preview, selected, t, onSelect, now, unread
   const needsText = c.needsYou > 0 ? t('sidebar.fleetNeedsYou', { count: c.needsYou }) : '';
   const unreadText = c.needsYou <= 0 && unread > 0 ? t('botsPage.chat.unread', { count: unread }) : '';
   const name = [title, needsText, unreadText, preview].filter(Boolean).join(', ');
-  const shownAt = previewCard(c)?.at ?? null;
   // A deleted bot's 1:1: read-only, its name muted, no presence.
   const removed = c.kind === 'bot' && c.removed === true;
   // Only a bot that takes no work wears a dot: working and resting are words.
@@ -178,7 +180,7 @@ function ConversationRow({ c, title, preview, selected, t, onSelect, now, unread
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-1.5">
           <span className={`wmux-bots-row-name ${removed ? 'is-removed' : ''}`}>{title}</span>
-          {shownAt !== null && <span className="wmux-bots-row-time">{formatCardTime(shownAt, now)}</span>}
+          {at !== null && <span className="wmux-bots-row-time">{formatCardTime(at, now)}</span>}
         </span>
         <span className={`flex items-center gap-1.5 ${toggleRoom ? 'pr-[34px]' : ''}`}>
           <span className={`wmux-bots-row-line ${unread > 0 ? 'is-unread' : ''}`}>{preview}</span>
@@ -735,12 +737,13 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
       c,
       title: c.kind === 'bot' && c.removed ? t('room.actor.removed', { name: c.row.bot.name }) : conversationTitle(c, nameOf),
       preview: conversationPreview(c, t, bots, actors, titleOf),
+      at: previewCard(c)?.at ?? null,
       unread: unreadCount(own, since),
     };
   }), [model.conversations, nameOf, t, locale, bots, actors, seenAt, everyCard, cardsByWs, roomThreads]);
   const q = query.trim().toLowerCase();
   // Message text matches too (main's room search, debounced): a matching
-  // row previews the match while the query stands.
+  // row shows the match and its time while the query stands.
   const chatSearch = useBotsChatSearch(q, api);
   // A bot at work says what it does now in place of a message already read;
   // a search shows the messages.
@@ -817,7 +820,9 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
     setMessageAsk(null);
   };
   const select = (id: string) => guard(() => selectNow(id));
-  // A link to a message, clicked in a chat or on the Needs-you home: main says
+  // A link to a message, clicked in a chat or on the Needs-you home, or a row
+  // that a search matched by a message (`orElse`: what then, in place of a
+  // toast, where it cannot be opened): main says
   // where the message stands, and its chat shows it (BotsChat). An answer that
   // comes after another click, or after the owner went elsewhere, opens nothing.
   const [messageAsk, setMessageAsk] = useState<{ conversationId: string; workspaceId: string; found: LinkedMessage; nonce: number } | null>(null);
@@ -826,11 +831,11 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   const atNow = useRef({ conversations: model.conversations, place: '' });
   atNow.current = { conversations: model.conversations, place: `${selectedId} ${view} ${settingsBotId}` };
   useEffect(() => () => { clicks.current += 1; }, []);
-  const openMessage = ({ workspaceId, cardId }: { workspaceId: string; cardId: string }) => {
+  const openMessage = ({ workspaceId, cardId }: { workspaceId: string; cardId: string }, orElse?: () => void) => {
     const click = clicks.current;
     const { place } = atNow.current;
     const gone = () => click !== clicks.current || place !== atNow.current.place;
-    const say = (key: string) => useStore.getState().pushToast({ message: t(key), level: 'info' });
+    const say = (key: string) => (orElse ? orElse() : useStore.getState().pushToast({ message: t(key), level: 'info' }));
     const read = (api === undefined ? roomsApi() : api)?.message;
     if (typeof read !== 'function') { say('botsPage.chat.messageFailed'); return; }
     void read(workspaceId, cardId).then((found) => {
@@ -1136,7 +1141,11 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
           if (e.shiftKey) { e.preventDefault(); extendTo(botId); return; }
           selectOnly(botId);
         }
-        openRow(r.c);
+        // A row that a search matched by a message leads to that message; where
+        // it cannot be opened, to the chat as ever.
+        const match = q ? chatSearch.matches?.get(r.c.id) : undefined;
+        if (match) openMessage(match, () => openRow(r.c));
+        else openRow(r.c);
       };
       const isSelected = selected?.c.id === r.c.id || (!!starting && r.c.id === pendingId);
       const open = tree.length > 0 && (unfolded[r.c.id] ?? isSelected);
@@ -1167,6 +1176,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
               c={r.c}
               title={r.title}
               preview={r.preview}
+              at={r.at}
               selected={isSelected}
               t={t}
               now={now}
