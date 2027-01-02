@@ -20,7 +20,7 @@ import type { BrowserWindow, OpenDialogOptions, SaveDialogOptions } from 'electr
 import { isMainWindowSender } from '../mainWindowSender';
 import { dialog, ipcMain } from 'electron';
 import { IPC } from '../../../shared/constants';
-import { linkedCardId, messageLink, withoutMessageLinks } from '../../../shared/messageLink';
+import { linkedCardId, messageLink } from '../../../shared/messageLink';
 import type { BotProfile, BotRole, RemovedBot } from '../../../shared/bot';
 import { getBotStore } from '../../factory/botStore';
 import type { RoomCard } from '../../../shared/room';
@@ -306,7 +306,7 @@ export function searchConversations(raw: unknown, writer: RoomWriter | null, sco
         const key = `${owner.kind}:${owner.id}`;
         const prev = found.get(key);
         if (prev && prev.at >= hit.at) continue;
-        found.set(key, { ...owner, snippet: oneLine(withoutMessageLinks(hit.snippet), CONVERSATION_SNIPPET_MAX), workspaceId: ws, cardId: hit.cardId, at: hit.at });
+        found.set(key, { ...owner, snippet: oneLine(hit.snippet, CONVERSATION_SNIPPET_MAX), workspaceId: ws, cardId: hit.cardId, at: hit.at });
       }
       if (!r.hasMore) break;
       before = r.nextBefore;

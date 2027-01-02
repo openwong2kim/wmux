@@ -2239,6 +2239,10 @@ describe('room.search', () => {
     const outside = s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: 'bot-0000cafe' }, title: 'plum two', clean: false })!;
     const r = handleRoomSearch({ query: 'plum' }, asBot(a), s.deps) as { hits: Array<Record<string, unknown>> };
     expect(r.hits.map((h) => [h.link, 'title' in h])).toEqual([[`wmux:message/${outside.id}`, false], [`wmux:message/${mine.id}`, true]]);
+    // An address in an earlier answer is no word of it.
+    s.writer.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: 'See [2 Dec](wmux:message/c-9f9f)' });
+    for (const query of ['message', '9f9f']) expect((handleRoomSearch({ query }, asBot(a), s.deps) as { hits: unknown[] }).hits, query).toEqual([]);
+    expect(handleRoomSearch({ query: 'see' }, asBot(a), s.deps)).toMatchObject({ hits: [{ snippet: 'See 2 Dec' }] });
     const owner = handleRoomSearch({ workspaceId: 'ws1', query: 'plum' }, OPERATOR, s.deps) as { hits: Array<Record<string, unknown>> };
     expect(owner.hits.some((h) => 'link' in h)).toBe(false);
   });

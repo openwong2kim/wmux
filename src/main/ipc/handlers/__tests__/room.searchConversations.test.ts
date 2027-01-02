@@ -75,6 +75,12 @@ describe('ROOM_SEARCH_CONVERSATIONS', () => {
   it('a link to a message stands as its label in the snippet', () => {
     say(`dm:${BOT_A}`, 'the zebra of [2 Dec](wmux:message/c-1) again');
     expect(searchConversations({ query: 'zebra' }, writer, scope)).toMatchObject({ matches: [{ snippet: 'the zebra of 2 Dec again' }] });
+    // Also where the excerpt begins inside the link, and its address is not found.
+    say(`dm:${BOT_A}`, 'note', `${'a '.repeat(80)}[2 Dec](wmux:message/c-${'f'.repeat(50)}) and the okapi`);
+    const r = searchConversations({ query: 'okapi' }, writer, scope);
+    expect(r.ok && r.matches[0].snippet).toMatch(/2 Dec and the okapi$/);
+    expect(r.ok && r.matches[0].snippet).not.toMatch(/fff|[[\]()]/);
+    for (const query of ['wmux:message', 'fff']) expect(searchConversations({ query }, writer, scope), query).toEqual({ ok: true, matches: [] });
   });
 
   it('a chatty conversation does not hide an older match in another', () => {
