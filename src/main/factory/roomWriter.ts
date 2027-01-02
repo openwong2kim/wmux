@@ -644,7 +644,8 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
     ...(typeof c.changedSeq === 'number' && Number.isSafeInteger(c.changedSeq) && c.changedSeq > c.seq ? { changedSeq: c.changedSeq } : {}),
     ...(c.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
     ...(marks ? { marks } : {}),
-    ...(c.clean === true && actor.kind === 'bot' ? { clean: true as const } : {}),
+    ...(c.clean === true && actor.kind !== 'system' ? { clean: true as const } : {}),
+    ...(c.drafted === true && actor.kind === 'human' ? { drafted: true as const } : {}),
     ...(work ? { work } : {}),
     ...(routineRun ? { routineRun } : {}),
   };
@@ -725,8 +726,11 @@ export interface RoomCardInput {
   /** RoomCard.marks of the bot's words this card repeats, or null when they
    *  had none. Absent on a bot's card: its live conversation's. */
   marks?: CardMarks | null;
-  /** RoomCard.clean: the caller decided it. Only for the bot's own words. */
+  /** RoomCard.clean: the caller decided it. Only for a bot's own words, and
+   *  the owner's answer to a card. */
   clean?: boolean;
+  /** RoomCard.drafted. */
+  drafted?: boolean;
   /** RoomCard.routineRun as it was when the post began, or null when there
    *  was none. Absent on a bot's card: its running turn's. */
   routineRun?: CardRoutineRun | null;
@@ -800,12 +804,13 @@ export function isWorkThread(threadId: ThreadId): boolean {
   return WORK_THREAD_RE.test(threadId);
 }
 
-/** Whether a card is known to hold no outside text: the owner's own message, a
- *  bot's words stamped so, or a line of wmux's with nobody's words in it. */
-export function knownClean(c: Pick<RoomCard, 'kind' | 'actor' | 'notice' | 'clean' | 'origin' | 'marks'>): boolean {
-  if (isGuestSourcedCard(c)) return false;
-  if (c.actor.kind === 'human') return c.kind === 'human' && !c.marks;
-  return c.actor.kind === 'bot' ? c.clean === true : WORDLESS_NOTICES.has(c.notice?.code ?? '');
+/** Whether wmux holds a card to have no outside text: the owner's own message, a
+ *  card stamped so (RoomCard.clean), or a line of wmux's with nobody's words in
+ *  it. A card that carries a mark is never one, whatever its stamp says. */
+export function knownClean(c: Pick<RoomCard, 'kind' | 'actor' | 'notice' | 'body' | 'clean' | 'drafted' | 'origin' | 'marks'>): boolean {
+  if (isGuestSourcedCard(c) || c.drafted || c.marks?.tainted || c.marks?.signedIn || c.marks?.maybeSignedIn) return false;
+  if (c.actor.kind === 'system') return WORDLESS_NOTICES.has(c.notice?.code ?? '') && !(ENGINE_NOTICES.has(c.notice?.code ?? '') && c.body);
+  return c.clean === true || (c.actor.kind === 'human' && c.kind === 'human' && !c.marks);
 }
 
 function cardId(): string {
@@ -843,6 +848,8 @@ function cardInvolves(c: Pick<RoomCard, 'actor' | 'refs' | 'kind'>, botId: strin
 
 /** Main's notices that hold nobody's words: a bot's name, a number, a time. */
 const WORDLESS_NOTICES: ReadonlySet<string> = new Set(['bot.signedOut', 'bot.usageLimit', 'budget.exhausted', 'budget.held', 'workers.full', 'workers.off']);
+/** Those whose body is the engine's own error text. */
+const ENGINE_NOTICES: ReadonlySet<string> = new Set(['bot.signedOut', 'bot.usageLimit']);
 
 /** The work a card is of, by its thread: that thread's, or the handoff a card
  *  of main's tells of in General. Null: none. */
@@ -1088,7 +1095,8 @@ export class RoomWriter {
       ...(fromGuestTurn ? { origin: 'guest' as const } : {}),
       ...(input.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
       ...(marks ? { marks } : {}),
-      ...(input.clean === true && actor.kind === 'bot' ? { clean: true as const } : {}),
+      ...(input.clean === true && actor.kind !== 'system' ? { clean: true as const } : {}),
+      ...(input.drafted === true && actor.kind === 'human' ? { drafted: true as const } : {}),
       ...(work ? { work } : {}),
       ...(routineRun ? { routineRun } : {}),
       ...(extra?.replyTo ? { replyTo: extra.replyTo } : {}),

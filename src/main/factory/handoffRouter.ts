@@ -82,7 +82,7 @@ import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
 import { readFileRetryingSync, rollbackBakSync } from '../../daemon/util/atomicWrite/core';
 import { keepCopyOrMoveSync, moveAsideSync } from '../../daemon/util/atomicWrite/quarantine';
-import { answerWithoutQuestion, cardMarkNews, cardMarksOf, conversationClean, noteWordsShown, signedInStaysOut } from './conversationMarks';
+import { answerWithoutQuestion, cardMarkNews, cardMarksOf, conversationClean, conversationId, noteWordsShown, signedInStaysOut } from './conversationMarks';
 import { redactStoredSecretsDeep } from './secretRedaction';
 import { BOT_ID_RE, BOT_TAKES_NO_GUEST_WAKES, botEngineGatesTools, delegatesFromConversation, isBotRole, isCoordinatorBot, type BotBinding, type BotProfile } from '../../shared/bot';
 import { SHARED_SURFACE, type BotToolName } from '../../shared/botSurface';
@@ -1694,6 +1694,7 @@ export class HandoffRouter {
     // Read now too: the question may be stored after this wake has ended.
     const askingGuest = this.runningGuest(sender.botId) !== false;
     const marks = cardMarksOf(sender.botId);
+    const cleanFrom = conversationClean(sender.botId) ? conversationId(sender.botId) : null;
     const ask = async (): Promise<HandoffResult> => {
       const title = oneLine(params?.title, HANDOFF_STORE_LIMITS.TITLE_MAX);
       if (!title) return invalid('title is required');
@@ -1746,7 +1747,8 @@ export class HandoffRouter {
         guestSourced: askingGuest,
         ...(marks ? { marks } : {}),
         askedAt: asking?.askedAt ?? this.now(),
-        ...(conversationClean(sender.botId) ? { clean: true as const } : {}),
+        // When it asked and now, in one conversation.
+        ...(cleanFrom !== null && cleanFrom === conversationId(sender.botId) && conversationClean(sender.botId) ? { clean: true as const } : {}),
         createdAt: this.now(),
         updatedAt: this.now(),
       };

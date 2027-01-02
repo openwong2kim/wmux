@@ -105,6 +105,7 @@ import {
   writeFactCards,
   writeBotHookCard,
   isWorkThread,
+  knownClean,
   type HiddenThread,
   wakeOrdinals,
   emitHumanCorrection,
@@ -967,7 +968,8 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
   if (caller.kind !== 'bot') return { ok: true, workspaceId: ws, ...page } satisfies RoomSearchResult;
   const { botId } = caller.bot;
   // What a bot is not to have at all is not even named to it. Of the rest it
-  // gets the words that are known clean, others only when it asks for them.
+  // gets the words wmux holds to be clean (knownClean), others only when it
+  // asks for them.
   const hits = page.hits.filter((h) => !(signedInStaysOut(botId) && cardMarkNews(botId, h.marks) === 'signedIn'));
   const told = hits.filter((h) => p.outside === true || !h.outside);
   const brought = told.some((h) => h.outside);
@@ -1064,6 +1066,7 @@ export async function handleRoomResolve(raw: unknown, ctx: RpcContext | undefine
     // It repeats the card's title: as guest-sourced as that card.
     ...(isGuestSourcedCard(card) ? { origin: 'guest' as const } : {}),
     ...(card.marks ? { marks: card.marks } : {}),
+    clean: knownClean(card),
   });
   const correction = resolutionCorrection(closed, resolution);
   if (correction) emitHumanCorrection(deps.ports(), correction);

@@ -280,7 +280,16 @@ describe('handoff.send — addressee, attribution, delivery', () => {
         const ask = await h.router.askPerson(binding(lead), { title: `Which ${tainted}?`, body: '', threadId: `task:t-${tainted}` });
         expect(ask).toMatchObject({ ok: true });
       }
-      expect(h.rooms.read('ws1').cards.filter((c) => c.kind === 'question').map((c) => c.clean === true)).toEqual([true, false]);
+      const clean = () => h.rooms.read('ws1').cards.filter((c) => c.kind === 'question').map((c) => c.clean === true);
+      expect(clean()).toEqual([true, false]);
+      // Written down once another conversation has begun: that one's state is not its own.
+      for (const tainted of [true, false]) {
+        startConversation(lead.id, { tainted, signedIn: false }, { fresh: true });
+        const late = h.router.askPerson(binding(lead), { title: `Which late ${tainted}?`, body: '', threadId: `task:t-late-${tainted}` });
+        startConversation(lead.id, { tainted: false, signedIn: false }, { fresh: true });
+        expect(await late).toMatchObject({ ok: true });
+      }
+      expect(clean()).toEqual([true, false, false, false]);
     } finally {
       __resetConversationMarksForTesting();
     }

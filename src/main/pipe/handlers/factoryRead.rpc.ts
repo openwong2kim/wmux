@@ -701,6 +701,8 @@ export async function handlePlanPropose(raw: unknown, ctx: RpcContext | undefine
     state: 'open',
     // Where the turn that proposes it runs: who reads the plan follows.
     work,
+    // Refused above unless its conversation is.
+    clean: true,
     ...(clientPostId ? { clientPostId } : {}),
   });
   if (!r.ok) return refusal('invalid', r.message);

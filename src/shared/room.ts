@@ -293,10 +293,17 @@ export interface RoomCard {
    *  kept, which reads as unmarked. Never set by a room.post param and never
    *  shown to a bot (cardForBot) or a phone. */
   marks?: CardMarks;
-  /** Main-written, a bot's own words only: the conversation they come from is
-   *  known to have taken in nothing from outside (conversationClean). Absent:
-   *  it had, or nobody knows (every card from before this). */
+  /** Main-written, on a bot's own words: wmux held the conversation they come
+   *  from to be clean (conversationClean); on the owner's answer to a card: that
+   *  card was. Absent: it was not, or nobody knows (every card from before
+   *  this). It means what it means for a handoff: no turn of that conversation
+   *  was started by outside text, and nothing marked it since. It does not mean
+   *  that the bot read nothing: a PR or an issue read with its tools in a clean
+   *  turn marks no conversation (main/factory/wakeTaint.ts). */
   clean?: true;
+  /** Main-written, on the owner's message: it was sent from a suggestion, whose
+   *  words came from what a bot had read (main/factory/lookPending.ts). */
+  drafted?: true;
   /** Main-written, on a card in a work thread (`task:`, `handoff:`), and on
    *  one of a handoff in General: what its store had of that work then, which the store forgets before the card
    *  goes. Never shown to a bot (cardForBot). */
@@ -404,6 +411,7 @@ export function cardForBot(card: RoomCard): RoomCard {
   const out = { ...card };
   delete out.marks;
   delete out.clean;
+  delete out.drafted;
   delete out.work;
   delete out.sources;
   delete out.routineRun;
@@ -557,7 +565,8 @@ export interface RoomSearchHit {
   snippet: string;
   /** RoomCard.marks; taken off before a bot gets the hit. */
   marks?: CardMarks;
-  /** To a bot: not known to hold no outside text (roomWriter.ts knownClean). */
+  /** To a bot: wmux does not hold it to be without outside text (roomWriter.ts
+   *  knownClean). */
   outside?: true;
 }
 

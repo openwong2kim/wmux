@@ -516,6 +516,9 @@ describe('plan.propose', () => {
     expect(card.threadId).toMatch(/^plan:p-/);
     expect(card.body).toContain('1. **Fix the flaky test** — workspace `ws-b`, size S.');
     expect(card.body).toContain('Two items.');
+    // Only a clean conversation proposes one, and its card says so to main alone.
+    expect(d.rooms()!.find('ws-hq', (c) => c.kind === 'plan')?.clean).toBe(true);
+    expect(card).not.toHaveProperty('clean');
     // Same wake key: the same card, not a second one.
     expect(await handlePlanPropose({ title: 'Plan for Monday', items: [ITEM] }, ctxOf(MOA), d)).toMatchObject({ duplicate: true });
   });

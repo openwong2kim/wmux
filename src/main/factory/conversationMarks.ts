@@ -482,8 +482,8 @@ export function conversationTainted(botId: string): boolean {
   return heldForWake.has(botId) || marks.get(botId)?.tainted !== false;
 }
 
-/** Whether the bot's live conversation is known to have taken in nothing from
- *  outside: what it writes now is its own and the owner's (RoomCard.clean). */
+/** Whether wmux holds the bot's live conversation to be clean, by the same rule
+ *  as for what it saves and sends (RoomCard.clean says what that means). */
 export function conversationClean(botId: string): boolean {
   return savesHeldBy(botId) === null;
 }

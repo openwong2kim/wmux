@@ -1885,6 +1885,45 @@ describe('room.search', () => {
     }
   });
 
+  it('a card that carries a mark, a suggestion\'s words or the engine\'s is outside whatever else it says; the owner\'s answer is as what it answers', async () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const clean = { tainted: false, signedIn: false };
+    const main = (title: string, code: string, body?: string) => s.writer.append({ workspaceId: 'ws1', kind: 'fact', actor: { kind: 'system' }, title, notice: { code }, ...(body ? { body } : {}) });
+    const outside = () => Object.fromEntries((handleRoomSearch({ query: 'plum', limit: 50 }, asBot(a), s.deps) as { hits: Array<{ cardId: string; outside?: true; title?: string }> }).hits
+      .map((h) => { expect(h.title === undefined, h.cardId).toBe(h.outside === true); return [s.writer.get('ws1', h.cardId)!.title, h.outside === true]; }));
+    try {
+      for (const mark of ['tainted', 'signedIn', 'maybeSignedIn'] as const) s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: 'bot-0000beef' }, title: `plum ${mark}`, clean: true, marks: { botId: 'bot-0000beef', conversation: 'x', [mark]: true } });
+      main('plum limit', 'bot.usageLimit');
+      main('plum limit, as the engine says', 'bot.usageLimit', 'words nobody checked');
+      main('plum signed out, as the engine says', 'bot.signedOut', 'words nobody checked');
+      // The owner presses Start on a suggestion drafted from an issue, and sends it.
+      setPendingSuggestion(a.id, 'sg-1', 'plum as the issue asks, in many words');
+      expect(await handleRoomPost({ workspaceId: 'ws1', kind: 'human', title: 'plum as the issue asks, in many words', threadId: `dm:${a.id}` }, OPERATOR, s.deps)).toMatchObject({ ok: true });
+      __resetLookPendingForTesting();
+      expect(await handleRoomPost({ workspaceId: 'ws1', kind: 'human', title: 'plum of my own', threadId: `dm:${a.id}` }, OPERATOR, s.deps)).toMatchObject({ ok: true });
+      for (const tainted of [false, true]) {
+        startConversation(a.id, { ...clean, tainted }, { fresh: true });
+        const plan = await handleRoomPost({ kind: 'proposal', title: `plum plan ${tainted}`, threadId: `dm:${a.id}` }, asBot(a), s.deps) as { card: RoomCard };
+        expect(await handleRoomResolve({ workspaceId: 'ws1', cardId: plan.card.id, resolution: 'Do the API first' }, OPERATOR, s.deps)).toMatchObject({ ok: true });
+      }
+      startConversation(a.id, clean, { fresh: true });
+      expect(outside()).toEqual({
+        'plum tainted': true, 'plum signedIn': true, 'plum maybeSignedIn': true,
+        'plum limit': false, 'plum limit, as the engine says': true, 'plum signed out, as the engine says': true,
+        'plum as the issue asks, in many words': true, 'plum of my own': false,
+        'plum plan false': false, 'Resolved: plum plan false': false, 'plum plan true': true, 'Resolved: plum plan true': true,
+      });
+      // All of it is on disk.
+      s.writer.unload();
+      expect(outside()['plum as the issue asks, in many words']).toBe(true);
+      expect(JSON.stringify(handleRoomRead({ threadId: `dm:${a.id}` }, asBot(a), s.deps))).not.toMatch(/"clean"|"drafted"/);
+    } finally {
+      __resetLookPendingForTesting();
+      __resetConversationMarksForTesting();
+    }
+  });
+
   it('a card written in a guest\'s turn, or after a conversation took something in, is not stamped clean', async () => {
     const a = bot('ws1', 'lead');
     const s = setup([a]);
