@@ -1478,7 +1478,7 @@ export class RoomWriter {
       const gone = this.opts.chatGone?.(workspaceId, threadId);
       return gone && (gone.sure || unsure) ? gone.until : null;
     } catch {
-      return unsure && threadId !== GENERAL_THREAD ? Infinity : null;
+      return unsure ? Infinity : null;
     }
   }
 

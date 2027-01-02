@@ -169,12 +169,26 @@ describe('who reads what in a room', () => {
     expect(threadTail(getRoomWriter(), 'ws1', 'general', 8, { dmReader: outsider.id })?.cards.map((c) => c.title)).toEqual(['plum after']);
   });
 
-  it('9: while the group chats cannot be read, every General is as a group chat to all', () => {
+  it('9: while the group chats cannot be read, no bot reads General, its own cards and those naming it neither', async () => {
+    const g = generalGroup();
     write('general', 'plum');
-    fs.mkdirSync(path.join(dir, 'factory'), { recursive: true });
+    write('general', 'plum mine', outsider);
+    write('general', 'plum to you', member, { refs: { botIds: [outsider.id] } });
+    write('general', 'Bot 1 has no workers', 'main', { notice: { code: 'workers.off', args: { bot: 'Bot 1' } }, refs: { botId: member.id } });
+    now = 2_000;
+    groups.remove(g.id);
+    await groups.flush();
+    const whole = fs.readFileSync(groupsFilePath(dir), 'utf8');
     fs.writeFileSync(groupsFilePath(dir), 'not json');
     groups.load();
-    for (const b of [member, outsider, hq]) expect(reads(b, 'general')).toEqual([]);
+    now = 3_000;
+    write('general', 'plum since', outsider);
+    turn.set(outsider.id, 'general');
+    for (const b of [member, outsider, hq]) expect(reads(b, 'general'), b.name).toEqual([]);
+    // Once it can be read again, what was said after the deletion is there.
+    fs.writeFileSync(groupsFilePath(dir), whole);
+    groups.load();
+    for (const b of [member, outsider, hq]) expect(reads(b, 'general'), b.name).toEqual(['plum since']);
   });
 
   it('9: with an entry of the file unreadable, the General it may have been is closed the same', async () => {
