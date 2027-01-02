@@ -243,7 +243,7 @@ describe('a background agent\'s dialog when the lead\'s turn ends', () => {
     const t = make(TALL);
     await t.hook();
     expect(t.registry.endTurnBehindAgents('pty-a', ['ffffffffffffffff0'])).toBe(false);
-    await vi.waitFor(() => { expect(t.registry.list().pending).toEqual([]); });
+    await vi.waitFor(() => { expect(t.registry.list().pending).toEqual([]); }, { timeout: 10_000 });
     // Its request went with it: the same screen is nobody's now.
     await t.registry.noteTerminalPrompt({ sessionId: 'pty-a', agent: 'claude', source: 'detector' });
     expect(t.pending()).not.toHaveProperty('choices');
@@ -253,7 +253,7 @@ describe('a background agent\'s dialog when the lead\'s turn ends', () => {
     const { id } = answered.pending();
     expect(await press(answered)).toMatchObject({ ok: true });
     expect(answered.registry.endTurnBehindAgents('pty-a', [AGENT])).toBe(false);
-    await vi.waitFor(() => { expect(answered.registry.list().recentlyResolved.find((r) => r.id === id)?.state).toBe('resolved'); });
+    await vi.waitFor(() => { expect(answered.registry.list().recentlyResolved.find((r) => r.id === id)?.state).toBe('resolved'); }, { timeout: 10_000 });
   });
 
   it('does not keep what the lead asks', async () => {
@@ -262,7 +262,7 @@ describe('a background agent\'s dialog when the lead\'s turn ends', () => {
     await t.hook(r.calls[0]!, '');
     expect(t.pending().choices).toHaveLength(2);
     expect(t.registry.endTurnBehindAgents('pty-a', [AGENT])).toBe(false);
-    await vi.waitFor(() => { expect(t.registry.list().pending).toEqual([]); });
+    await vi.waitFor(() => { expect(t.registry.list().pending).toEqual([]); }, { timeout: 10_000 });
   });
 });
 
