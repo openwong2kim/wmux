@@ -238,7 +238,55 @@ describe('the Commands IPC', () => {
   const full = () => vi.mocked(atomicWriteJSON).mockRejectedValueOnce(new Error('ENOSPC: no space left'));
   const NOT_HELD = { ok: false, error: 'It could not be saved, so it does not hold: ENOSPC: no space left' };
 
-  it('what gives a bot more is taken back when its save fails, and the owner is told', async () => {
+  /** The next write fails, and `during` runs while it is on its way. */
+  const fullAfter = (during: () => void) => vi.mocked(atomicWriteJSON).mockImplementationOnce(async () => {
+    during();
+    throw new Error('ENOSPC: no space left');
+  });
+
+  it('what gives a bot more holds once it is saved, what gives it less at once', async () => {
+    await rules.setRules(BOT, [{ argv: ['make'] }]);
+    await rules.setCommandsEnabled(BOT, false);
+    const on = rules.setCommandsEnabled(BOT, true);
+    const added = rules.setRules(BOT, (now) => [...now, { argv: ['deploy'] }]);
+    expect([rules.commandsEnabled(BOT), rules.rulesFor(BOT)]).toEqual([false, [{ argv: ['make'] }]]);
+    await Promise.all([on, added]);
+    expect([rules.commandsEnabled(BOT), rules.rulesFor(BOT)]).toEqual([true, [{ argv: ['make'] }, { argv: ['deploy'] }]]);
+    const off = rules.setCommandsEnabled(BOT, false);
+    const gone = rules.setRules(BOT, (now) => now.filter((r) => r.argv[0] !== 'make'));
+    expect([rules.commandsEnabled(BOT), rules.rulesFor(BOT)]).toEqual([false, [{ argv: ['deploy'] }]]);
+    await Promise.all([off, gone]);
+    // Switched off while it is being switched on: off, here and after a restart.
+    const again = rules.setCommandsEnabled(BOT, true);
+    await Promise.all([again, rules.setCommandsEnabled(BOT, false)]);
+    const restarted = new BotCommandRulesStore(botCommandRulesPath(dir));
+    expect([rules.commandsEnabled(BOT), restarted.commandsEnabled(BOT), restarted.rulesFor(BOT)]).toEqual([false, false, [{ argv: ['deploy'] }]]);
+  });
+
+  it('a change made while another save fails keeps its own outcome', async () => {
+    const h = handlers();
+    await rules.setRules(BOT, [{ argv: ['make'] }, { argv: ['lint'] }]);
+    await rules.setCommandsEnabled(BOT, false);
+    // Switched on while another bot's save fails: on, as the owner is told.
+    let later: Promise<unknown> = Promise.resolve();
+    fullAfter(() => { later = h.setEnabled(OWNER, { botId: BOT, enabled: true }); });
+    await expect(rules.setRules('bot-0000000b', [{ argv: ['x'] }])).rejects.toThrow('does not hold');
+    expect(await later).toEqual({ ok: true });
+    expect(rules.commandsEnabled(BOT)).toBe(true);
+    // A rule whose save fails is not carried along by the next one.
+    fullAfter(() => { later = rules.setRules(BOT, (now) => [...now, { argv: ['test'] }]); });
+    await expect(rules.setRules(BOT, (now) => [...now, { argv: ['deploy'] }])).rejects.toThrow('does not hold');
+    await later;
+    const want = [{ argv: ['make'] }, { argv: ['lint'] }, { argv: ['test'] }];
+    expect([rules.rulesFor(BOT), new BotCommandRulesStore(botCommandRulesPath(dir)).rulesFor(BOT)]).toEqual([want, want]);
+    // Taken away meanwhile, and that save fails too: the owner reads that it is gone.
+    fullAfter(() => { full(); later = h.removeRule(OWNER, { botId: BOT, index: 0, text: 'make' }); });
+    await expect(rules.setRules(BOT, (now) => [...now, { argv: ['deploy'] }])).rejects.toThrow('does not hold');
+    expect(await later).toMatchObject({ ok: false, error: expect.stringContaining('The rule no longer holds') });
+    expect(rules.rulesFor(BOT)).toEqual([{ argv: ['lint'] }, { argv: ['test'] }]);
+  });
+
+  it('what gives a bot more is not in force when its save fails, and the owner is told', async () => {
     const h = handlers();
     await rules.setRules(BOT, [{ argv: ['make'] }]);
     await rules.setCommandsEnabled(BOT, false);
@@ -250,7 +298,8 @@ describe('the Commands IPC', () => {
     full();
     await expect(rules.setRules(BOT, [{ argv: ['make'] }, { argv: ['deploy'] }])).rejects.toThrow('does not hold');
     expect(rules.rulesFor(BOT)).toEqual([{ argv: ['make'] }]);
-    // Two changes in one write that fails.
+    // Two changes at once, both saves fail.
+    full();
     full();
     const two = await Promise.allSettled([rules.setRules(BOT, [{ argv: ['make'] }, { argv: ['one'] }]), rules.setRules(BOT, [{ argv: ['make'] }, { argv: ['two'] }])]);
     expect(two.map((r) => r.status)).toEqual(['rejected', 'rejected']);
