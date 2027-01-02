@@ -13,6 +13,7 @@ import type { RoomCard, ThreadId } from '../../../../shared/room';
 import type { RpcContext } from '../../../../shared/rpc';
 import type { TaskLedger } from '../../../../daemon/ledger/TaskLedger';
 import { setTaskLedgerForTests } from '../../../deck/taskLedgerHost';
+import { setBotWorkflowStore, type BotWorkflowStore } from '../../../factory/botWorkflow';
 import { threadTail } from '../../../factory/factoryWiring';
 import { GroupStore, groupsFilePath } from '../../../factory/groupStore';
 import { setHandoffRouter, type HandoffRouter } from '../../../factory/handoffRouter';
@@ -40,6 +41,10 @@ let ports: Partial<FactoryRoomPorts>;
 let turn: Map<string, ThreadId>;
 /** The tasks a bot's running turn is about. */
 let about: Map<string, string[]>;
+/** The handoff it delivers. */
+let hop: Map<string, string>;
+/** Handoffs on record that have their result. */
+const closedHops = new Set<string>();
 let records: { tasks: Map<string, unknown>; handoffs: Map<string, unknown> };
 let mod: ReturnType<typeof createRoomModule>;
 
@@ -48,6 +53,8 @@ beforeEach(() => {
   now = 1_000;
   turn = new Map();
   about = new Map();
+  hop = new Map();
+  closedHops.clear();
   records = { tasks: new Map(), handoffs: new Map() };
   groups = new GroupStore(groupsFilePath(dir), { now: () => now, bots: () => all.map((b) => ({ id: b.id, workspaceId: b.workspaceId, createdAt: b.createdAt })), log: () => undefined });
   groups.load();
@@ -55,11 +62,11 @@ beforeEach(() => {
     groups,
     bots: { listEnabled: () => all, get: (id) => all.find((b) => b.id === id) ?? null },
     currentWakeThread: (id) => turn.get(id) ?? null,
-    currentWake: (id) => (about.has(id) ? { wakeId: 'w-1', attempt: 1, taskIds: about.get(id) } : null),
+    currentWake: (id) => (about.has(id) || hop.has(id) ? { wakeId: 'w-1', attempt: 1, taskIds: about.get(id), handoffId: hop.get(id) } : null),
   };
   setFactoryRoomPorts(() => ports);
   setTaskLedgerForTests({ get: (id: string) => records.tasks.get(id) ?? null, list: () => [...records.tasks.values()] } as unknown as TaskLedger);
-  setHandoffRouter({ get: (id: string) => records.handoffs.get(id) ?? null, workOpen: (t: string) => records.handoffs.has(t.slice('handoff:'.length)) } as unknown as HandoffRouter);
+  setHandoffRouter({ get: (id: string) => records.handoffs.get(id) ?? null, workOpen: (t: string) => { const id = t.slice('handoff:'.length); return records.handoffs.has(id) && !closedHops.has(id); } } as unknown as HandoffRouter);
   mod = createRoomModule({ wmuxDir: () => dir, getMainWindow: () => null }, () => ports);
   mod.start?.();
 });
@@ -67,6 +74,7 @@ beforeEach(() => {
 afterEach(async () => {
   void mod.dispose?.();
   setHandoffRouter(null);
+  setBotWorkflowStore(null);
   setTaskLedgerForTests(null);
   setFactoryRoomPorts(() => ({}));
   await groups.flush().catch(() => undefined);
@@ -342,14 +350,67 @@ describe('who reads what in a room', () => {
     expect(ofOthersThreads(member.id)(fact('human.message'))).toBe(false);
     groups.remove(g.id);
     expect(ofOthersThreads(member.id)(fact('human.message'))).toBe(true);
-    // What is told it of its work does.
-    expect(ofOthersThreads(member.id)(fact('handoff.received'))).toBe(false);
+    // What another bot said to it there neither; how its task stands does.
+    expect(['handoff.received', 'task.done'].map((k) => ofOthersThreads(member.id)(fact(k)))).toEqual([true, false]);
     // In General by when it was said.
     const general = generalGroup();
     now = 2_000;
     groups.remove(general.id);
     const said = [1_500, 2_500].map((at) => fact('human.message', { at, payload: { text: 'plum' } }));
     expect(said.map(ofOthersThreads(member.id))).toEqual([true, false]);
+    // In work from there, until that is closed.
+    handoff('h-1', part, member, g.threadId);
+    write('handoff:h-1', 'plum', member);
+    const told = ['human.message', 'handoff.received'].map((k) => fact(k, { at: 2_500, ref: { botId: member.id, handoffId: 'h-1' }, payload: { threadId: 'handoff:h-1', text: 'plum' } }));
+    expect(told.map(ofOthersThreads(member.id))).toEqual([false, false]);
+    records.handoffs.clear();
+    expect(told.map(ofOthersThreads(member.id))).toEqual([true, true]);
+    // While the list cannot be read, nobody can tell.
+    fs.mkdirSync(path.join(dir, 'factory'), { recursive: true });
+    fs.writeFileSync(groupsFilePath(dir), 'not json');
+    groups.load();
+    expect([said[1], fact('human.message')].map(ofOthersThreads(member.id))).toEqual([true, true]);
+  });
+
+  it('13: the turn a result starts reads the work it is of; a step of a workflow that still runs is open', () => {
+    const g = group();
+    handoff('h-1', member, part, g.threadId);
+    handoff('h-2', part, member, undefined, { opensThread: undefined, threadId: 'handoff:h-1', kind: 'result', replyTo: 'h-1' });
+    task('t-1', part, 'handoff:h-1');
+    write('handoff:h-1', 'plum asked', member);
+    write('task:t-1', 'plum done', part);
+    const row = records.tasks.get('t-1') as { status?: string; dispatch: { workflow?: object } };
+    row.status = 'completed';
+    groups.remove(g.id);
+    closedHops.add('h-1').add('h-2');
+    for (const t of ['handoff:h-1', 'task:t-1'] as ThreadId[]) expect(reads(member, t), t).toBe(WORK_REASON);
+    hop.set(member.id, 'h-2');
+    expect([reads(member, 'handoff:h-1'), reads(member, 'task:t-1')]).toEqual([['plum asked'], ['plum done']]);
+    hop.clear();
+    expect(reads(part, 'task:t-1')).toBe(WORK_REASON);
+    row.dispatch.workflow = { id: 'wf-1', step: 0 };
+    let state = 'active';
+    setBotWorkflowStore({ get: (id: string, botId: string) => (id === 'wf-1' && botId === part.id ? { state } : null) } as unknown as BotWorkflowStore);
+    expect(reads(part, 'task:t-1')).toEqual(['plum done']);
+    state = 'completed';
+    expect(reads(part, 'task:t-1')).toBe(WORK_REASON);
+  });
+
+  it('9 and 15: a handoff from a deleted chat is not read in a General nobody can tell of, also while it goes on', () => {
+    const g = group();
+    const near = bot(7, 'ws2');
+    all.push(near);
+    try {
+      handoff('h-1', member, abroad, undefined, { opensThread: undefined, threadId: 'general', openedIn: g.threadId });
+      write('general', 'plum handed on', 'main', { refs: { handoffId: 'h-1', botId: abroad.id } }, 'ws2');
+      groups.remove(g.id);
+      expect([reads(abroad, 'general', 'ws2'), reads(near, 'general', 'ws2')]).toEqual([['plum handed on'], []]);
+      const live = ports.groups!;
+      ports.groups = { byThread: () => null, roomGroupUntil: () => Infinity, chatGone: (ws, t) => (t === 'general' ? { until: Infinity, sure: false } : live.chatGone!(ws, t)) };
+      expect(reads(abroad, 'general', 'ws2')).toEqual([]);
+    } finally {
+      all.pop();
+    }
   });
 
   it('4: while the list of group chats cannot be read, a group chat\'s thread is as deleted, and its work is its bots\' as before', () => {

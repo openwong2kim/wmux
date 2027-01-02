@@ -54,7 +54,7 @@ import type { MoaWakeAttachment, MoaWakePayload, MoaWakeRefusalCode, MoaWakeResu
 import { photoPlaceholderTitle, type RoomAttachment } from '../../shared/roomAttachments';
 import type { BotGroup } from '../../shared/botGroup';
 import type { RoomCard, ThreadId } from '../../shared/room';
-import { wakeAskedAt, type WakeItem } from '../../shared/wake';
+import { wakeAskedAt, type WakeItem, type WakeReason } from '../../shared/wake';
 import type { FactorySettings } from '../../shared/factorySettings';
 import { GENERAL_THREAD, ROOM_LIMITS, dmThreadBot, dmThreadId, inAnotherBotsDm, isGuestSourcedCard, parseThreadId, taskThreadOf } from '../../shared/room';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle } from './factoryHost';
@@ -448,6 +448,15 @@ export function taskWakeHandoff(reason: WakeItem['reason'], row: (taskId: string
   return found;
 }
 
+/** RunningWake.taskIds: those its facts' ids name, and those a fact of the log
+ *  names (a worker's report on a task that had ended). */
+function wakeTasks(r: WakeReason, named: ReadonlySet<string>): { taskIds?: string[] } {
+  if (r.kind !== 'facts') return {};
+  const told = resolveFactsFrom(getFactLog(), r.factIds.filter((id) => taskIdOfFactId(id) === null)).flatMap((f) => (f.ref?.taskId ? [f.ref.taskId] : []));
+  const taskIds = [...new Set([...named, ...told])];
+  return taskIds.length > 0 ? { taskIds } : {};
+}
+
 /** The running wake of a bot, as the rooms and handoffs read it: its id, its
  *  attempt (1-based, the same for the whole turn), the handoff it carries (a
  *  handoff or a mention, or the one its tasks were started for) and an owner
@@ -472,7 +481,7 @@ export function runningWakeOf(botId: string): RunningWake | null {
     reasonKind: r.kind,
     askedAt: wakeAskedAt(item),
     ...(taskIds.size === 1 ? { taskId: [...taskIds][0] } : {}),
-    ...(taskIds.size > 0 ? { taskIds: [...taskIds] } : {}),
+    ...wakeTasks(r, taskIds),
     ...(ownerCardId ? { ownerCardId } : {}),
     ...(r.kind === 'human' && r.fresh ? { sentAgainAt: item.enqueuedAt } : {}),
     ...(since !== undefined && message ? { readBack: { wakeId: message.wakeId, threadId: message.threadId, since } } : {}),

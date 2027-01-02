@@ -864,8 +864,8 @@ export interface RoomWriterOptions {
   /** Whether a piece of work, or a task started in its thread, still goes on.
    *  Missing: no. */
   workOpen?: (threadId: ThreadId) => boolean;
-  /** The work the bot's running turn is about: its handoff, the tasks it was
-   *  woken for. Missing: none. */
+  /** The work the bot's running turn is about: the thread it runs in, its
+   *  handoff and the one that answers, the tasks it was woken for. Missing: none. */
   turnWork?: (botId: string) => ThreadId[];
   /** Tests: smaller ROOM_STORE_LIMITS. */
   limits?: { maxCards?: number; compactSlack?: number };
@@ -1442,9 +1442,18 @@ export class RoomWriter {
     return WORK_THREAD_RE.test(threadId) && !this.workReader(workspaceId, botId).owns(threadId);
   }
 
-  /** Whether that was said in a group chat the owner deleted since. */
-  saidInDeletedChat(workspaceId: string, threadId: ThreadId, at: number): boolean {
-    return at <= (this.chatGoneUntil(workspaceId, threadId) ?? -Infinity);
+  /** Whether what was said in a thread then, of a handoff where one is named, is
+   *  kept from a bot because the owner deleted the group chat it was said in or
+   *  its work came from, as the card of it would be (hiddenFrom). */
+  deletedReader(workspaceId: string, botId: string, turnThread?: ThreadId | null): (threadId: ThreadId, at: number, handoffId?: string) => boolean {
+    const { hidden, gone } = this.threadReaders(workspaceId, botId, turnThread);
+    return (t, at, handoffId) => {
+      const chat = this.chatGone(workspaceId, t);
+      const inIt = chat !== null && at <= chat.until;
+      if (inIt && !chat.sure) return true;
+      const work = WORK_THREAD_RE.test(t) ? t : handoffId ? `handoff:${handoffId}` as ThreadId : null;
+      return work && gone(work) ? hidden(work) !== null : inIt;
+    };
   }
 
   /** `gone`: whether the work was started from a group chat the owner deleted. */
@@ -1470,15 +1479,13 @@ export class RoomWriter {
   }
 
   /** Until when what was said in this thread stood in a group chat the owner
-   *  deleted since; null: in none. `unsure`: also in a group chat there is no
-   *  record of now. */
-  private chatGoneUntil(workspaceId: string, threadId: ThreadId, unsure = false): number | null {
+   *  deleted since, or null; not `sure`: may have, which nobody can tell. */
+  private chatGone(workspaceId: string, threadId: ThreadId): { until: number; sure: boolean } | null {
     if (threadId !== GENERAL_THREAD && !groupThreadGroup(threadId)) return null;
     try {
-      const gone = this.opts.chatGone?.(workspaceId, threadId);
-      return gone && (gone.sure || unsure) ? gone.until : null;
+      return this.opts.chatGone?.(workspaceId, threadId) ?? null;
     } catch {
-      return unsure ? Infinity : null;
+      return { until: Infinity, sure: false };
     }
   }
 
@@ -1643,7 +1650,10 @@ export class RoomWriter {
       return [...(origins.get(t)?.values() ?? (last ? [last] : []))];
     };
     // Asked for in a chat deleted since; at a time nobody noted: as its first card.
-    const fromGone = (t: ThreadId, o: Origin): boolean => (o.at ?? firstAt.get(t) ?? Infinity) <= (this.chatGoneUntil(o.ws ?? workspaceId, o.from) ?? -Infinity);
+    const fromGone = (t: ThreadId, o: Origin): boolean => {
+      const chat = this.chatGone(o.ws ?? workspaceId, o.from);
+      return chat?.sure === true && (groupThreadGroup(o.from) !== null || (o.at ?? firstAt.get(t) ?? Infinity) <= chat.until);
+    };
     const gone = (t: ThreadId, seen: readonly ThreadId[] = []): boolean => startedIn(t).some((o) => (WORK_THREAD_RE.test(o.from)
       ? o.from !== t && !seen.includes(o.from) && gone(o.from, [...seen, t])
       : fromGone(t, o)));
@@ -1714,17 +1724,20 @@ export class RoomWriter {
       if (is === undefined) goneIn.set(t, is = gone(t));
       return is;
     };
-    const chats = new Map<ThreadId, number>();
-    const chatUntil = (t: ThreadId): number => {
-      let until = chats.get(t);
-      if (until === undefined) chats.set(t, until = this.chatGoneUntil(workspaceId, t, true) ?? -Infinity);
-      return until;
+    const chats = new Map<ThreadId, ReturnType<RoomWriter['chatGone']>>();
+    const chatOf = (t: ThreadId): ReturnType<RoomWriter['chatGone']> => {
+      let chat = chats.get(t);
+      if (chat === undefined) chats.set(t, chat = this.chatGone(workspaceId, t));
+      return chat;
     };
     const deleted = (c: RoomCard): boolean => {
       if (WORK_THREAD_RE.test(c.threadId)) return hidden(c.threadId) !== null && isGone(c.threadId);
+      const chat = chatOf(c.threadId);
+      const inIt = chat !== null && c.at <= chat.until;
+      if (inIt && !chat.sure) return true;
       const hop = c.work?.from ? workIdOf(c) : null;
       if (hop && isGone(hop)) return hidden(hop) !== null;
-      if (c.at > chatUntil(c.threadId)) return false;
+      if (!inIt) return false;
       // What main tells there of work that goes on is of that work.
       const told = workIdOf(c) ?? (c.actor.kind === 'system' && c.refs?.taskId ? `task:${c.refs.taskId}` as ThreadId : null);
       return !told || !isGone(told) || hidden(told) !== null;
@@ -2387,16 +2400,23 @@ const HANDOFF_CARD_FACTS: ReadonlySet<string> = new Set(['handoff.received', 'ha
  *  would be (RoomWriter), and do not name the bot itself. For every way a
  *  fact's words reach a bot: fact.poll, a wake's prompt, the gardener's.
  *  `turn`: where its turn runs; the work it runs in it reads. */
-export function ofOthersThreads(botId: string, writer: (Pick<RoomWriter, 'threadReader' | 'readsGeneral'> & Partial<Pick<RoomWriter, 'saidInDeletedChat'>>) | null = getRoomWriter(), turn?: { workspaceId: string; threadId?: ThreadId | null }): (f: Fact) => boolean {
+export function ofOthersThreads(botId: string, writer: (Pick<RoomWriter, 'threadReader' | 'readsGeneral'> & Partial<Pick<RoomWriter, 'deletedReader'>>) | null = getRoomWriter(), turn?: { workspaceId: string; threadId?: ThreadId | null }): (f: Fact) => boolean {
   const rooms = new Map<string, ReturnType<RoomWriter['threadReader']>>();
+  const chats = new Map<string, ReturnType<RoomWriter['deletedReader']>>();
   return (f) => {
     if (inAnotherBotsDm(f.payload?.threadId, botId)) return true;
     if (!f.workspaceId || !writer) return false;
     const thread = factThreadId(f);
-    // What the owner said in a group chat they deleted since, to this bot too.
-    if (f.kind.startsWith('human.') && writer.saidInDeletedChat?.(f.workspaceId, thread, f.at)) return true;
+    const turnThread = turn?.workspaceId === f.workspaceId ? turn.threadId : null;
+    // What was said in a group chat the owner deleted since, or in work from it,
+    // also to this bot.
+    if (/^(?:handoff|human)\./.test(f.kind) && writer.deletedReader) {
+      const deleted = chats.get(f.workspaceId) ?? writer.deletedReader(f.workspaceId, botId, turnThread);
+      chats.set(f.workspaceId, deleted);
+      if (deleted(thread, f.at, f.ref?.handoffId)) return true;
+    }
     if (f.ref?.botId === botId) return false;
-    const hidden = rooms.get(f.workspaceId) ?? writer.threadReader(f.workspaceId, botId, turn?.workspaceId === f.workspaceId ? turn.threadId : null);
+    const hidden = rooms.get(f.workspaceId) ?? writer.threadReader(f.workspaceId, botId, turnThread);
     rooms.set(f.workspaceId, hidden);
     // In General only these repeat what somebody said.
     if (thread === GENERAL_THREAD) {

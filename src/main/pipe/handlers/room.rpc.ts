@@ -84,6 +84,7 @@ import { botCwd, setBotRuntimePorts } from '../../factory/BotRuntime';
 import { botResearchRoot } from '../../factory/botFolderPath';
 import { getBotFileRecords } from '../../factory/botFileRecords';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryModuleHandle, type FactoryRouter } from '../../factory/factoryHost';
+import { getBotWorkflowStore } from '../../factory/botWorkflow';
 import { getHandoffRouter } from '../../factory/handoffRouter';
 import { redactStoredSecrets } from '../../factory/secretRedaction';
 import { HUMAN_RETRY_WINDOW_MS } from '../../factory/wakeQueue';
@@ -1168,11 +1169,29 @@ export function registerRoomHandlers(router: Pick<FactoryRouter, 'register'>, de
 }
 
 /** Whether the thread is of a task, or one was started in it or on its handoff,
- *  that is on record and neither completed nor cancelled: a failed one may be
- *  taken up again. */
+ *  that is on record and neither completed nor cancelled (a failed one may be
+ *  taken up again), or a step of a workflow that still runs. */
 function tasksOpenIn(threadId: ThreadId): boolean {
-  return getTaskLedger().list().some((r) => r.status !== 'completed' && r.status !== 'cancelled'
-    && (`task:${r.id}` === threadId || taskOriginThread(r.dispatch?.threadId) === threadId || (!!r.dispatch?.handoffId && `handoff:${r.dispatch.handoffId}` === threadId)));
+  const open = (r: LedgerEntry): boolean => {
+    if (r.status !== 'completed' && r.status !== 'cancelled') return true;
+    const { workflow, origin } = r.dispatch ?? {};
+    return !!workflow && origin?.kind === 'bot' && !!origin.botId && getBotWorkflowStore()?.get(workflow.id, origin.botId, r.ownerWorkspaceId)?.state === 'active';
+  };
+  return getTaskLedger().list().some((r) => (`task:${r.id}` === threadId || taskOriginThread(r.dispatch?.threadId) === threadId
+    || (!!r.dispatch?.handoffId && `handoff:${r.dispatch.handoffId}` === threadId)) && open(r));
+}
+
+/** The work the bot's running turn is about: the thread it runs in, the tasks
+ *  it was woken for, its handoff, and what that one answers. */
+function turnWorkOf(ports: Partial<FactoryRoomPorts>, botId: string): ThreadId[] {
+  const wake = runningWake(ports, botId);
+  const answers = wake?.handoffId ? getHandoffRouter()?.get(wake.handoffId)?.replyTo : undefined;
+  const thread = runningWakeThread(ports, botId);
+  return [
+    ...(thread && isWorkThread(thread) ? [thread] : []),
+    ...(wake?.taskIds ?? []).map((id): ThreadId => `task:${id}`),
+    ...[wake?.handoffId, answers].flatMap((id): ThreadId[] => (id ? [`handoff:${id}`] : [])),
+  ];
 }
 
 // ── Module ─────────────────────────────────────────────────────────────────
@@ -1192,10 +1211,7 @@ export function createRoomModule(
         workOf: (threadId) => workRecord(threadId, { task: (id) => getTaskLedger().get(id), handoff: (id) => getHandoffRouter()?.get(id), kept: (t) => writer.keptWork(t, true) }),
         chatGone: (workspaceId, threadId) => resolve().groups?.chatGone?.(workspaceId, threadId) ?? null,
         workOpen: (threadId) => tasksOpenIn(threadId) || getHandoffRouter()?.workOpen(threadId) === true,
-        turnWork: (botId) => {
-          const wake = runningWake(resolve(), botId);
-          return [...(wake?.taskIds ?? []).map((id): ThreadId => `task:${id}`), ...(wake?.handoffId ? [`handoff:${wake.handoffId}` as const] : [])];
-        },
+        turnWork: (botId) => turnWorkOf(resolve(), botId),
         emit: (payload: RoomEventPayload) => {
           const win = deps.getMainWindow();
           if (win && !win.isDestroyed()) win.webContents.send(ROOM_EVENT, payload);
