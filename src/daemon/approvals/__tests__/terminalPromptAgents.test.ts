@@ -12,7 +12,8 @@ import { ApprovalRegistry, type PromptScreenMark } from '../ApprovalRegistry';
 import { type ApprovalRequest, TERMINAL_PROMPT_WEB_ANSWER, TERMINAL_PROMPT_WEB_DECLINE } from '../types';
 import { screenShowsLiveAgent } from '../../recoveryHint';
 import { screenBlocksChatSend, screenShowsActiveDialog, screenShowsPermissionDialog } from '../../transcript/chatScreenGate';
-import type { AgentToolUses, PendingToolUse } from '../../transcript/pendingToolUse';
+import type { AgentToolUses } from '../../transcript/agentToolUses';
+import type { PendingToolUse } from '../../transcript/pendingToolUse';
 import { parseAskPicker } from '../askPicker';
 import { parsePlanPrompt, parseTerminalPrompt, terminalPromptAnswerability, toolOfDialog } from '../terminalPromptParse';
 

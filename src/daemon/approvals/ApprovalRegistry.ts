@@ -2108,7 +2108,10 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       ? sanitizeNewPackages(note.packageCheck.newPackages)
       : undefined;
     const inputHash = binding && !binding.unbindable ? toolInputHash(binding.input) : undefined;
-    const askedBy = binding?.agentId ?? note.agentId ?? (parsed?.title?.includes(' · from the ') ? SOME_AGENT : undefined);
+    // An unbound dialog need not be the pending request's: with no hook of its
+    // own, all that is known is that some subagent asks.
+    const askedBy = (bound ? binding?.agentId : undefined) ?? note.agentId
+      ?? (parsed?.title !== undefined && titleFromSubagent(parsed.title) ? SOME_AGENT : binding?.agentId);
     const record: WithIdentity = {
       id: this.newId(),
       sessionId: note.sessionId,
