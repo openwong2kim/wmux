@@ -189,6 +189,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/room.rpc.ts#handleRoomResolve': { kind: 'owner', why: 'the operator\'s resolve' },
   'src/main/pipe/handlers/room.rpc.ts#search': { kind: 'one-workspace', why: 'handleRoomSearch for a bot: its own room only, without a guest\'s cards' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomSearch': { kind: 'one-workspace', why: 'a bot searches its own room only, and never gets a guest\'s cards from it' },
+  'src/main/pipe/handlers/room.rpc.ts#savedFor': { kind: 'one-workspace', why: 'whether the question card of the bot\'s own work item is still in its own room; nothing of the card is given, and none of it in a guest\'s turn' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomThreads': { kind: 'owner', why: 'operator only' },
   'src/main/pipe/handlers/room.rpc.ts#postTurnText': { kind: 'one-workspace', why: 'the bot\'s own room' },
   'src/main/pipe/handlers/room.rpc.ts#groupRoundRefusal': { kind: 'one-workspace', why: 'the poster\'s own room: its group chat\'s thread' },

@@ -562,7 +562,7 @@ export function matchSnippet(text: string, terms: readonly string[]): string | n
 }
 
 /** A one-line excerpt of `text` around a place in it. Pure. */
-function snippetAt(text: string, at: number): string {
+export function snippetAt(text: string, at: number): string {
   const start = Math.max(0, at - SNIPPET_LEAD);
   const end = Math.min(text.length, start + SNIPPET_CHARS);
   return `${start > 0 ? '…' : ''}${oneLine(text.slice(start, end), SNIPPET_CHARS)}${end < text.length ? '…' : ''}`;
