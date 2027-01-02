@@ -604,7 +604,10 @@ export interface RoomSearchHit {
 /** A hit as a caller gets it: to a bot, one marked `outside` has its words
  *  only when it asked for them (RoomSearchParams.outside) or its conversation
  *  holds outside text already. */
-export type RoomSearchAnswerHit = Omit<RoomSearchHit, 'marks' | 'title' | 'snippet'> & Partial<Pick<RoomSearchHit, 'title' | 'snippet'>>;
+export type RoomSearchAnswerHit = Omit<RoomSearchHit, 'marks' | 'title' | 'snippet'> & Partial<Pick<RoomSearchHit, 'title' | 'snippet'>> & {
+  /** To a bot: opens the message for the owner (shared/messageLink.ts). */
+  link?: string;
+};
 
 export interface RoomSearchResult {
   ok: true;

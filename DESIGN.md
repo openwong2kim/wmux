@@ -1443,6 +1443,18 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   before it runs, so the panel starts at the agent's own screen. Under a 720px chat area the panel covers the chat until Close.
   One side panel at a time: a worker's, a thread's, or the bot's Work or
   Files.
+  A bot's answer may hold a link to an earlier message (`[2 Dec](…)`): accent
+  blue and underlined like a web link, tooltip "Open message". A click leads to
+  the message: it scrolls into view in its chat, another chat opening first
+  where it stands there, and its bubble (a line without one: the line) takes a
+  deeper neutral fill, 18% of `--text-main`, for two seconds (no state
+  colour). One in a thread of work opens that thread in the side panel, at the
+  message. One older than what the chat has loaded opens in the side panel:
+  44px header "Earlier message" with its date and time muted after it, and
+  Close; the message with up to five before and after it in its thread, drawn
+  as in the chat, to read only, with no message box. One no longer kept is one
+  quiet toast. Such a link is one in a bot's words in the Bots page only;
+  anywhere else its label stands as text.
   A file a bot attached opens in that side panel from its chip (44px header:
   the name, "· its size", Save a copy, Close). An HTML file opens as Preview,
   the same Preview / Code control in the header before Save a copy, the page
