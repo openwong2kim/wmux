@@ -1642,19 +1642,27 @@ describe('Bots page', () => {
     expect(q<HTMLButtonElement>('[data-testid="bots-composer-send"]')!.disabled).toBe(true);
   });
 
-  it('says which rooms are closed to bots because the list of group chats cannot be read, and which group chats are missing from it', async () => {
+  it('says that the list of group chats is damaged; Repair… says what it does, asks for it once, and stays open with a refusal', async () => {
     seedRooms();
     await render(<BotsPage groupPort={groupPort} />);
     expect(q('[data-bots-groups-damaged]')).toBeNull();
     act(() => root.unmount());
     root = createRoot(container);
-    await render(<BotsPage groupPort={{ ...groupPort, list: async () => ({ ok: true, groups, closedRooms: ['w1', 'w-unknown'], lostChats: [{ threadId: 'group:grp-0000dead', name: 'Ship', workspaceId: 'w-unknown' }, { threadId: 'group:grp-0000beef' }] }) }} />);
-    const line = q('[data-bots-groups-damaged]')!.textContent!;
-    expect(line).toContain('w-unknown');
-    expect(line).not.toContain('w1,');
-    // No advice to change the file: leaving an entry out would open the chat.
-    expect(line).not.toContain('groups.json');
-    expect(q('[data-bots-chats-lost]')!.textContent).toContain('Ship · w-unknown, group:grp-0000beef');
+    const repair = vi.fn<(name: string) => Promise<{ ok: true } | { ok: false; code: 'error'; message: string }>>()
+      .mockResolvedValueOnce({ ok: false, code: 'error', message: 'the disk is full' })
+      .mockResolvedValue({ ok: true });
+    await render(<BotsPage groupPort={{ ...groupPort, list: async () => ({ ok: true, groups, damaged: true }), repair }} />);
+    expect(q('[data-bots-groups-damaged]')!.textContent).toContain('stay closed to bots');
+    act(() => q('[data-bots-groups-repair]')!.click());
+    const dialog = () => document.querySelector('[data-testid="bots-groups-repair-dialog"]');
+    expect(dialog()!.textContent).toContain("add the bots you want in the group chat's settings");
+    expect(repair).not.toHaveBeenCalled();
+    const run = () => act(async () => { document.querySelector<HTMLElement>('[data-bots-repair-run]')!.click(); });
+    await run();
+    expect(document.querySelector('[data-bots-repair-error]')!.textContent).toBe('the disk is full');
+    await run();
+    expect(repair).toHaveBeenLastCalledWith('Shared chat (repaired)');
+    expect(dialog()).toBeNull();
   });
 
   it('"+" New group chat: a name and bots of one workspace; one with fewer than two bots says so; the group made opens', async () => {

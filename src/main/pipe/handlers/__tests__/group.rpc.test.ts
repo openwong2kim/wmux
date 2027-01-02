@@ -15,7 +15,9 @@ import { ipcMain } from 'electron';
 import { RoomWriter } from '../../../factory/roomWriter';
 import { GroupStore, getGroupStore, groupsFilePath, type GroupBotRef } from '../../../factory/groupStore';
 import { BOT_GROUP_IPC } from '../../../../shared/botGroup';
-import { createGroup, createGroupModule, listGroups, migrateRoomsToGroups, removeGroup, updateGroup } from '../group.rpc';
+import { createGroup, createGroupModule, listGroups, migrateRoomsToGroups, removeGroup, repairGroups, updateGroup } from '../group.rpc';
+import { readsGroupChat } from '../room.rpc';
+import type { ThreadId } from '../../../../shared/room';
 
 let dir = '';
 /** Stores made by a test: their queued writes land before the dir goes. */
@@ -84,40 +86,27 @@ describe('migrateRoomsToGroups', () => {
 });
 
 describe('group IPC', () => {
-  it('a list names the rooms whose shared chat is closed because the file is damaged', () => {
+  it('a list says that it is damaged, and why a chat is closed', () => {
     const at = (groups: unknown, version = 1) => {
-      fs.mkdirSync(path.join(dir, 'factory'), { recursive: true });
-      fs.writeFileSync(groupsFilePath(dir), JSON.stringify({ version, migrated: true, groups }));
-      const { store } = rig();
-      const r = listGroups({}, { store: () => store, bots: () => BOTS });
-      lost = r.ok ? r.lostChats : r;
+      const store = broken({ version, migrated: true, groups });
       why = (ws, thread) => store.closedWhy(ws, thread as never);
-      return r.ok ? r.closedRooms : r;
+      const r = listGroups({}, { store: () => store });
+      return r.ok && r.damaged === true;
     };
-    let lost: unknown;
     let why: (ws: string, thread: string) => string | null = () => null;
-    const whole = { id: 'grp-0000cafe', workspaceId: 'talked', name: '', memberIds: [A, B], threadId: 'general', createdAt: 1, updatedAt: 1 };
-    expect(at([whole])).toBeUndefined();
-    expect(at([{ id: 'broken', workspaceId: 'quiet' }])).toEqual(['quiet']);
-    // One that names no room may be any room's that has no other.
-    expect(at([whole, { id: 'broken' }])).toEqual(['quiet', 'solo']);
-    // A group chat of its own thread closes nothing.
-    expect(at([{ id: 'broken', workspaceId: 'quiet', threadId: 'group:grp-0000beef' }])).toBeUndefined();
-    // It is named itself, as far as its entry tells.
-    expect(lost).toEqual([{ threadId: 'group:grp-0000beef', workspaceId: 'quiet' }]);
+    expect(at([SHARED])).toBe(false);
+    expect(at([{ id: 'broken', workspaceId: 'quiet', threadId: 'group:grp-0000beef' }])).toBe(true);
     expect(why('quiet', 'group:grp-0000beef')).toBe('unreadable');
     // One missing from a list that can be read was not deleted by that.
     expect([why('quiet', 'group:grp-0000aaaa'), why('solo', 'general')]).toEqual([null, null]);
-    const own = { ...whole, threadId: 'group:grp-0000cafe', name: 'Ship' };
-    at([own, { ...own, memberIds: 'x' }, { ...own, id: 'grp-0000dead', threadId: 'group:grp-0000dead', memberIds: 'x' }, { id: 'broken', threadId: 'group:grp-0000beef', deletedAt: 5 }]);
-    expect(lost).toEqual([{ threadId: 'group:grp-0000dead', name: 'Ship', workspaceId: 'talked' }]);
-    expect(why('talked', 'group:grp-0000cafe')).toBe('left');
-    at([{ ...own, deletedAt: 5 }]);
-    expect([why('talked', 'group:grp-0000cafe'), lost]).toEqual(['deleted', undefined]);
+    expect(at([SHIP])).toBe(false);
+    expect(why('talked', CHAT)).toBe('left');
+    at([{ ...SHIP, deletedAt: 5 }]);
+    expect(why('talked', CHAT)).toBe('deleted');
     // A file that cannot be read, and one a newer wmux wrote.
-    for (const shut of [() => at('none'), () => at([own], 2)]) {
-      expect(shut()).toEqual(['talked', 'quiet', 'solo']);
-      expect(why('talked', 'group:grp-0000cafe')).toBe('unreadable');
+    for (const shut of [() => at('none'), () => at([SHIP], 2)]) {
+      expect(shut()).toBe(true);
+      expect(why('talked', CHAT)).toBe('unreadable');
     }
   });
 
@@ -135,6 +124,116 @@ describe('group IPC', () => {
     expect(removeGroup({ id: made.group.id }, deps)).toEqual({ ok: true });
     expect(removeGroup({ id: made.group.id }, deps)).toMatchObject({ ok: false, code: 'not_found' });
     expect(listGroups({}, { store: () => null })).toMatchObject({ ok: false, code: 'not_started' });
+  });
+});
+
+const CHAT = 'group:grp-0000cafe';
+const SHIP = { id: 'grp-0000cafe', workspaceId: 'talked', name: 'Ship', memberIds: [A, B], threadId: CHAT, createdAt: 1, updatedAt: 1 };
+const SHARED = { ...SHIP, id: 'grp-0000aaaa', name: '', threadId: 'general' };
+
+function broken(content: unknown, bak?: unknown): GroupStore {
+  const text = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
+  fs.mkdirSync(path.join(dir, 'factory'), { recursive: true });
+  fs.writeFileSync(groupsFilePath(dir), text(content));
+  if (bak !== undefined) fs.writeFileSync(`${groupsFilePath(dir)}.bak`, text(bak));
+  return rig().store;
+}
+
+describe('repair of a damaged list', () => {
+  const HELPER = 'bot-000000cc';
+  const WS = ['talked', 'quiet', 'solo'];
+  /** Who reads a chat's message of a time: every bot, and a Coordinator. */
+  const readers = (store: GroupStore, ws: string, thread: string, at: number) =>
+    [...BOTS.map((b) => b.id), HELPER].filter((id) => readsGroupChat({ groups: store, bots: { get: (b: string) => (b === HELPER ? { id: b, role: 'coordinator' } : null) } } as never, ws, thread as ThreadId, id, at));
+  const shown = (store: GroupStore) => store.list().map((g) => [g.workspaceId, g.threadId === 'general' ? 'general' : 'own', g.name, g.memberIds.length]);
+  const repair = (store: GroupStore, name = '') => repairGroups({ name }, { store: () => store });
+  const reloaded = async (store: GroupStore) => { await store.flush(); return rig().store; };
+  const kept = () => fs.readdirSync(path.join(dir, 'factory', 'corrupted')).map((f) => fs.readFileSync(path.join(dir, 'factory', 'corrupted', f), 'utf8'));
+
+  it('puts a group without bots in the place of a damaged entry, keeps the file, and opens nothing', async () => {
+    const bad = { version: 1, migrated: true, groups: [SHIP, { ...SHARED, name: 'Release', memberIds: 'x' }, { ...SHIP, id: 'grp-0000beef', threadId: 'group:grp-0000beef', workspaceId: 'quiet', name: 7 }, { ...SHIP, id: 'grp-0000dead', threadId: 'group:grp-0000dead', memberIds: 'x', deletedAt: 0 }] };
+    const store = broken(bad);
+    const now = Date.now();
+    expect(repair(store, 'Repaired')).toEqual({ ok: true });
+    for (const s of [store, await reloaded(store)]) {
+      expect(s.damaged()).toBe(false);
+      expect(shown(s)).toEqual([['talked', 'own', 'Ship', 2], ['talked', 'general', 'Release', 0], ['quiet', 'own', 'Repaired', 0]]);
+      // The chat that could be read is as it was; the repaired ones are read by none.
+      expect(readers(s, 'talked', CHAT, now)).toEqual([B, A, HELPER]);
+      expect([readers(s, 'talked', 'general', now), readers(s, 'quiet', 'group:grp-0000beef', now)]).toEqual([[], []]);
+      expect(s.closedWhy('talked', 'group:grp-0000dead')).toBe('deleted');
+      // What was never damaged did not close.
+      expect(readers(s, 'quiet', 'general', now)).toContain(C);
+    }
+    expect(kept()).toEqual([JSON.stringify(bad)]);
+    // The owner adds the bots as in any group chat.
+    const g = store.byThread('talked', 'general')!;
+    expect(updateGroup({ id: g.id, name: g.name, memberIds: [A, B] }, { store: () => store })).toMatchObject({ ok: true });
+    expect(readers(store, 'talked', 'general', now)).toEqual([B, A, HELPER]);
+  });
+
+  it('an entry that may be any shared chat gives each workspace it closed one; one without its thread may be either', async () => {
+    const store = broken({ version: 1, migrated: true, groups: [{ ...SHARED, deletedAt: 5 }, { id: 'broken' }, { ...SHIP, threadId: undefined, id: 'grp-0000beef', workspaceId: 'quiet', name: 'Plans' }, { ...SHIP, workspaceId: undefined, name: 'Nowhere' }] });
+    const now = Date.now();
+    for (const ws of ['quiet', 'solo', 'no-bots-yet']) expect(readers(store, ws, 'general', now)).toEqual([]);
+    expect(repair(store)).toEqual({ ok: true });
+    for (const s of [store, await reloaded(store)]) {
+      expect(shown(s)).toEqual([['quiet', 'general', 'Plans', 0], ['quiet', 'own', 'Plans', 0], ['solo', 'general', 'Shared chat (repaired)', 0]]);
+      for (const ws of ['quiet', 'solo']) expect(readers(s, ws, 'general', now)).toEqual([]);
+      // No bot was there to name it: what was said up to the repair stays closed.
+      expect(readers(s, 'no-bots-yet', 'general', now)).toEqual([]);
+      expect(readers(s, 'no-bots-yet', 'general', Date.now() + 60_000)).toContain(A);
+      // Deleted before the damage, and still so.
+      expect(s.byThread('talked', 'general')).toBeNull();
+    }
+    // A workspace with one bot: its shared chat can have that one.
+    const solo = store.byThread('solo', 'general')!;
+    expect(updateGroup({ id: solo.id, memberIds: [] }, { store: () => store })).toMatchObject({ ok: false, field: 'members' });
+    expect(updateGroup({ id: solo.id, memberIds: [SOLO] }, { store: () => store })).toMatchObject({ ok: true });
+  });
+
+  it('a file that cannot be read at all comes back from its backup without any bot, else as one empty shared chat per workspace', async () => {
+    const bad = { version: 1, groups: {} };
+    const good = { version: 1, migrated: true, groups: [SHIP, SHARED, { ...SHARED, id: 'grp-0000dead', workspaceId: 'quiet', deletedAt: 5 }] };
+    const now = Date.now();
+    const store = broken(bad, good);
+    expect([store.damaged(), store.list()]).toEqual([true, []]);
+    expect(repair(store)).toEqual({ ok: true });
+    for (const s of [store, await reloaded(store)]) {
+      expect(shown(s)).toEqual([['talked', 'own', 'Ship', 0], ['talked', 'general', '', 0]]);
+      for (const t of ['general', CHAT]) expect(readers(s, 'talked', t, now)).toEqual([]);
+      expect([readers(s, 'quiet', 'general', 5), s.closedWhy('quiet', 'general')]).toEqual([[], 'deleted']);
+      // The backup says that it never was a group chat.
+      expect(readers(s, 'solo', 'general', now)).toContain(SOLO);
+    }
+    expect(kept().sort()).toEqual([JSON.stringify(bad), JSON.stringify(good)].sort());
+    for (const backup of [undefined, '{"version":1,', { version: 1, groups: [SHIP] }]) {
+      fs.rmSync(path.join(dir, 'factory'), { recursive: true, force: true });
+      const none = broken(bad, backup);
+      expect(repair(none)).toEqual({ ok: true });
+      for (const s of [none, await reloaded(none)]) {
+        expect(shown(s).filter((g) => g[1] === 'general')).toEqual(['talked', 'quiet', 'solo'].map((ws) => [ws, 'general', 'Shared chat (repaired)', 0]));
+        for (const ws of [...WS, 'no-bots-yet']) expect(readers(s, ws, 'general', now)).toEqual([]);
+        // No start of wmux makes a room a group chat by itself again.
+        expect(s.isMigrated()).toBe(true);
+      }
+    }
+  });
+
+  it('changes nothing for a list a newer wmux wrote, before the bots are loaded, or when the file cannot be kept; one put right by hand is read', () => {
+    const newer = broken({ version: 2, groups: [] });
+    expect(repair(newer)).toMatchObject({ ok: false, message: expect.stringContaining('newer version of wmux') });
+    const store = broken({ version: 1, groups: {} });
+    const early = new GroupStore(groupsFilePath(dir), { bots: () => null, log: () => undefined });
+    early.load();
+    expect(repair(early)).toMatchObject({ ok: false, code: 'not_started' });
+    fs.writeFileSync(path.join(dir, 'factory', 'corrupted'), '');
+    expect(repair(store)).toMatchObject({ ok: false, code: 'error', message: expect.stringContaining('nothing was changed') });
+    expect([newer, early, store].map((s) => s.damaged())).toEqual([true, true, true]);
+    fs.writeFileSync(groupsFilePath(dir), JSON.stringify({ version: 1, migrated: true, groups: [SHIP] }));
+    expect(repair(store)).toEqual({ ok: true });
+    expect(shown(store)).toEqual([['talked', 'own', 'Ship', 2]]);
+    expect(repairGroups({}, { store: () => null })).toMatchObject({ ok: false, code: 'not_started' });
   });
 });
 

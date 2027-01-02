@@ -39,8 +39,6 @@ export interface GroupIpcDeps {
   /** Resolves once the store is loaded, or after `timeoutMs` (absent: a list
    *  before the store answers `not_started` at once). */
   ready?: (timeoutMs: number) => Promise<void>;
-  /** The bots that exist, for the rooms a damaged file closes. */
-  bots?: () => readonly GroupBotRef[] | null;
 }
 
 /** How long a list made before the factory started waits for the store. */
@@ -60,9 +58,7 @@ export function listGroups(raw: unknown, deps: GroupIpcDeps): BotGroupListResult
   const store = deps.store();
   if (!store) return NOT_STARTED;
   const p = params(raw);
-  const lostChats = store.lostChats();
-  const closedRooms = store.closedRooms([...new Set((deps.bots?.() ?? []).map((b) => b.workspaceId))]);
-  return { ok: true, groups: store.list(typeof p.workspaceId === 'string' ? p.workspaceId : undefined), ...(closedRooms.length > 0 ? { closedRooms } : {}), ...(lostChats.length > 0 ? { lostChats } : {}) };
+  return { ok: true, groups: store.list(typeof p.workspaceId === 'string' ? p.workspaceId : undefined), ...(store.damaged() ? { damaged: true } : {}) };
 }
 
 export function createGroup(raw: unknown, deps: GroupIpcDeps): BotGroupResult {
@@ -100,6 +96,15 @@ export function removeGroup(raw: unknown, deps: GroupIpcDeps): BotGroupRemoveRes
   return { ok: true };
 }
 
+/** Repair a damaged list (GroupStore.repair). `name`: for a chat whose own
+ *  cannot be read, in the owner's language. */
+export function repairGroups(raw: unknown, deps: GroupIpcDeps): BotGroupRemoveResult {
+  const store = deps.store();
+  if (!store) return NOT_STARTED;
+  const { name } = params(raw);
+  return store.repair(typeof name === 'string' ? name : '');
+}
+
 /** listGroups, after waiting (bounded) for a store that is not loaded yet. */
 export async function listGroupsWhenReady(raw: unknown, deps: GroupIpcDeps, timeoutMs: number = GROUP_STORE_WAIT_MS): Promise<BotGroupListResult> {
   if (!deps.store() && deps.ready) await deps.ready(timeoutMs);
@@ -125,6 +130,7 @@ export function registerGroupIpc(getWindow: () => BrowserWindow | null, deps: Gr
   ipcMain.handle(BOT_GROUP_IPC.create, guard((req) => createGroup(req, deps)));
   ipcMain.handle(BOT_GROUP_IPC.update, guard((req) => updateGroup(req, deps)));
   ipcMain.handle(BOT_GROUP_IPC.remove, guard((req) => removeGroup(req, deps)));
+  ipcMain.handle(BOT_GROUP_IPC.repair, guard((req) => repairGroups(req, deps)));
   return () => {
     for (const c of channels) ipcMain.removeHandler(c);
   };
@@ -188,7 +194,7 @@ export function createGroupModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'getMa
     waiters.push(done);
   });
   // Registered now, before the factory starts (see the header).
-  let offIpc: (() => void) | null = registerGroupIpc(deps.getMainWindow, { store: getGroupStore, ready, bots: botRefs }, opts);
+  let offIpc: (() => void) | null = registerGroupIpc(deps.getMainWindow, { store: getGroupStore, ready }, opts);
   const notify = (): void => {
     const win = deps.getMainWindow();
     if (win && !win.isDestroyed()) win.webContents.send(BOT_EVENT, { type: 'groups-changed' });
