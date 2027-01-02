@@ -192,7 +192,8 @@ describe.each(['agent-60', 'lead-60'] as const)('a dialog taller than its pane (
       [{ command: `${command} ` }, false],
       [{ command: `${command}\nls` }, true],
       [{ command: 'ls' }, true],
-      [{ command: `ls \u200b${tail}` }, false],
+      // It may be drawn just like the tail.
+      [{ command: tail.replace('step', 'st\u200bep') }, false],
       // Told by its question, by its last row, or by nothing that is known.
       [{ url: 'https://example.com/', prompt: tail }, true, 'WebFetch'],
       [{ file_path: '/a/notes.txt' }, true, 'Read'],
@@ -220,6 +221,9 @@ describe.each(['agent-60', 'lead-60'] as const)('a dialog taller than its pane (
     const own = t.h.uses;
     t.h.uses = { ...own, agents: new Map([...own.agents as ReadonlyMap<string, LastCalls>, ['b2', { waiting: [{ id: 'toolu_2', name: 'mcp__notes__add', input: {} }], done: [] }]]) };
     await t.hook();
+    // Long after the first seconds.
+    const { waits } = t.h;
+    await vi.waitFor(() => { expect(t.h.waits).toBeGreaterThan(waits + 60); }, { timeout: 3_000 });
     expect(t.pending()).not.toHaveProperty('choices');
     t.h.uses = own;
     await vi.waitFor(() => { expect(t.pending().choices).toHaveLength(2); }, { timeout: 3_000 });
