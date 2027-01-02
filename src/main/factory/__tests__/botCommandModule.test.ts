@@ -235,25 +235,73 @@ describe('the Commands IPC', () => {
     expect(await run('ls')).toMatchObject({ ok: true });
   });
 
-  it('a rule or switch whose save fails is taken back, and the owner is told that nothing changed', async () => {
+  const full = () => vi.mocked(atomicWriteJSON).mockRejectedValueOnce(new Error('ENOSPC: no space left'));
+  const NOT_HELD = { ok: false, error: 'It could not be saved, so it does not hold: ENOSPC: no space left' };
+
+  it('what gives a bot more is taken back when its save fails, and the owner is told', async () => {
     const h = handlers();
-    const full = () => vi.mocked(atomicWriteJSON).mockRejectedValueOnce(new Error('ENOSPC: no space left'));
     await rules.setRules(BOT, [{ argv: ['make'] }]);
+    await rules.setCommandsEnabled(BOT, false);
     full();
-    expect(await h.setEnabled(OWNER, { botId: BOT, enabled: false })).toEqual({ ok: false, error: 'It could not be saved, so nothing changed: ENOSPC: no space left' });
-    expect(rules.commandsEnabled(BOT)).toBe(true);
+    expect(await h.setEnabled(OWNER, { botId: BOT, enabled: true })).toEqual(NOT_HELD);
+    expect(rules.commandsEnabled(BOT)).toBe(false);
+    // The window reads again what is so.
+    expect(changed).toHaveBeenCalledWith(BOT);
     full();
-    expect(await h.removeRule(OWNER, { botId: BOT, index: 0, text: 'make' })).toMatchObject({ ok: false });
+    await expect(rules.setRules(BOT, [{ argv: ['make'] }, { argv: ['deploy'] }])).rejects.toThrow('does not hold');
     expect(rules.rulesFor(BOT)).toEqual([{ argv: ['make'] }]);
-    // Two changes in one write that fails: back to what the file holds, not to the first of them.
+    // Two changes in one write that fails.
     full();
-    const two = await Promise.allSettled([rules.setRules(BOT, [{ argv: ['one'] }]), rules.setRules(BOT, [{ argv: ['two'] }])]);
+    const two = await Promise.allSettled([rules.setRules(BOT, [{ argv: ['make'] }, { argv: ['one'] }]), rules.setRules(BOT, [{ argv: ['make'] }, { argv: ['two'] }])]);
     expect(two.map((r) => r.status)).toEqual(['rejected', 'rejected']);
     expect(rules.rulesFor(BOT)).toEqual([{ argv: ['make'] }]);
-    // The next save that works does not carry a change that was taken back.
+    // The next save that works does not carry what was taken back.
     await rules.setCommandsEnabled('bot-0000000b', false);
     const again = new BotCommandRulesStore(botCommandRulesPath(dir));
-    expect([again.rulesFor(BOT), again.commandsEnabled(BOT), again.commandsEnabled('bot-0000000b')]).toEqual([[{ argv: ['make'] }], true, false]);
+    expect([again.rulesFor(BOT), again.commandsEnabled(BOT), again.commandsEnabled('bot-0000000b')]).toEqual([[{ argv: ['make'] }], false, false]);
+  });
+
+  it('what gives a bot less stays in force when its save fails, and the owner is told what a restart would do', async () => {
+    const h = handlers();
+    await rules.setRules(BOT, [{ argv: ['make'] }, { argv: ['deploy'] }]);
+    full();
+    expect(await h.setEnabled(OWNER, { botId: BOT, enabled: false })).toEqual({ ok: false, error: 'Commands are off now, but this could not be saved: after a restart they would be on again. (ENOSPC: no space left)' });
+    expect(rules.commandsEnabled(BOT)).toBe(false);
+    expect(changed).toHaveBeenCalledTimes(1);
+    full();
+    expect(await h.removeRule(OWNER, { botId: BOT, index: 1, text: 'deploy' })).toEqual({ ok: false, error: 'The rule no longer holds, but this could not be saved: after a restart it would hold again. (ENOSPC: no space left)' });
+    expect(rules.rulesFor(BOT)).toEqual([{ argv: ['make'] }]);
+    expect(changed).toHaveBeenCalledTimes(2);
+    const restarted = new BotCommandRulesStore(botCommandRulesPath(dir));
+    expect([restarted.rulesFor(BOT), restarted.commandsEnabled(BOT)]).toEqual([[{ argv: ['make'] }, { argv: ['deploy'] }], true]);
+    // Given back by a save that fails too: it was not in force, so it is not now.
+    full();
+    await expect(rules.setRules(BOT, [{ argv: ['make'] }, { argv: ['deploy'] }])).rejects.toThrow('does not hold');
+    full();
+    expect(await h.setEnabled(OWNER, { botId: BOT, enabled: true })).toEqual(NOT_HELD);
+    expect([rules.rulesFor(BOT), rules.commandsEnabled(BOT)]).toEqual([[{ argv: ['make'] }], false]);
+    // The next save that works carries it.
+    await rules.setCommandsEnabled('bot-0000000b', false);
+    const saved = new BotCommandRulesStore(botCommandRulesPath(dir));
+    expect([saved.rulesFor(BOT), saved.commandsEnabled(BOT)]).toEqual([[{ argv: ['make'] }], false]);
+  });
+
+  it('a rule made narrower stays narrower when its save fails, one made wider goes back', async () => {
+    const wide = { argv: ['npm', 'run'], anyArgs: true };
+    const narrow = { argv: ['npm', 'run', 'lint'] };
+    await rules.setRules(BOT, [wide]);
+    full();
+    await expect(rules.setRules(BOT, [narrow])).rejects.toThrow('after a restart');
+    expect(rules.rulesFor(BOT)).toEqual([narrow]);
+    await rules.setRules(BOT, [narrow]);
+    full();
+    await expect(rules.setRules(BOT, [wide])).rejects.toThrow('does not hold');
+    expect(rules.rulesFor(BOT)).toEqual([narrow]);
+    // The same words with any arguments are wider than the words alone.
+    await rules.setRules(BOT, [{ argv: ['make'] }]);
+    full();
+    await expect(rules.setRules(BOT, [{ argv: ['make'], anyArgs: true }])).rejects.toThrow('does not hold');
+    expect(rules.rulesFor(BOT)).toEqual([{ argv: ['make'] }]);
   });
 
   it('a change made while an earlier save fails is kept', async () => {
@@ -262,7 +310,7 @@ describe('the Commands IPC', () => {
       later = rules.setCommandsEnabled(BOT, false);
       throw new Error('ENOSPC: no space left');
     });
-    await expect(rules.setRules(BOT, [{ argv: ['make'] }])).rejects.toThrow('nothing changed');
+    await expect(rules.setRules(BOT, [{ argv: ['make'] }])).rejects.toThrow('does not hold');
     await later;
     const again = new BotCommandRulesStore(botCommandRulesPath(dir));
     expect([again.rulesFor(BOT), again.commandsEnabled(BOT), rules.rulesFor(BOT), rules.commandsEnabled(BOT)]).toEqual([[], false, [], false]);
