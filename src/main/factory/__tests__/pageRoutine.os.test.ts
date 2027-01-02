@@ -124,7 +124,7 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
       writer: () => rooms, signedIn: () => false,
       ports: () => ({ bots, wakes: queue, currentWakeThread: (id: string) => running(id)?.threadId ?? null, currentWake: (id: string) => { const w = running(id); return w ? { wakeId: w.id, attempt: w.attempts } : null; } }) as never,
     } as never, threadId),
-    wakeTainted: () => false, wakeSignedIn: () => false,
+    wakeTainted: () => false, wakeSignedIn: () => false, readThreadTail: () => ({ cards: rooms.ownerCards('ws-1', () => true).cards, truncated: false }),
     resolveRoutine: (id) => { const r = routines.get(id); return r ? { routineId: r.id, title: r.title, prompt: r.prompt, schedule: scheduleLabel(r.schedule), botId: r.botId } : null; },
     routinePage: (id, dueAt) => watch.forWake(id, dueAt), routinePageCut: (id, dueAt) => watch.cut(id, dueAt), routinePageUnread: (id, dueAt) => watch.unread(id, dueAt),
     contextReady: () => watch.ready(),
@@ -286,6 +286,7 @@ describe('a routine that a changed page starts', () => {
     'the owner stops the turn': { during: (r) => (o) => { r().stop(o.botId, false); return new Promise(() => undefined); }, hears: [['untold:stopped']] },
     'the owner stops the bot': { during: (r) => { let first = true; return (o) => { if (!first) return tells(o); first = false; r().stop(o.botId, true); return new Promise(() => undefined); }; }, hears: [['News']], resume: true },
     'the turn ends with text and no card': { during: () => () => [{ type: 'text-delta', text: 'There is news.' } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent], hears: [['There is news.']] },
+    'a card comes first and the news as text': { during: () => (o) => { o.say('Looking at the page'); return [{ type: 'text-delta', text: 'There is news.' } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent]; }, hears: [['Looking at the page', 'There is news.'], ['Looking at the page']] },
     'the bot says that nothing is for the owner': { during: () => (o) => { o.nothing('Only the date changed'); return [{ type: 'text-delta', text: 'Done.' } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent]; }, hears: [['nothing']] },
     'the turn ends with nothing': { during: () => () => undefined, hears: [['untold:silent']] },
   };
@@ -367,6 +368,68 @@ describe('a routine that a changed page starts', () => {
     expect(shown).toBeLessThan(400);
     expect(long.notice?.args?.more).toBe(400 - shown);
     expect(long.body).toContain(`with ${400 - shown} more lines not shown`);
+  });
+
+  it('words that end the turn are posted beside a card of the run, unless they stand on it', async () => {
+    const site: Site = { text: 'A\nB' };
+    const ends = ['There is news.', 'Looking at  the page'];
+    const r = await boot(path.join(dir, 'home'), site, { during: (o) => { o.say('Looking at the page now'); return [{ type: 'text-delta', text: ends.shift() } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent]; } });
+    await begin(r);
+    for (const more of ['News', 'Other news']) { site.text += `\n${more}`; await r.live(3 * HOUR, 30 * MIN); }
+    expect(r.heard()).toEqual(['Looking at the page now', 'There is news.', 'Looking at the page now']);
+    expect(r.cards().filter((c) => c.title === 'There is news.').map((c) => c.kind)).toEqual(['report']);
+  });
+
+  it('a part that is longer than what is told: a line pushed past its end has not gone, one that came up into it is not new', async () => {
+    const row = (i: number): string => `Row ${String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26))} ${'word '.repeat(50)}`.trim();
+    const see = async (name: string, rows: number, change: (lines: string[]) => string[]): Promise<{ card: string; prompt: string }> => {
+      const lines = ['Prices', ...Array.from({ length: rows }, (_, i) => row(i))];
+      const site: Site = { text: lines.join('\n') };
+      const ref: { r: Wmux | null } = { r: null };
+      const r = await boot(path.join(dir, name), site, { during: (o) => { ref.r!.stop(o.botId, false); return new Promise(() => undefined); } });
+      ref.r = r;
+      await begin(r, { part: 'Prices' });
+      site.text = change(lines).join('\n');
+      await r.live(2 * HOUR, 30 * MIN);
+      return { card: r.cards().find((c) => c.notice?.code === 'page.untold')!.body!, prompt: r.prompts[0] };
+    };
+    const marks = (text: string): string[] => text.split('\n').filter((l) => /^[+\u2212] /.test(l)).map((l) => l.slice(0, 8));
+    const added = (lines: string[]): string[] => [lines[0], 'Lamp', ...lines.slice(1)];
+    // Past the characters that are told, and past the lines that are watched.
+    for (const [name, rows] of [['told', 28], ['watched', 60]] as const) {
+      const { card, prompt } = await see(name, rows, added);
+      expect([marks(card), marks(prompt)], name).toEqual([['+ Lamp'], ['+ Lamp']]);
+      expect(prompt).toMatch(/\(\d+ more lines are not shown\)/);
+    }
+    const went = await see('went', 60, (lines) => lines.filter((l) => !l.startsWith('Row ac')));
+    expect([marks(went.card), marks(went.prompt)]).toEqual([['\u2212 Row ac'], ['\u2212 Row ac']]);
+    const last = await see('last', 5, (lines) => lines.slice(0, -1));
+    expect(marks(last.card)).toEqual(['\u2212 Row ae']);
+  });
+
+  it('every line that is not on the card is counted, whatever the address takes', async () => {
+    const site: Site = { text: 'A' };
+    const ref: { r: Wmux | null } = { r: null };
+    const r = await boot(path.join(dir, 'home'), site, { during: (o) => { ref.r!.stop(o.botId, false); return new Promise(() => undefined); } });
+    ref.r = r;
+    await begin(r);
+    const lines = Array.from({ length: 60 }, (_, i) => `Notice ${String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26))} `.padEnd(99, 'word '));
+    site.text = ['A', ...lines].join('\n');
+    await r.live(2 * HOUR, 30 * MIN);
+    const card = r.cards().find((c) => c.notice?.code === 'page.untold')!;
+    expect(card.body).not.toContain('truncated');
+    expect(card.body!.split('\n').filter((l) => l.startsWith('Notice ')).length + Number(card.notice?.args?.more)).toBe(60);
+  });
+
+  it('its prompt shows nothing of the 1:1: the bot reads pages first and its chats last', async () => {
+    const site: Site = { text: 'A\nB' };
+    const r = await boot(path.join(dir, 'home'), site);
+    const { botId } = await begin(r);
+    r.rooms.post({ workspaceId: 'ws-1', threadId: dmThreadId(botId), kind: 'human', actor: { kind: 'human' }, title: 'the door code is 4711' });
+    site.text = 'A\nB\nNews';
+    await r.live(2 * HOUR, 30 * MIN);
+    expect(r.prompts[0]).not.toContain('4711');
+    expect(r.prompts[0]).toContain('once you have read a chat, web_read opens only');
   });
 
   it('its run may open the page it is about, whoever wrote the address', async () => {

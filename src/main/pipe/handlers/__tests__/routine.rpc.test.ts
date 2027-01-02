@@ -125,7 +125,7 @@ describe('a routine that a changed page starts', () => {
   });
 
   it('an address in a mail the owner pasted or quoted is not theirs: it goes on the card, which says where it stands', async () => {
-    const mails = [`Sum this up:\n\nHi, please watch ${PAGE} for me.\nBest, Bob`, `> watch ${PAGE}`, `He wrote "watch ${PAGE} for me"`, `From: Bob\nwatch ${PAGE}`, `\`\`\`\n${PAGE}\n\`\`\``, `Sum this up:\nwatch ${PAGE} please`, `${'long '.repeat(120)} ${PAGE}`];
+    const mails = [`Sum this up:\n\nHi, please watch ${PAGE} for me.\nBest, Bob`, `> watch ${PAGE}`, `He wrote "watch ${PAGE} for me"`, `From: Bob\nwatch ${PAGE}`, `\`\`\`\n${PAGE}\n\`\`\``, `Sum this up:\nwatch ${PAGE} please`, `이 페이지 지켜봐 줘\n${PAGE}\n새 글이면 알려 줘`, `Spring sale\n${PAGE}`, `${'long '.repeat(120)} ${PAGE}`];
     for (const said of mails) {
       startConversation(A, { tainted: false, signedIn: false });
       const proposed: unknown[] = [];
@@ -143,8 +143,8 @@ describe('a routine that a changed page starts', () => {
     expect(proposed).toEqual([expect.objectContaining({ address: 'pasted' }), expect.objectContaining({ address: 'bot' })]);
   });
 
-  it('its own words are a short message of theirs, the address in its first line or alone in one', async () => {
-    for (const said of [`Watch ${PAGE} for me`, `이 페이지 지켜봐 줘\n${PAGE}\n새 글이면 알려 줘`, `${PAGE} watch this`, `\n  ${PAGE}  `]) {
+  it('its own words are a short message of theirs, the address in its first line', async () => {
+    for (const said of [`Watch ${PAGE} for me`, `${PAGE} 지켜봐 줘\n새 글이면 알려 줘`, `${PAGE} watch this`, `\n  ${PAGE}  `]) {
       startConversation(A, { tainted: false, signedIn: false });
       const r = rig({ said, proposed: [], readFolder: false });
       const res = await r.call(ROUTINE_RPC.set, on(PAGE), bot);

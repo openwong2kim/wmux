@@ -5,6 +5,8 @@
 // (the bot lane), whatever clientName the bot's agent host reports. Commander
 // tokens keep their existing behaviour.
 
+import { startConversation } from '../../factory/conversationMarks';
+import { pageMayOpen } from '../../factory/webAddresses';
 import { BOT_TOOL_RPC, PAGE_TURN_TOOLS, SHARED_SURFACE_TOOLS } from '../../../shared/botSurface';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -387,7 +389,7 @@ describe('the look gate: a look around reaches only LOOK_SAFE_RPC', () => {
           for (const method of BOT_TOOL_RPC[tool]) {
             router.register(method, async (_params, ctx) => { seen.push({ method, ctx }); return { ok: true }; });
             const res = await call(method, token);
-            expect(res.ok, method).toBe(PAGE_TURN_TOOLS[tool] === true);
+            expect(res.ok, method).toBe(PAGE_TURN_TOOLS[tool] !== false);
             if (!res.ok) expect(res.error).toContain('a changed page started this turn');
           }
           if (!PAGE_TURN_TOOLS[tool]) expect(refusals.every((r) => r.reason === 'page')).toBe(true);
@@ -397,6 +399,25 @@ describe('the look gate: a look around reaches only LOOK_SAFE_RPC', () => {
         }
       });
     }
+
+    it('one that reads a chat closes the links for the rest of the run, and no other tool does', async () => {
+      tracker(() => item({ kind: 'routine', routineId: 'r-1', dueAt: 1, page: true }));
+      const token = mintBotToken(VERIFIER);
+      const closes: string[] = [];
+      try {
+        for (const tool of SHARED_SURFACE_TOOLS.filter((x) => PAGE_TURN_TOOLS[x])) {
+          startConversation(VERIFIER.botId, { tainted: true, signedIn: false }, { id: `run-${tool}` });
+          for (const method of BOT_TOOL_RPC[tool]) {
+            router.register(method, async () => ({ ok: true }));
+            await call(method, token);
+          }
+          if (!pageMayOpen(VERIFIER.botId, 'https://found.example/')) closes.push(tool);
+        }
+      } finally {
+        revokeCommanderToken(token);
+      }
+      expect(closes.sort()).toEqual(['fact_poll', 'room_read', 'room_search', 'routine_list']);
+    });
 
     it('nor may a wake that comes from such a run; one of another routine may', async () => {
       router.register('task.fanout.start' as RpcMethod, async () => ({ ok: true }));

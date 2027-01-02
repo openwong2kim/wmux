@@ -376,13 +376,13 @@ describe('PageWatch', () => {
     expect([empty.said, empty.w.view(ID)?.lines]).toEqual([['scripts'], undefined]);
   });
 
-  it('a part tells what it said before and says now; a word tells its line', async () => {
+  it('a part tells what differs and says now; a word tells its line', async () => {
     const part = rig({ ...whole, part: 'Deadline' });
     part.state.page = page('Deadline\nJan 5');
     await part.w.look();
     expect(part.w.view(ID)?.part).toEqual(['Deadline', 'Jan 5']);
     await part.turn('Deadline\nJan 9');
-    expect(await part.end()).toMatchObject({ fresh: ['Jan 9'], before: ['Deadline', 'Jan 5'], now: ['Deadline', 'Jan 9'] });
+    expect(await part.end()).toMatchObject({ fresh: ['Jan 9'], differs: ['\u2212 Jan 5', '+ Jan 9'], now: ['Deadline', 'Jan 9'] });
     another();
     const word = rig({ ...whole, word: 'in stock' });
     await word.w.look();
@@ -482,7 +482,7 @@ describe('PageWatch', () => {
     }
     expect(part.wakes).toHaveLength(5);
     for (let i = 0; i < 24; i++) await part.after(HOUR);
-    expect(await part.end()).toMatchObject({ fresh: ['Jan 7', 'Jan 8', 'Jan 9'], before: ['Deadline', 'Jan 6'], now: ['Deadline', 'Jan 9'] });
+    expect(await part.end()).toMatchObject({ fresh: ['Jan 7', 'Jan 8', 'Jan 9'], differs: ['\u2212 Jan 6', '+ Jan 9'], now: ['Deadline', 'Jan 9'] });
   });
 
   const MENU = [...'abcdef'].map((c) => `Menu ${c}`).join('\n');
@@ -543,7 +543,7 @@ describe('PageWatch', () => {
     expect(r.w.view(ID)?.part).toEqual(['Prices', 'Seats left: 12', 'Budget $90']);
     await r.after(HOUR);
     await r.after(PAGE_WATCH.CONFIRM_MS);
-    expect(await r.end()).toMatchObject({ fresh: ['Seats left: 8'], before: ['Prices', 'Seats left: 12', 'Budget $90'] });
+    expect(await r.end()).toMatchObject({ fresh: ['Seats left: 8'], differs: ['\u2212 Seats left: 12', '+ Seats left: 8'] });
   });
 
   it('a redirect is a request too: it waits its minute and is then followed, and one without an end is said', async () => {
