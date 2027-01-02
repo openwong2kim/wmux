@@ -799,6 +799,13 @@ describe('bot-runtime module', () => {
 });
 
 describe('statusFor', () => {
+  it('a bot reads that another is at work, not in which conversation; its own turn it reads whole', () => {
+    const currentTurn = { wakeId: 'w-1', startedAt: 5, threadId: 'dm:bot-0000000a' };
+    const status = { botId: 'bot-0000000a', presence: 'running' as const, currentTurn, queueDepth: 0, budgetLeft: { turnsHour: 1, turnsDay: 1, workerHoursDay: 1 } };
+    const as = (botId: string) => statusFor({ kind: 'bot', botId, role: 'lead' }, status)?.currentTurn;
+    expect([as('bot-0000000b'), as('bot-0000000a'), statusFor({ kind: 'operator' }, status)?.currentTurn]).toEqual([{ startedAt: 5 }, currentTurn, currentTurn]);
+  });
+
   it('a bot reads no account: neither the quota\'s nor the one a signed-out bot is on; the owner reads both', () => {
     const status = {
       botId: 'bot-0000000a', presence: 'parked' as const, queueDepth: 0,

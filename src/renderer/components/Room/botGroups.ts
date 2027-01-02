@@ -10,6 +10,7 @@ import type {
   BotGroupRemoveResult,
   BotGroupResult,
   BotGroupUpdateRequest,
+  LostGroupChat,
 } from '../../../shared/botGroup';
 import { getFactoryBotPort } from './factoryPorts';
 
@@ -55,11 +56,15 @@ export function setBotGroupPort(next: BotGroupPort | null): void {
 }
 
 const NO_GROUPS: readonly BotGroup[] = [];
+const NO_ROOMS: readonly string[] = [];
+const NO_CHATS: readonly LostGroupChat[] = [];
 
 /** The live group chats, re-read on every bot event (main pushes
  *  `groups-changed` there, and a bot removed changes a group's members). */
-export function useBotGroups(p: BotGroupPort = getBotGroupPort()): { groups: readonly BotGroup[]; reload: () => void; listed: boolean } {
+export function useBotGroups(p: BotGroupPort = getBotGroupPort()): { groups: readonly BotGroup[]; reload: () => void; listed: boolean; closedRooms: readonly string[]; lostChats: readonly LostGroupChat[] } {
   const [groups, setGroups] = useState<readonly BotGroup[]>(NO_GROUPS);
+  const [closedRooms, setClosedRooms] = useState<readonly string[]>(NO_ROOMS);
+  const [lostChats, setLostChats] = useState<readonly LostGroupChat[]>(NO_CHATS);
   // The first read has answered (or there is none to wait for): before it,
   // no group does not mean there is none.
   const [listed, setListed] = useState(!p.available);
@@ -69,7 +74,11 @@ export function useBotGroups(p: BotGroupPort = getBotGroupPort()): { groups: rea
     const n = ++asked.current;
     p.list().then((r) => {
       // Only the newest answer counts.
-      if (r?.ok && n === asked.current) setGroups(r.groups);
+      if (r?.ok && n === asked.current) {
+        setGroups(r.groups);
+        setClosedRooms(r.closedRooms ?? NO_ROOMS);
+        setLostChats(r.lostChats ?? NO_CHATS);
+      }
       setListed(true);
     }, () => setListed(true));
   }, [p]);
@@ -77,5 +86,5 @@ export function useBotGroups(p: BotGroupPort = getBotGroupPort()): { groups: rea
     reload();
     return getFactoryBotPort().subscribe(reload);
   }, [reload]);
-  return { groups, reload, listed };
+  return { groups, reload, listed, closedRooms, lostChats };
 }

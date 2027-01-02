@@ -87,6 +87,7 @@ export function routineCardBody(body: string | undefined): string {
 const ROUTINE_CARD_TITLES: Readonly<Record<string, string>> = {
   'Routine created': 'created', 'Routine changed': 'changed', 'Routine paused': 'paused', 'Routine paused (stopped)': 'stopped',
   'Routine resumed': 'resumed', 'Routine deleted': 'deleted', 'Routine missed': 'missed', "Couldn't start": 'notStarted', "Couldn't run again": 'notRunAgain',
+  'Routine reports here now': 'moved', 'Routine reports here again': 'back',
   // Its card has a notice of its own (app.routineFailed); its row in the inbox only this.
   'No report': 'noReport',
 };
@@ -95,6 +96,11 @@ const ROUTINE_NOT_STARTED: ReadonlyArray<[RegExp, string]> = [
   [/^An earlier try failed, and the retry waited more than (\d+) h, so it was dropped\.$/, 'retryDropped'],
   [/^It waited more than (\d+) h while the bot was busy, parked or out of turns, so it was dropped\.$/, 'dropped'],
 ];
+/** Why a routine reports in the 1:1 now (ROUTINE_MOVED there). */
+const ROUTINE_MOVED: Readonly<Record<string, string>> = {
+  'Its bot is no longer in the group chat it was set in.': 'left', 'The group chat it was set in was deleted.': 'deleted', 'Its bot can no longer post where it was set.': 'other',
+  'The saved list of group chats cannot be read, so the one it was set in is closed for now.': 'unreadable',
+};
 /** Why main paused a routine that new files start (its FILES_STOPS). */
 const ROUTINE_FILES_STOPS: ReadonlyArray<[string, string]> = [
   ['Its folder is not connected', 'disconnected'], ["The bot's file tools", 'switched_off'], ['Its folder holds more names', 'many'], ['A newer version of wmux keeps', 'newer'],
@@ -137,6 +143,7 @@ export function routineCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>,
     }
     const late = key === 'missed' && i === 0 ? /^It was due on (\d{4})-(\d\d)-(\d\d) at (\d\d):(\d\d), more than (\d+) days ago, so it did not run\.$/.exec(line) : null;
     if (late) return t('room.routine.card.why.late', { when: formatWhen(new Date(+late[1], +late[2] - 1, +late[3], +late[4], +late[5]).getTime()), days: Number(late[6]) });
+    if (key === 'moved' && ROUTINE_MOVED[line]) return t(`room.routine.card.moved.${ROUTINE_MOVED[line]}`);
     const stop = key === 'paused' && i === 0 ? ROUTINE_FILES_STOPS.find(([start]) => line.startsWith(start)) : undefined;
     if (stop) return t(`schedules.routines.paused.files.${stop[1]}`);
     if (i > 0 && line.startsWith(ROUTINE_FILES_MAY)) return t('schedules.newFiles.may');
@@ -144,7 +151,9 @@ export function routineCardText(card: Pick<RoomCard, 'kind' | 'title' | 'body'>,
     if (apps) return t('room.routine.card.reads', { apps: apps[1] });
     return (i === 0 ? routineScheduleLine(line, t) : null) ?? line;
   });
-  return { title: t(`room.routine.card.${key}`, { routine: card.title.slice(at + 2) }), body: lines.join('\n') };
+  const title = t(`room.routine.card.${key}`, { routine: card.title.slice(at + 2) });
+  // The timeline shows a routine's line by its title alone: why belongs there.
+  return { title: key === 'moved' && lines[0] ? `${title} · ${lines[0]}` : title, body: lines.join('\n') };
 }
 
 /** The machine reasons main appends to a line: a trailing run of inline

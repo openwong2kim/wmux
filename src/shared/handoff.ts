@@ -66,6 +66,9 @@ export interface Handoff {
    *  had not answered yet). The answer's wake answers that hop: a result sent
    *  from it, with no replyTo, is that hop's result. Main-written. */
   forHop?: string;
+  /** ask_person: the handoff the asking turn was on, answered or not: where
+   *  what is done on the answer comes from (room.rpc.ts). Main-written. */
+  turnHop?: string;
   /** Guest provenance (wakeTaint.ts): a question asked in a guest-sourced
    *  wake, an answer to one, a relay dispatch carrying a guest-sourced
    *  result, a bot's send from a guest-sourced wake. Written by main when it

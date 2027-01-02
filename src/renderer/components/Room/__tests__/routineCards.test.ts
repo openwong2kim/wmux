@@ -20,6 +20,7 @@ const TITLE = 'zz-check';
 const HOUR = 3_600_000;
 let dir = '';
 let clock = 0;
+let closed: 'left' | 'deleted' | 'unreadable' | 'other' | null = null;
 let cards: RoomCardInput[] = [];
 let store: RoutineStore;
 
@@ -29,13 +30,14 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-routine-cards-'));
   clock = new Date(2026, 11, 25, 8, 0, 0).getTime();
   cards = [];
+  closed = null;
   let n = 0;
   store = new RoutineStore({
     file: routinesPath(dir), now: () => clock, newId: () => `r-test${String(n += 1).padStart(6, '0')}`,
     bots: () => ({ get: () => ({ id: BOT, enabled: true }) as unknown as BotProfile }),
     wakes: () => ({ enqueue: () => ({ id: 'w-1' }) as never }), factLog: () => null,
     rooms: () => ({ append: (c) => { cards.push(c); return null; } }),
-    factoryEnabled: () => true, filesFolder: () => null, appsProblem: () => null,
+    closedThread: () => closed, factoryEnabled: () => true, filesFolder: () => null, appsProblem: () => null,
     setTimer: () => 0, clearTimer: () => undefined, log: () => undefined,
   });
   store.load();
@@ -94,6 +96,12 @@ describe('a routine card main writes', () => {
     dropped('expired', 1);
     store.pauseFor(BOT, 'stop');
     store.remove(BOT, id);
+    // One set in a group chat its bot may no longer post in.
+    for (const why of ['left', 'deleted', 'unreadable', 'other'] as const) {
+      closed = why;
+      store.runNow(BOT, set({ kind: 'interval', everyMs: HOUR }, { threadId: 'group:grp-0000aaaa' }));
+    }
+    closed = null;
     const once = set({ kind: 'once', at: clock + HOUR });
     store.pause({ kind: 'owner' }, once, true);
     clock += 2 * HOUR;
@@ -124,9 +132,10 @@ describe('a routine card main writes', () => {
       if (c.title.startsWith('No report: ')) expect(routineCardText(c, t)?.title).toMatch(/[가-힣]/);
       else inKorean(c);
     }
+    expect(cards.filter((c) => c.title.startsWith('Routine reports here now')).map((c) => routineCardText(c, t)!.title)).toEqual([expect.stringContaining('더 이상 없습니다'), expect.stringContaining('삭제되었습니다'), expect.stringContaining('읽을 수 없어'), expect.stringContaining('쓸 수 없습니다')]);
     // Each kind of card was made here, the one of a routine without a report too.
     expect([...new Set(cards.map((c) => c.title.split(': ')[0]))].sort()).toEqual([
-      "Couldn't run again", "Couldn't start", 'No report', 'Routine changed', 'Routine created', 'Routine deleted', 'Routine missed', 'Routine paused', 'Routine paused (stopped)', 'Routine resumed',
+      "Couldn't run again", "Couldn't start", 'No report', 'Routine changed', 'Routine created', 'Routine deleted', 'Routine missed', 'Routine paused', 'Routine paused (stopped)', 'Routine reports here again', 'Routine reports here now', 'Routine resumed',
     ]);
   });
 

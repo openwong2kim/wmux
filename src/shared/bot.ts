@@ -470,7 +470,7 @@ export interface BotStatus {
   sessionId?: string;
   /** `threadId`: the room thread the running turn answers in (absent: none,
    *  or `general`), so a busy line shows in that conversation only. */
-  currentTurn?: { wakeId: string; startedAt: number; threadId?: string };
+  currentTurn?: { /** Not told to other bots, nor the thread. */ wakeId?: string; startedAt: number; threadId?: string };
   queueDepth: number;
   /** The owner's messages waiting for the running turn to end, in the order
    *  they run: each one's thread, and how many wakes run before it. Absent:

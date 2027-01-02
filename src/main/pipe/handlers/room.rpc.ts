@@ -65,6 +65,7 @@ import {
   type RoomSearchResult,
   type RoomThreadsParams,
   type ThreadId,
+  type WorkOrigin,
   type WorkRecord,
   cardForBot,
 } from '../../../shared/room';
@@ -103,6 +104,7 @@ import {
   readBackKey,
   writeFactCards,
   writeBotHookCard,
+  isWorkThread,
   type HiddenThread,
   wakeOrdinals,
   emitHumanCorrection,
@@ -166,34 +168,57 @@ export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: st
   return group.memberIds.includes(botId) || botReadsEveryRoom(ports, botId);
 }
 
-type HopRecord = Pick<Handoff, 'from' | 'to' | 'status' | 'opensThread' | 'openedIn' | 'threadId' | 'replyTo' | 'askedAt'>;
+type HopRecord = Pick<Handoff, 'from' | 'to' | 'status' | 'opensThread' | 'openedIn' | 'threadId' | 'replyTo' | 'forHop' | 'turnHop' | 'askedAt'> & Partial<Pick<Handoff, 'attribution'>>;
+type WorkPorts = { task: (id: string) => Pick<LedgerEntry, 'dispatch' | 'ownerWorkspaceId'> | null | undefined; handoff: (id: string) => HopRecord | null | undefined };
+
+/** Which conversation a hop said in General is of: its first hop's, over what
+ *  each answers, or was sent in a turn on without naming it. That one may have
+ *  been said in a thread of its own (a PR's, a group chat's). A hop that only
+ *  came in another thread is no such one: naming General in its turn was the
+ *  bot's own choice. Null when a hop on the way is gone. */
+function generalOrigin(h: HopRecord, ports: WorkPorts): WorkOrigin | null {
+  let hop = h;
+  for (let n = 0; n < 32; n += 1) {
+    const chain = hop.attribution?.chain ?? [];
+    const before = hop.replyTo ?? hop.turnHop ?? hop.forHop ?? chain[chain.length - 1];
+    if (!before) return hop.from.kind === 'bot' ? { from: hop.openedIn ?? (hop.opensThread === true ? GENERAL_THREAD : hop.threadId), ws: hop.from.workspaceId, ...(hop.askedAt !== undefined ? { at: hop.askedAt } : {}) } : null;
+    const prior = ports.handoff(before);
+    if (!prior) return null;
+    if (!hop.replyTo && prior.threadId !== GENERAL_THREAD) return hop.from.kind === 'bot' ? { from: GENERAL_THREAD, ws: hop.from.workspaceId, ...(hop.askedAt !== undefined ? { at: hop.askedAt } : {}) } : null;
+    hop = prior;
+  }
+  return null;
+}
 
 /** A bot's task or a handoff as the task ledger or the handoff router has it.
  *  Null where they have none, or not all it takes to tell. */
-export function workRecord(threadId: ThreadId, ports: { task: (id: string) => Pick<LedgerEntry, 'dispatch' | 'ownerWorkspaceId'> | null | undefined; handoff: (id: string) => HopRecord | null | undefined }): WorkRecord | null {
+export function workRecord(threadId: ThreadId, ports: WorkPorts): WorkRecord | null {
   const id = threadId.slice(threadId.indexOf(':') + 1);
   if (threadId.startsWith('task:')) {
     const row = ports.task(id);
     const d = row?.dispatch;
     if (!row || d?.origin.kind !== 'bot') return null;
-    // A row names no thread for one started in General.
-    return { bots: d.origin.botId ? [d.origin.botId] : [], from: taskOriginThread(d.threadId) ?? GENERAL_THREAD, ws: row.ownerWorkspaceId, ...(d.askedAt !== undefined ? { at: d.askedAt } : {}) };
+    // A row names no thread for one started in General: by a turn on a handoff
+    // said there, it is of the conversation that came from.
+    const thread = taskOriginThread(d.threadId);
+    const hop = !thread && d.handoffId ? ports.handoff(d.handoffId) ?? null : undefined;
+    const said = hop?.threadId === GENERAL_THREAD ? generalOrigin(hop, ports) : undefined;
+    return {
+      bots: d.origin.botId ? [d.origin.botId] : [],
+      ...(said ?? { from: thread ?? GENERAL_THREAD, ws: row.ownerWorkspaceId, ...(d.askedAt !== undefined ? { at: d.askedAt } : {}) }),
+      // A hop on the way is gone: what its cards say counts before this.
+      ...(hop === null || said === null ? { unsure: true as const } : {}),
+    };
   }
   const h = threadId.startsWith('handoff:') ? ports.handoff(id) : null;
   if (!h) return null;
   // A refused one never reached its addressee.
   const bots = (h.status === 'refused' ? [h.from] : [h.from, h.to]).flatMap((p) => (p.kind === 'bot' ? [p.botId] : []));
-  // An answer in General is of the conversation its first hop was said in.
-  let root: HopRecord = h;
-  for (let n = 0; root.replyTo; n += 1) {
-    const before = n < 32 ? ports.handoff(root.replyTo) : null;
-    if (!before) return h.threadId === GENERAL_THREAD ? null : { bots };
-    root = before;
-  }
+  if (h.openedIn) return { bots, from: h.openedIn, ...(h.from.kind === 'bot' ? { ws: h.from.workspaceId } : {}), ...(h.askedAt !== undefined ? { at: h.askedAt } : {}) };
   // One that opened its thread from no 1:1 and no group chat was said in General.
-  const from = h.openedIn ?? (h.opensThread === true || h.threadId === GENERAL_THREAD ? GENERAL_THREAD : undefined);
-  if (!from || root.from.kind !== 'bot') return { bots };
-  return { bots, from, ws: root.from.workspaceId, ...(root.askedAt !== undefined ? { at: root.askedAt } : {}) };
+  if (h.opensThread !== true && h.threadId !== GENERAL_THREAD) return { bots };
+  const origin = generalOrigin(h, ports);
+  return origin ? { bots, ...origin } : h.threadId === GENERAL_THREAD ? null : { bots };
 }
 
 function params(raw: unknown): Record<string, unknown> {
@@ -813,10 +838,10 @@ function readableWorkspace(
 }
 
 /** Why a bot does not read a thread it names (RoomWriter.threadHidden). */
-const NOT_YOURS: Readonly<Record<HiddenThread, string>> = {
+const NO_WORK = 'nothing to read there: there is no such work, or another bot\'s 1:1 or a group chat started it and you take no part in it';
+const NOT_YOURS: Readonly<Record<Exclude<HiddenThread, 'work'>, string>> = {
   dm: 'another bot\'s 1:1 with the owner is read only by that bot',
   group: 'a group chat is read only by the bots in it',
-  work: 'work another bot\'s 1:1 or a group chat started is read only by the bots that take part in it',
 };
 
 export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
@@ -833,7 +858,9 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
   if (caller.kind === 'bot' && threadId) {
     const hidden = writer.threadHidden(ws, threadId, caller.bot.botId, turnThread);
     // Its own cards it reads anywhere, and what called it into a group chat.
-    if (hidden && writer.find(ws, (c) => c.threadId === threadId, { dmReader: caller.bot.botId, turnThread }) === null) return refusal('not_yours', NOT_YOURS[hidden]);
+    if (hidden && hidden !== 'work' && writer.find(ws, (c) => c.threadId === threadId, { dmReader: caller.bot.botId, turnThread }) === null) return refusal('not_yours', NOT_YOURS[hidden]);
+    // Work of others is as work that does not exist.
+    if (hidden === 'work' || (isWorkThread(threadId) && threadId !== turnThread && !writer.workStands(ws, threadId))) return refusal('not_yours', NO_WORK);
   }
   if (p.markThroughSeq !== undefined) {
     if (caller.kind !== 'operator') return refusal('operator_only', 'only the owner records a read position');

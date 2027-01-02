@@ -60,7 +60,8 @@ import path from 'node:path';
 import { powerMonitor } from 'electron';
 import { BOT_EVENT, BOT_RPC, BOT_ID_RE, isOwnHermesEngine, type BotBinding, type BotEventPayload, type BotProfile } from '../../../shared/bot';
 import { ROUTINE_RPC, ROUTINE_LIMITS, type BotRoutine, type RoutineOwnerSetParams, type RoutineResult, type RoutineSetParams } from '../../../shared/botRoutine';
-import { dmThreadId, parseThreadId } from '../../../shared/room';
+import { GENERAL_THREAD, dmThreadId, groupThreadGroup, parseThreadId } from '../../../shared/room';
+import { getGroupStore } from '../../factory/groupStore';
 import type { RpcContext } from '../../../shared/rpc';
 import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } from '../../factory/factoryHost';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationNoted, conversationSignedIn, conversationTainted, noteFoldersShown, noteMarkRefusal, saveConversationNotes, savesHeldBy } from '../../factory/conversationMarks';
@@ -448,6 +449,12 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
         replyTo: (botId, workspaceId, threadId) => {
           const writer = getRoomWriter();
           return writer ? wakeReplyTo(writer, runningWake(resolveRoomPorts(), botId), workspaceId, threadId) : undefined;
+        },
+        closedThread: (bot, threadId) => {
+          if (botThreadRefusal({ ...resolveRoomPorts(), currentWakeThread: undefined }, { workspaceId: bot.workspaceId, botId: bot.id }, threadId) === null) return null;
+          if (threadId !== GENERAL_THREAD && !groupThreadGroup(threadId)) return 'other';
+          const groups = getGroupStore();
+          return groups ? groups.closedWhy(bot.workspaceId, threadId) ?? 'other' : 'unreadable';
         },
         foldersOf: (r) => getSavedFrom().of(r.botId, [r.title, r.prompt]),
         factoryEnabled: () => getFactorySettings().enabled,
