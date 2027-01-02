@@ -173,6 +173,21 @@ describe('the size goes back', () => {
     expect(p.log.at(-1)).toBe('viewer:live');
   });
 
+  it('and a slow program is waited for, so that nobody is shown the tall screen', async () => {
+    p = makePane(null);
+    vi.advanceTimersByTime(10_000);
+    p.on.resize = (rows) => {
+      // Both drawings come only after the size went back, the tall one in two parts.
+      if (rows !== TALL_ROWS) return;
+      setTimeout(() => p.feed('\x1b[2J\x1b[Htall, the fir'), 450);
+      setTimeout(() => p.feed('st part and the second\x1b[1000;1H'), 480);
+      setTimeout(() => p.feed(`\x1b[2J\x1b[Hat 40`), 900);
+    };
+    expect(await settle(p.look())).toBeNull();
+    expect(p.ringBuffer.readAll().toString()).not.toContain('tall');
+    expect(p.log.at(-1)).toBe('viewer:at 40');
+  });
+
   it('but not over the size the pane got meanwhile', async () => {
     const run = p.look();
     await vi.advanceTimersByTimeAsync(10);
@@ -224,7 +239,7 @@ describe('withoutTallDrawing', () => {
   const bare = (text: string): string => `\x1b[2J\x1b[H${text}`;
 
   it.each([['in frames', frame], ['without', bare]])('leaves out every drawing before the last clear, and nothing else (%s)', (_label, draw) => {
-    const without = (tall: string, small: string) => withoutTallDrawing(tall + small, tall.length);
+    const without = (tall: string, small: string) => withoutTallDrawing(tall + small, tall.length, 40);
     const modes = '\x1b[?1000h\x1b[?1006h';
     expect(without(`${modes}${draw('\x1b[1000;1H\x1b[38;5;246mtall │ é\r\n\x1b[2K')}`, `${modes}${draw('\x1b[1;1Hsmall\x1b[39m')}`))
       .toBe(`${modes}${modes}${frame('\x1b[1;1Hsmall\x1b[39m')}`);
@@ -234,7 +249,12 @@ describe('withoutTallDrawing', () => {
       // The screen of the pane's size has not come yet.
       expect(without(`${draw(`tall${s}`)}`, `later${s}`), JSON.stringify(s)).toBe(`${s}later${s}`);
     }
-    expect(withoutTallDrawing('as it came', 0)).toBe('as it came');
+    expect(withoutTallDrawing('as it came', 0, 40)).toBe('as it came');
+    // The size went back in the middle of a sequence, and of a run of text.
+    expect(withoutTallDrawing('tall\x1b[38;5;246mlater', 8, 40)).toBe('later');
+    // A tall drawing that came too late, and nothing after it.
+    expect(withoutTallDrawing('\x1b[?1000h\x1b[2Jtall\x1b[1000;1H\x07', 0, 40)).toBe('\x1b[?1000h\x07');
+    expect(withoutTallDrawing('tall, still tall\x1b[mlater', 6, 40)).toBe('\x1b[mlater');
   });
 });
 
