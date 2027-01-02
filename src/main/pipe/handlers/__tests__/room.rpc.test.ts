@@ -166,6 +166,17 @@ describe('room.post', () => {
     expect(await handleRoomPost({ kind: 'status', title: 'g', threadId: 'general' }, asBot(lead), s.deps)).toMatchObject({ card: { threadId: 'general' } });
   });
 
+  it('the owner\'s message in a pull request\'s thread goes to the room\'s bots while its group chat has none', async () => {
+    const [a, b] = [bot('ws1', 'lead'), bot('ws1', 'verifier')];
+    const s = setup([a, b]);
+    let members: string[] = [];
+    s.ports.groups = { byThread: (_ws, t) => (t === 'general' ? { id: 'grp-0000cafe', workspaceId: 'ws1', name: 'Repaired', threadId: 'general', createdAt: 1, updatedAt: 1, memberIds: members } as never : null), roomGroupUntil: () => null };
+    const say = async (title: string) => { s.wakes.length = 0; await handleRoomPost({ workspaceId: 'ws1', kind: 'human', title, threadId: 'pr:github.com/acme/app#5' }, OPERATOR, s.deps); return s.wakes.map((w) => w.botId); };
+    expect(await say('What about this one?')).toEqual([a.id, b.id]);
+    members = [b.id];
+    expect(await say('And now?')).toEqual([b.id]);
+  });
+
   it('naming a bot in a card wakes nobody', async () => {
     const lead = bot('ws1', 'lead');
     const verifier = bot('ws1', 'verifier');
