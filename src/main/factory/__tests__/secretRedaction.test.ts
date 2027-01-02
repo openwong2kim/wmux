@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { __resetRedactedSecretsForTesting, redactStoredSecretEdges, redactStoredSecrets, redactStoredSecretsDeep, respelledForms, secretForms, setRedactedAccountVault, setRedactedSecrets } from '../secretRedaction';
+import { __resetRedactedSecretsForTesting, holdsSecret, redactStoredSecretEdges, redactStoredSecrets, redactStoredSecretsDeep, respelledForms, secretForms, setRedactedAccountVault, setRedactedSecrets } from '../secretRedaction';
 
 interface Entry { name: string; value: string }
 
@@ -49,6 +49,16 @@ const ENTRIES: Entry[] = [
   { name: 'NAMED', value: 'secret:PLAIN' },
   { name: 'NAMED_LONGER', value: '[secret:REPEAT]' },
 ];
+
+describe('holdsSecret', () => {
+  it('finds a stored secret in an address however it is written there, a form with + for a space too', () => {
+    setRedactedSecrets([{ name: 'KEY', value: 'example+pass phrase123' }]);
+    const form = new URLSearchParams({ q: 'example+pass phrase123' }).toString();
+    expect(form).toBe('q=example%2Bpass+phrase123');
+    for (const q of [form, 'q=example%2Bpass%20phrase123', 'q=example+pass%20phrase123', `q=${encodeURIComponent('example+pass phrase123')}&bad=%zz`]) expect(holdsSecret(`https://example.com/?${q}`), q).toBe(true);
+    expect(holdsSecret('https://example.com/?q=example+phrase')).toBe(false);
+  });
+});
 
 describe('redactStoredSecrets', () => {
   afterEach(() => __resetRedactedSecretsForTesting());
@@ -111,13 +121,30 @@ describe('redactStoredSecrets', () => {
     }
   });
 
+  it('masks a key file stored with its breaks written out also as a tool reads it, and no other value', () => {
+    const lines = ['-----BEGIN MADE UP-----', 'd2FsbnV0LWdhcmRlbi01OA', '-----END MADE UP-----'];
+    for (const written of ['\\n', '\\r\\n']) {
+      setRedactedSecrets([{ name: 'PEM', value: lines.join(written) }]);
+      for (const br of [written, '\n', '\r\n', '']) expect(redactStoredSecrets(`a ${lines.join(br)} z`)).toBe('a [secret:PEM] z');
+    }
+    expect(respelledForms('walnut\\ngarden\\n58')).toEqual([]);
+  });
+
+  it('masks a stored key file as a one-line field holds it, with spaces for its breaks', () => {
+    const lines = ['-----BEGIN MADE UP-----', 'd2FsbnV0LWdhcmRlbi01OA', '-----END MADE UP-----'];
+    for (const br of ['\n', '\r\n', '\\n']) {
+      setRedactedSecrets([{ name: 'PEM', value: `${lines.join(br)}${br}` }]);
+      expect(redactStoredSecrets(`a ${lines.join(' ')} z`), JSON.stringify(br)).toBe('a [secret:PEM] z');
+    }
+  });
+
   it('gives a value of one line, and short lines, no other spelling', () => {
     expect(respelledForms('walnut-garden-58')).toEqual([]);
     // Breaks only at its ends: one line.
     expect(respelledForms('walnut-garden-58\n')).toEqual([]);
     // Too short without its breaks: its hex is an ordinary number.
     setRedactedSecrets([{ name: 'SHORT', value: '12\n\n\n\n\n34' }]);
-    for (const text of ['1234', '31323334']) expect(redactStoredSecrets(text)).toBe(text);
+    for (const text of ['1234', '31323334', '12     34']) expect(redactStoredSecrets(text)).toBe(text);
   });
 
   it('takes values with long runs of line breaks inside in no time', () => {

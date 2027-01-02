@@ -1236,7 +1236,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   says wmux. A refusal's kind word is red, a budget's yellow, and a refusal's
   short reason stays beside it. Consecutive ones of one thread merge into one
   line: the one that matters most, whole (a refusal, what waits on the owner, a
-  spent limit, else the newest), then "and N more"; a press opens them all. A 1:1
+  spent limit, else the newest), then "and N more"; a press opens them all. A change of a
+  watched page in which the bot found nothing for the owner is the quietest: no
+  "New", no unread, and those that follow each other, hours and days apart, are
+  one line at the newest ("looked at 3 changes, nothing for you"). What the
+  bot writes after its report of such a page is as quiet, a line under it. A 1:1
   holds the notices of its own thread; from before 1:1 threads (and, for a lone
   bot, from the room too) those naming the bot or its task. Those of work the
   conversation started are steps of its work card (Threads), not lines.
@@ -3398,6 +3402,14 @@ primitives plus `Settings/SettingsLayout.tsx` (`SettingsSection`,
   per iPhone under the row, `danger` when it was not sent. The secret is a
   password field in the dialog only, and is never shown again. Who a relay
   can reach is said in that dialog and on the steps page, not on the tab.
+- **Key fields (a bot's key request, a connection's keys):** a password field
+  that also takes a key of several lines. Such a key is held as pasted and
+  stays hidden: the field shows dots and is not edited in place, one line
+  under it says "Key of N lines" with an underlined Clear, and a paste replaces it.
+  A stored key file that lost its line breaks says so on its row, in
+  `--text-sub`, in place of "Stored" in its connection. Every key's row has
+  Enter again (secondary), which opens the same dialog, or the connection at
+  that key's field.
 - **Controls:** a 30×18 switch (12px knob) with a 36×24 hit area, a select
   at least 140px wide with a 6px radius; buttons keep their shared sizes
   (26px `sm`, 32px `md`). These sizes apply only to the page's own rows,

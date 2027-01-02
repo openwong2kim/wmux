@@ -17,6 +17,7 @@ import * as path from 'node:path';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotProfile } from '../../../shared/bot';
+import { BOT_POSTABLE_CARD_KINDS } from '../../../shared/room';
 import type { Fact } from '../../../shared/facts';
 import type { RpcContext } from '../../../shared/rpc';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../guestWorkspaces';
@@ -226,9 +227,10 @@ function enclosing(n: ts.Node): string {
 function scan(): { bots: Set<string>; rooms: Set<string> } {
   const bots = new Set<string>();
   const rooms = new Set<string>();
+  const reads = new RegExp(`\\.(${[...ROOM_READS].join('|')})\\(`);
   for (const file of sources(path.join(ROOT, 'src/main'))) {
     const text = fs.readFileSync(file, 'utf8');
-    if (!/listEnabled|enabledBotsIncludingGuest|\.list(Removed)?\(|\.(read|find|get|threads|summary)\(/.test(text)) continue;
+    if (!/listEnabled|enabledBotsIncludingGuest|\.list(Removed)?\(/.test(text) && !reads.test(text)) continue;
     const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
     const rel = path.relative(ROOT, file).split(path.sep).join('/');
     const importsBotStore = /botStore'/.test(text);
@@ -373,5 +375,30 @@ describe('reads across threads and workspaces stop at the boundary', () => {
     const own = handleRoomRead({}, as(g), deps) as { cards: Array<{ title: string }> };
     expect(own.cards.map((c) => c.title)).toEqual(['in the island', 'another thread']);
     expect(handleRoomRead({ workspaceId: 'ws-a' }, as(g), deps)).toMatchObject({ ok: false, code: 'cross_workspace' });
+  });
+});
+
+describe('every new card of a bot says whether its conversation was clean (RoomCard.clean)', () => {
+  it('a card written without the answer says no, and only the owner\'s answer to a card from before the stamp goes without one', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-card-stamp-'));
+    try {
+      const writer = new RoomWriter({ dir, log: () => undefined });
+      for (const kind of BOT_POSTABLE_CARD_KINDS) expect(writer.append({ workspaceId: 'ws1', kind, actor: { kind: 'bot', workspaceId: 'ws1', botId: 'bot-0000000a' }, title: kind }), kind).toMatchObject({ clean: false });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    // `clean: null` leaves the field out: a card with it reads as one from before.
+    const callers: string[] = [];
+    for (const file of sources(path.join(ROOT, 'src/main'))) {
+      const text = fs.readFileSync(file, 'utf8');
+      if (!/clean:[^,\n]*\bnull\b/.test(text)) continue;
+      const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+      const visit = (n: ts.Node): void => {
+        if (ts.isPropertyAssignment(n) && n.name.getText(sf) === 'clean' && /(?:\?\?|\?|:)\s*null\b/.test(n.initializer.getText(sf))) callers.push(`${path.relative(ROOT, file).split(path.sep).join('/')}#${enclosing(n)}`);
+        ts.forEachChild(n, visit);
+      };
+      visit(sf);
+    }
+    expect(callers).toEqual(['src/main/pipe/handlers/room.rpc.ts#handleRoomResolve']);
   });
 });

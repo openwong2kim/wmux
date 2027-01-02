@@ -1805,6 +1805,8 @@ export class HandoffRouter {
         attribution: { originator: from, chain: [] }, landing: 'room+phone',
         payload: { title, body: capBody(q.body, HANDOFF_STORE_LIMITS.BODY_MAX), refs: { taskId: q.taskId }, options: q.options },
         status: 'queued', clientHandoffId: q.key, guestSourced: q.guest, ...(q.marks ? { marks: q.marks } : {}),
+        // It holds a worker's output.
+        clean: false,
         createdAt: this.now(), updatedAt: this.now(),
       };
       if (!this.put(h)) return null;
@@ -1892,7 +1894,7 @@ export class HandoffRouter {
       ...(h.intro ? { greeting: true as const } : {}),
       ...(h.notice ? { notice: h.notice } : {}),
       marks: h.marks ?? null,
-      clean: h.clean ?? null,
+      clean: h.clean === true,
       ...(this.guestOf(h) ? { origin: 'guest' as const } : {}),
     }, replyTo ? { replyTo } : undefined);
     return { decision };

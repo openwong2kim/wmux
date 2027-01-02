@@ -1,4 +1,5 @@
 import type { BotProfile } from '../../shared/bot';
+import { routineTexts } from '../../shared/botRoutine';
 import type { SavedElsewhere } from '../../shared/botSavedFrom';
 import { WORK_ITEM_TEXT_KEYS, isOpenWorkItemStatus, type WorkItem, type WorkItemTextKey } from '../../shared/botWorkItem';
 import { storedNotes } from './botMemory';
@@ -33,7 +34,7 @@ export function foldersOfJob(wmuxDir: string, botId: string): string[] | null {
 /** Those of a routine's words, or null. */
 export function foldersOfRoutine(wmuxDir: string, botId: string, routineId: string): string[] | null {
   const r = getRoutineStore()?.get(routineId);
-  return r?.botId === botId ? getSavedFrom(wmuxDir).of(botId, [r.title, r.prompt]) : null;
+  return r?.botId === botId ? getSavedFrom(wmuxDir).of(botId, routineTexts(r)) : null;
 }
 
 /** What a bot keeps outside its notes and may have from a folder: its job, its
@@ -42,7 +43,7 @@ export function savedElsewhere(wmuxDir: string, botId: string): SavedElsewhere[]
   const job = getBotStore()?.get(botId)?.job;
   const all: SavedElsewhere[] = [
     ...(job ? [{ kind: 'job' as const, title: '', texts: [job] }] : []),
-    ...(getRoutineStore()?.list(botId) ?? []).map((r) => ({ kind: 'routine' as const, title: r.title, texts: [r.title, r.prompt] })),
+    ...(getRoutineStore()?.list(botId) ?? []).map((r) => ({ kind: 'routine' as const, title: r.title, texts: routineTexts(r) })),
     ...(getBotWorkItemStore()?.read(botId)?.items ?? []).filter((i) => isOpenWorkItemStatus(i.status)).map((i) => ({ kind: 'item' as const, title: i.title, texts: itemTexts(i) })),
   ];
   return all.filter((x) => getSavedFrom(wmuxDir).folders(botId, x.texts) !== null);

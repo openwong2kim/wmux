@@ -46,6 +46,7 @@ import {
   isGuestSourcedCard,
   isOwnerOnlyCard,
   prThreadId,
+  isQuietNotice,
   roomCardMark,
   taskOriginThread,
   type CardKind,
@@ -311,7 +312,7 @@ function sanitizeRoutineRun(value: unknown): CardRoutineRun | undefined {
   const v = value && typeof value === 'object' ? (value as Partial<CardRoutineRun>) : {};
   const title = oneLine(v.title, ROOM_LIMITS.TITLE_MAX);
   if (typeof v.routineId !== 'string' || !v.routineId || v.routineId.length > 80 || typeof v.wakeId !== 'string' || !v.wakeId || v.wakeId.length > 200 || !title) return undefined;
-  return { routineId: v.routineId, wakeId: v.wakeId, title };
+  return { routineId: v.routineId, wakeId: v.wakeId, title, ...(Number.isSafeInteger(v.dueAt) ? { dueAt: v.dueAt } : {}) };
 }
 
 /** Whether a fact is not known clean of a guest's words (wakeTaint.ts
@@ -764,8 +765,9 @@ export interface RoomCardInput {
    *  had none. Absent on a bot's card: its live conversation's. */
   marks?: CardMarks | null;
   /** RoomCard.clean: the caller decided it. Only for a bot's own words, and the
-   *  owner's answer to a card or a question. Absent: false; null: it repeats
-   *  words from before the stamp. */
+   *  owner's answer to a card or a question. Absent: false; null: an answer to
+   *  a card from before the stamp, which is as old as that (handleRoomResolve
+   *  alone). */
   clean?: boolean | null;
   /** RoomCard.drafted. */
   drafted?: boolean;
@@ -863,10 +865,11 @@ export function knownClean(c: Pick<RoomCard, 'kind' | 'actor' | 'notice' | 'body
 }
 
 /** Whether a card is from before wmux stamped them, and nothing on it says more:
- *  a bot's words, or the owner's answer to them. Every one written since has a
- *  stamp, true or false. */
-export function fromBeforeStamp(c: Pick<RoomCard, 'kind' | 'actor' | 'clean' | 'drafted' | 'origin' | 'marks'>): boolean {
+ *  a bot's words, or the owner's answer to them, which main writes down where it
+ *  was to a question. Every one written since has a stamp, true or false. */
+export function fromBeforeStamp(c: Pick<RoomCard, 'kind' | 'actor' | 'notice' | 'clean' | 'drafted' | 'origin' | 'marks'>): boolean {
   if (c.clean !== undefined || isGuestSourcedCard(c) || c.drafted || c.marks?.tainted || c.marks?.signedIn || c.marks?.maybeSignedIn) return false;
+  if (c.actor.kind === 'system') return c.notice?.code === 'handoff.sent' && c.notice.args?.hop === 'answer';
   return c.actor.kind === 'bot' || (c.actor.kind === 'human' && c.kind !== 'human');
 }
 
@@ -1156,7 +1159,7 @@ export class RoomWriter {
       ...(fromGuestTurn ? { origin: 'guest' as const } : {}),
       ...(input.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
       ...(marks ? { marks } : {}),
-      ...(input.clean === true ? { clean: true } : input.clean !== null && (actor.kind === 'bot' || (actor.kind === 'human' && input.kind !== 'human')) ? { clean: false } : {}),
+      ...(typeof input.clean === 'boolean' ? { clean: input.clean } : input.clean !== null && (actor.kind === 'bot' || (actor.kind === 'human' && input.kind !== 'human')) ? { clean: false } : {}),
       ...(input.drafted === true && actor.kind === 'human' ? { drafted: true as const } : {}),
       ...(work ? { work } : {}),
       ...(routineRun ? { routineRun } : {}),
@@ -1771,7 +1774,7 @@ export class RoomWriter {
       openQuestions,
       lastKind: last?.kind ?? 'fact',
       status,
-      unread: through === undefined ? null : cards.filter((c) => c.seq > through).length,
+      unread: through === undefined ? null : cards.filter((c) => c.seq > through && !isQuietNotice(c)).length,
       ...(cards[0] ? { firstAt: cards[0].at } : {}),
       ...(dmBotId ? { dmBotId } : {}),
       ...(groupId ? { groupId } : {}),
@@ -2278,7 +2281,7 @@ export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirecto
       ...(spec.notice ? { notice: spec.notice } : {}),
       ...(guest ? { origin: 'guest' as const } : {}),
       ...(marks ? { marks } : {}),
-      clean: handoff?.kind === 'answer' ? handoff.clean ?? null : false,
+      ...(spec.notice?.code === 'handoff.sent' && spec.notice.args?.hop === 'answer' ? { clean: handoff?.kind === 'answer' && handoff.clean === true } : {}),
       at: fact.at,
     });
     if (card) out.push(card);

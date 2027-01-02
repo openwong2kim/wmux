@@ -21,7 +21,7 @@ const ROOM_TITLE_MAX = ROOM_LIMITS.TITLE_MAX;
 const ROOM_BODY_MAX = ROOM_LIMITS.CARD_BODY_MAX;
 import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
-import { RoomWriter, setGuestTurnProbe, type FactoryRoomPorts, type RunningWake, writesCleanIn } from '../../../factory/roomWriter';
+import { RoomWriter, setGuestTurnProbe, setRoutineRunProbe, type FactoryRoomPorts, type RunningWake, writesCleanIn } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
 import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationFolders, conversationMarks, endConversation, noteConversationSaved, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation, takeMarkRefusals, conversationId, conversationNoted } from '../../../factory/conversationMarks';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
@@ -1081,7 +1081,7 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
     expect(await handleRoomPost({ kind: 'status', title: 'hi', threadId: 'general' }, asBot(mine), clean)).toMatchObject({ ok: true });
   });
 
-  it('in a turn that new files started a bot posts only in its own 1:1 and mentions no bot', async () => {
+  for (const by of ['files', 'page'] as const) it(`in a turn that ${by === 'files' ? 'new files' : 'a changed page'} started a bot posts only in its own 1:1 and mentions no bot`, async () => {
     const mine = bot('ws1', 'lead');
     const dev = bot('ws1', 'lead');
     const s = setup([mine, dev]);
@@ -1089,15 +1089,49 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
     const dm = `dm:${mine.id}`;
     s.wake.thread = dm;
     s.wake.id = { wakeId: 'w-files', attempt: 1 };
-    const item: WakeItem = { id: 'w-files', botId: mine.id, workspaceId: 'ws1', reason: { kind: 'routine', routineId: 'r-1', dueAt: 1, files: true }, priority: 2, enqueuedAt: 1, attempts: 1, state: 'running' };
+    const item: WakeItem = { id: 'w-files', botId: mine.id, workspaceId: 'ws1', reason: { kind: 'routine', routineId: 'r-1', dueAt: 1, [by]: true }, priority: 2, enqueuedAt: 1, attempts: 1, state: 'running' };
     const runningWake = () => ({ item, startedAt: 1 });
     setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
     try {
-      expect(await handleRoomPost({ kind: 'status', title: 'Two bills' }, asBot(mine), clean)).toMatchObject({ ok: true, card: { threadId: dm } });
-      expect(await handleRoomPost({ kind: 'status', title: 'hi', threadId: 'general' }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('only in your 1:1') });
-      expect(await handleRoomPost({ kind: 'status', title: 'over to you', mentions: [dev.id] }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('mention no other bot') });
+      expect(await handleRoomPost({ kind: 'report', title: 'Two bills' }, asBot(mine), clean)).toMatchObject({ ok: true, card: { threadId: dm } });
+      expect(await handleRoomPost({ kind: 'report', title: 'hi', threadId: 'general' }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('only in your 1:1') });
+      expect(await handleRoomPost({ kind: 'report', title: 'over to you', mentions: [dev.id] }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('mention no other bot') });
+      // A page's words are put to the owner as no question with an Approve on it.
+      for (const kind of ['status', 'proposal', 'plan', 'dispatch', 'verdict', 'triage', 'opinion'] as const) expect(await handleRoomPost({ kind, title: 'Start a worker' }, asBot(mine), clean), kind).toMatchObject(by === 'page' ? { ok: false, code: 'card_kind' } : {});
+      expect(await handleRoomPost({ kind: 'report', title: 'News' }, asBot(mine), clean)).toMatchObject({ ok: true });
+      if (by === 'page') {
+        expect(await handleRoomPost({ kind: 'status', title: 'Looking at the page' }, asBot(mine), clean)).toMatchObject({ message: expect.stringContaining('one report') });
+        expect(await handleRoomPost({ kind: 'report', title: 'News', files: ['notes.md'] } as never, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('no files') });
+      }
     } finally {
       setWakeTaint(null);
+    }
+  });
+
+  it('nothing for the owner in a changed page: one quiet notice of wmux for the run, with the bot\'s line; refused in any other turn', async () => {
+    const mine = bot('ws1', 'lead');
+    const s = setup([mine]);
+    const clean = { ...s.deps, signedIn: () => false };
+    const dm = `dm:${mine.id}`;
+    s.wake.thread = dm;
+    s.wake.id = { wakeId: 'w-page', attempt: 1 };
+    const nothing = { kind: 'status' as const, title: 'Only the date changed', nothing: true };
+    expect(await handleRoomPost(nothing, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now' });
+    const item: WakeItem = { id: 'w-page', botId: mine.id, workspaceId: 'ws1', reason: { kind: 'routine', routineId: 'r-1', dueAt: 7, page: true }, priority: 2, enqueuedAt: 1, attempts: 1, state: 'running' };
+    const runningWake = () => ({ item, startedAt: 1 });
+    setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
+    setRoutineRunProbe(() => ({ routineId: 'r-1', wakeId: 'w-page', title: 'Notices', dueAt: 7 }));
+    try {
+      expect(await handleRoomPost({ ...nothing, body: 'more' }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'invalid' });
+      expect(await handleRoomPost({ ...nothing, nothing: 'yes' as never }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'invalid' });
+      const first = await handleRoomPost(nothing, asBot(mine), clean) as { card: RoomCard };
+      expect(first).toMatchObject({ ok: true, card: { threadId: dm, kind: 'status', actor: { kind: 'system' }, title: 'Nothing for you: Notices', notice: { code: 'page.nothing', args: { routine: 'Notices' } }, refs: { routineId: 'r-1', botId: mine.id } } });
+      expect(first.card.body).toBe('```\nOnly the date changed\n```');
+      expect(s.writer.ownerCards('ws1', () => true).cards[0].routineRun).toMatchObject({ routineId: 'r-1', dueAt: 7 });
+      expect(await handleRoomPost({ ...nothing, title: 'Again' }, asBot(mine), clean)).toMatchObject({ ok: true, duplicate: true, card: { id: first.card.id } });
+    } finally {
+      setWakeTaint(null);
+      setRoutineRunProbe(null);
     }
   });
 
@@ -1321,10 +1355,13 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       expect(handleRoomRead({ threadId: 'general' }, asBot(b), s.deps)).toMatchObject({ ok: true, cards: [{ title: 'What the page said' }] });
       expect(conversationMarks(b.id)).toEqual(clean);
       // The bot itself, in a new conversation, is marked by reading or finding it.
+      setConversationMarkSaver(async () => undefined);
       for (const read of [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'page', outside: true }, asBot(a), s.deps)]) {
         endConversation(a.id);
         startConversation(a.id, clean, { fresh: true });
-        expect(JSON.stringify(read())).not.toContain('"marks"');
+        const got = JSON.stringify(await read());
+        expect(got).toContain('What the page said');
+        expect(got).not.toContain('"marks"');
         expect(conversationMarks(a.id)).toEqual({ tainted: true, signedIn: false });
       }
       // A signed-in task's data marks whoever reads it.
@@ -1366,6 +1403,7 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       expect(await twice()).toMatchObject({ duplicate: true });
       expect(conversationMarks(a.id)).toEqual({ tainted: true, signedIn: true });
     } finally {
+      setConversationMarkSaver(null);
       __resetConversationMarksForTesting();
     }
   });
@@ -1971,7 +2009,14 @@ describe('room.search', () => {
         expect(note(got)).toBe(mark === 'signedIn');
         expect(note(await handleRoomSearch({ query: `figures ${mark} 42` }, asBot(a), s.deps))).toBe(false);
       }
+      // Also where the words come at once, the conversation holding outside text already.
+      setConversationMarkSaver(async () => undefined);
+      startConversation(a.id, { tainted: true, signedIn: false }, { fresh: true });
+      const told = await handleRoomSearch({ query: 'figures signedIn 42' }, asBot(a), s.deps) as { hits: object[]; note?: string };
+      expect(told.hits).toEqual([expect.objectContaining({ title: 'figures signedIn 42' })]);
+      expect([conversationMarks(a.id)?.signedIn, told.note]).toEqual([true, expect.stringContaining('signed-in app')]);
     } finally {
+      setConversationMarkSaver(null);
       __resetConversationMarksForTesting();
     }
   });
@@ -2032,12 +2077,14 @@ describe('room.search', () => {
       s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'plum old from a page', marks: { botId: a.id, conversation: 'x', tainted: true } });
       s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'plum old from a guest', origin: 'guest' });
       s.writer.append({ workspaceId: 'ws1', kind: 'fact', actor: { kind: 'system' }, title: 'plum old pull request', notice: { code: 'pr.merged' } });
+      writeFactCards(s.writer, { id: 'f-1', seq: 1, dedupeKey: 'f-1', at: Date.now(), workspaceId: 'ws1', kind: 'handoff.received', ref: { handoffId: 'h-1', botId: a.id }, actor: { kind: 'human' }, payload: { handoffKind: 'answer', title: 'Which plum database?', answer: 'Postgres 16', toWorkspaceId: 'ws1' } } as never, s.ports.bots, () => ({ kind: 'answer', clean: false, payload: { title: 'Which plum database?', body: 'Postgres 16' } }) as never);
+      expect(s.writer.find('ws1', (c) => c.body === 'Postgres 16')).toMatchObject({ actor: { kind: 'system' }, notice: { code: 'handoff.sent', args: { hop: 'answer' } }, clean: false });
       older();
       // The owner answers an old plan now: its title is as old.
       expect(await handleRoomResolve({ workspaceId: 'ws1', cardId: plan.card.id, resolution: 'Go' }, OPERATOR, s.deps)).toMatchObject({ ok: true });
       s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'plum new' });
       startConversation(b.id, clean, { fresh: true });
-      const all = { 'plum old': UNVERIFIED, 'plum old plan': UNVERIFIED, 'Resolved: plum old plan': UNVERIFIED, 'plum old from a page': OUTSIDE, 'plum old pull request': OUTSIDE, 'plum new': OUTSIDE };
+      const all = { 'plum old': UNVERIFIED, 'plum old plan': UNVERIFIED, 'Resolved: plum old plan': UNVERIFIED, 'plum old from a page': OUTSIDE, 'plum old pull request': OUTSIDE, 'plum new': OUTSIDE, [s.writer.find('ws1', (c) => c.body === 'Postgres 16')!.title]: UNVERIFIED };
       expect(await find()).toEqual(all);
       expect(conversationMarks(b.id)).toEqual(clean);
       // The clock says nothing of it, and a rewrite of the file keeps it.
