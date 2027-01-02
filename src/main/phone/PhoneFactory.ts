@@ -63,6 +63,7 @@ import { getFactorySettings } from '../factory/factorySettings';
 import { getHandoffRouter, HANDOFF_STORE_LIMITS } from '../factory/handoffRouter';
 import { getRoomWriter, ROOMS_DIRNAME } from '../factory/roomWriter';
 import { redactStoredSecrets } from '../factory/secretRedaction';
+import { plainMessageLinks } from '../../shared/messageLink';
 import { guestWorkspaceFlag, isGuestWorkspace } from '../factory/guestWorkspaces';
 import type { GuestProvenance } from '../factory/wakeTaint';
 import { parseGuestScope } from '../../shared/guestBots';
@@ -274,6 +275,11 @@ function phoneRoomFile(payload: Record<string, unknown>, ports: PhoneFactoryPort
 /** `owner`: the owner's phone (PhoneWorkspaces), which reads owner-only
  *  cards; any other caller (a guest bot's read, handleGuestCards) does not. */
 export function handlePhoneRoomCommand(command: string, payload: Record<string, unknown>, ports: PhoneFactoryPorts = defaultPhoneFactoryPorts(), opts: { owner?: boolean } = {}): RoomCommandReply | null {
+  // No phone or guest opens a link to a message: its label stands alone.
+  return plainMessageLinks(roomCommandReply(command, payload, ports, opts));
+}
+
+function roomCommandReply(command: string, payload: Record<string, unknown>, ports: PhoneFactoryPorts, opts: { owner?: boolean }): RoomCommandReply | null {
   if (command === PHONE_ROOM_ATTACHMENT_COMMAND) return phoneRoomAttachment(payload, ports);
   if (command === PHONE_ROOM_FILE_COMMAND) return phoneRoomFile(payload, ports);
   if (command !== PHONE_ROOM_THREADS_COMMAND && command !== PHONE_ROOM_CARDS_COMMAND) return null;
@@ -632,5 +638,5 @@ async function phoneTaskViews(ports: PhoneBotsPorts): Promise<ReadonlyMap<string
 export function handlePhoneBotsCommand(command: string, ports: () => PhoneBotsPorts = defaultPhoneBotsPorts): Promise<PhoneBotsReply | { unavailable: true }> | null {
   if (command !== PHONE_BOTS_COMMAND) return null;
   const p = ports();
-  return phoneTaskViews(p).then((tasks) => phoneBotsReply(p, tasks) ?? { unavailable: true });
+  return phoneTaskViews(p).then((tasks) => plainMessageLinks(phoneBotsReply(p, tasks)) ?? { unavailable: true });
 }

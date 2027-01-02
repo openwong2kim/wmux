@@ -1367,6 +1367,20 @@ export class RoomWriter {
     return null;
   }
 
+  /** For the owner's window: a kept card with up to `each` before and after it
+   *  in its thread, as `read` gives them, and whether there are more. null: it
+   *  is not kept; 'unreadable': the file, or part of it, could not be read, so
+   *  that is not known. */
+  around(workspaceId: string, id: string, each: number): { cards: RoomCard[]; earlier: boolean; later: boolean } | 'unreadable' | null {
+    const state = this.room(workspaceId);
+    const card = state?.byId.get(id);
+    if (!state || !card) return !state || this.searchLost(state).incomplete ? 'unreadable' : null;
+    const thread = state.cards.filter((c) => c.threadId === card.threadId);
+    const at = thread.findIndex((c) => c.id === id);
+    if (at < 0) return null;
+    return { cards: redactStoredSecretsDeep(thread.slice(Math.max(0, at - each), at + each + 1)), earlier: at > each, later: at + each + 1 < thread.length };
+  }
+
   /** Why a bot does not read a thread, or null when it does. `turnThread`:
    *  the thread its running turn is in. */
   threadHidden(workspaceId: string, threadId: ThreadId, botId: string, turnThread?: ThreadId | null): HiddenThread | null {
