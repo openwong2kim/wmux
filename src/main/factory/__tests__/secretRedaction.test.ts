@@ -52,7 +52,7 @@ const ENTRIES: Entry[] = [
 
 describe('holdsSecret', () => {
   it('finds a stored secret in an address however it is written there, a form with + for a space too', () => {
-    setRedactedSecrets(['example+pass phrase123']);
+    setRedactedSecrets([{ name: 'KEY', value: 'example+pass phrase123' }]);
     const form = new URLSearchParams({ q: 'example+pass phrase123' }).toString();
     expect(form).toBe('q=example%2Bpass+phrase123');
     for (const q of [form, 'q=example%2Bpass%20phrase123', 'q=example+pass%20phrase123', `q=${encodeURIComponent('example+pass phrase123')}&bad=%zz`]) expect(holdsSecret(`https://example.com/?${q}`), q).toBe(true);
