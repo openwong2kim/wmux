@@ -33,7 +33,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../../stores';
 import { useT } from '../../hooks/useT';
 import { selectWorkspaceIdName } from '../../stores/selectors/workspaceProjections';
-import { isTimelineLoaded, loadRoomActors, refreshRoomStatus, type RoomsApi } from '../../hooks/useRoomSync';
+import { isTimelineLoaded, loadRoomActors, refreshRoomStatus, roomsApi, type RoomsApi } from '../../hooks/useRoomSync';
 import { dmThreadBot, dmThreadId, groupThreadGroup, type RoomCard, type ThreadId } from '../../../shared/room';
 import { timelineKey } from '../../stores/slices/roomSlice';
 import { FOCUS_RING } from '../focusRing';
@@ -53,7 +53,7 @@ import BotAvatar from '../Room/BotAvatar';
 import { RoomAvatar } from './BotsAvatar';
 import BotsWorkerTree, { TreeToggle } from './BotsWorkerTree';
 import { mergeChatSearch, useBotsChatSearch } from './useBotsChatSearch';
-import { BotsChat, BotsNeedsYou, NeedsYouIcon } from './BotsChat';
+import { BotsChat, BotsNeedsYou, NeedsYouIcon, type LinkedMessage } from './BotsChat';
 import { BotSettingsPage } from './BotSettingsPage';
 import { startDraft } from './botsDrafts';
 import { createBot, openFactorySettings, turnBotsOn } from './botsAddBot';
@@ -812,8 +812,34 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
     // A thread a bot row asked to open is opened once, never on a later visit.
     setThreadAsk(null);
     setWorkAsk(null);
+    setMessageAsk(null);
   };
   const select = (id: string) => guard(() => selectNow(id));
+  // A link to a message, clicked in a chat or on the Needs-you home: main says
+  // where the message stands, and its chat shows it (BotsChat). An answer that
+  // comes after another click, or after the owner went elsewhere, opens nothing.
+  const [messageAsk, setMessageAsk] = useState<{ conversationId: string; workspaceId: string; found: LinkedMessage; nonce: number } | null>(null);
+  const atNow = useRef({ selectedId, conversations: model.conversations, clicks: 0 });
+  atNow.current.selectedId = selectedId;
+  atNow.current.conversations = model.conversations;
+  const openMessage = (workspaceId: string, cardId: string) => {
+    const from = selectedId;
+    const click = ++atNow.current.clicks;
+    const say = (key: string) => useStore.getState().pushToast({ message: t(key), level: 'info' });
+    const read = (api === undefined ? roomsApi() : api)?.message;
+    if (typeof read !== 'function') { say('botsPage.chat.messageFailed'); return; }
+    void read(workspaceId, cardId).then((found) => {
+      if (click !== atNow.current.clicks || from !== atNow.current.selectedId) return;
+      if (!found.ok) { say(found.code === 'gone' ? 'botsPage.chat.messageGone' : 'botsPage.chat.messageFailed'); return; }
+      const at = found.conversation;
+      const conversationId = at && (at.kind === 'bot' ? botConversationId(at.id) : groupConversationId(at.id));
+      if (!conversationId || !atNow.current.conversations.some((c) => c.id === conversationId)) { say('botsPage.chat.messageFailed'); return; }
+      guard(() => {
+        selectNow(conversationId);
+        setMessageAsk({ conversationId, workspaceId, found, nonce: Date.now() });
+      });
+    }, () => say('botsPage.chat.messageFailed'));
+  };
   // The ask the open settings came from, and the section it named.
   const [settingsAt, setSettingsAt] = useState<{ botId: string; section?: 'memory'; nonce: number } | null>(null);
   const openSettingsOf = (botId: string) => () => openSettings(botId);
@@ -1408,6 +1434,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
               if (thread) setThreadAsk({ conversationId, ...thread, nonce: Date.now() });
             }}
             onOpenWorker={openWorker}
+            onMessage={openMessage}
             onBack={() => setView('list')}
           />
         ) : selected ? (
@@ -1428,6 +1455,8 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
             onOpenBot={(botId) => select(botConversationId(botId))}
             {...(selected.c.kind === 'bot' && !selected.c.removed ? { onOpenSettings: openSettingsOf(selected.c.row.bot.id) } : {})}
             {...(botPort.clearRemoved && selected.c.kind === 'bot' && selected.c.removed ? { onClearArchived: clearArchived(selected.c.row.bot.id) } : {})}
+            onMessage={openMessage}
+            {...(messageAsk && messageAsk.conversationId === selected.c.id ? { messageAsk } : {})}
             {...(threadAsk && threadAsk.conversationId === selected.c.id ? { threadAsk } : {})}
             {...(workAsk && workAsk.conversationId === selected.c.id ? { workAsk, onWorkAskTaken: () => setWorkAsk(null) } : {})}
             {...(shownGroup && groupsPort.available ? { onEditGroup: () => setGroupDialog({ kind: 'edit', group: shownGroup }) } : {})}

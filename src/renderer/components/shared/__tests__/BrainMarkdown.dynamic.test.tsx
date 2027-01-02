@@ -549,3 +549,15 @@ describe('renderBrainMarkdown strictEmphasis (worker text in the Bots chat)', ()
     expect(container.querySelector('strong')?.textContent).toBe('31|0=-2147483648, (2');
   });
 });
+
+describe('renderBrainMarkdown messageLink', () => {
+  it('draws the exact form by it, and leaves it inert without it', () => {
+    const text = 'on [2 Dec](wmux:message/c-1), **[3 Dec](wmux:message/c-2)**';
+    const messageLink = (cardId: string, label: string) => createElement('button', { 'data-to': cardId }, label);
+    act(() => { root.render(createElement('div', null, renderBrainMarkdown(text, { links: true, messageLink }))); });
+    expect([...container.querySelectorAll('[data-to]')].map((n) => [n.getAttribute('data-to'), n.textContent])).toEqual([['c-1', '2 Dec'], ['c-2', '3 Dec']]);
+    act(() => { root.render(createElement('div', null, renderBrainMarkdown(text, { links: true }))); });
+    expect(container.querySelector('[data-to], a, button')).toBeNull();
+    expect(container.textContent).toBe('on 2 Dec, 3 Dec');
+  });
+});

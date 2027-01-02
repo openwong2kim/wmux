@@ -924,6 +924,10 @@ button.wmux-bots-who-open:not(:disabled):hover .wmux-bots-who-name { text-decora
 .wmux-bots-worker-body { position: relative; flex: 1; min-height: 0; border-top: 1px solid var(--line-strong); }
 .wmux-bots-worker-panes { position: absolute; inset: 8px 0 0; display: flex; flex-direction: column; }
 .wmux-bots-side-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 8px 12px; }
+.wmux-bots-message-link { padding: 0; border: 0; background: none; font: inherit; color: var(--accent-blue); text-decoration: underline; cursor: pointer; border-radius: 2px; }
+/* The message a link led to, for two seconds (BotsChat showLinked). */
+.wmux-bots-look [data-room-card-id] { transition: background-color 200ms, box-shadow 200ms; }
+.wmux-bots-look [data-bots-linked] { background: var(--hover-fill); box-shadow: 0 0 0 6px var(--hover-fill); border-radius: 12px; }
 .wmux-bots-side-count { margin: 8px 0 0; font-size: 13px; color: var(--text-muted); }
 /* A bot's Work panel (BotsWorkPanel.tsx): grouped rows, no fills; colour on
    the status word only. Secondary actions are muted text buttons. */

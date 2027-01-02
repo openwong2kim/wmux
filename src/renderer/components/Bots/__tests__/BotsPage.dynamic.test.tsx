@@ -1261,6 +1261,135 @@ describe('Bots page', () => {
     }
   });
 
+  describe('a link to a message in a bot\'s words', () => {
+    const GROUP_ROW = '[data-bots-row="group:grp-000000a1"]';
+    const old = (id: string, threadId: string, title = `old ${id}`) => card({ id, workspaceId: 'w1', actor: by('w1', VERIFIER), threadId: threadId as never, title, at: 50 });
+    let message: ReturnType<typeof vi.fn>;
+    let toasts: string[];
+    let scrolled: string[];
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
+    const openGroup = async (text: string, more: RoomCard[] = [], actor: RoomCard['actor'] = by('w1', LEAD)) => {
+      cards.push(...more, card({ id: 'says', workspaceId: 'w1', actor, ...(actor.kind === 'human' ? { kind: 'human' as const } : {}), title: text, at: 500 }));
+      seedRooms();
+      const withMessage = api();
+      (withMessage as unknown as { message: unknown }).message = message;
+      setRoomsApiForTests(withMessage);
+      useStore.setState({ pushToast: (t: { message: string }) => { toasts.push(t.message); } } as never);
+      await render(<BotsPage />);
+      act(() => q(GROUP_ROW)!.click());
+    };
+    const click = async (id: string) => { await act(async () => { q(`[data-bots-message-link="${id}"]`)!.click(); }); };
+    const linked = () => [...container.querySelectorAll('[data-bots-linked]')].map((el) => el.getAttribute('data-room-card-id'));
+    const openRowId = () => q('[data-bots-row][aria-current="true"], [data-bots-row][data-selected="true"]')?.getAttribute('data-bots-row');
+    let push: unknown;
+    beforeEach(() => {
+      push = useStore.getState().pushToast;
+      message = vi.fn();
+      toasts = [];
+      scrolled = [];
+      proto.scrollIntoView = function (this: HTMLElement) { scrolled.push(this.dataset.roomCardId ?? ''); };
+    });
+    afterEach(() => {
+      delete proto.scrollIntoView;
+      useStore.setState({ pushToast: push } as never);
+    });
+
+    it('leads to one of this chat at once, filled for two seconds, and asks main nothing', async () => {
+      await openGroup('Settled on [2 Dec](wmux:message/c2)');
+      vi.useFakeTimers();
+      try {
+        expect(q('[data-bots-message-link="c2"]')?.textContent).toBe('2 Dec');
+        act(() => q('[data-bots-message-link="c2"]')!.click());
+        expect([scrolled, linked()]).toEqual([['c2'], ['c2']]);
+        act(() => { vi.advanceTimersByTime(2000); });
+        expect(linked()).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(message).not.toHaveBeenCalled();
+      expect(q('[data-bots-message-panel]')).toBeNull();
+    });
+
+    it('opens an older one beside the chat with those around it, to read only', async () => {
+      await openGroup('Settled on [2 Dec](wmux:message/c-old)');
+      const around = ['before', 'c-old', 'after'].map((id) => old(id, 'general'));
+      message.mockResolvedValue({ ok: true, conversation: { kind: 'group', id: 'grp-000000a1' }, threadId: 'general', cardId: 'c-old', cards: around, earlier: true, later: true });
+      await click('c-old');
+      expect(message).toHaveBeenCalledWith('w1', 'c-old');
+      const panel = q('[data-bots-message-panel="c-old"]')!;
+      expect([...panel.querySelectorAll('[data-room-card-id]')].map((el) => el.getAttribute('data-room-card-id'))).toEqual(['before', 'c-old', 'after']);
+      expect(panel.textContent).toContain('Earlier message');
+      expect(linked()).toEqual(['c-old']);
+      expect(panel.querySelector('textarea')).toBeNull();
+      // The chat stays as it was, and Close leaves it so.
+      expect(q('[data-bots-messages] [data-room-card-id="says"]')).not.toBeNull();
+      act(() => q('[data-bots-message-close]')!.click());
+      expect(q('[data-bots-message-panel]')).toBeNull();
+    });
+
+    it('opens the thread of work it stands in, at the message', async () => {
+      await openGroup('See [the report](wmux:message/c-reply)', [card({ id: 'c-reply', workspaceId: 'w1', actor: by('w1', LEAD), threadId: 'pr:github.com/acme/api#1', title: 'Reran the tests', at: 420 })]);
+      expect(q('[data-bots-messages] [data-room-card-id="c-reply"]')).toBeNull();
+      message.mockResolvedValue({ ok: true, conversation: { kind: 'group', id: 'grp-000000a1' }, threadId: 'pr:github.com/acme/api#1', cardId: 'c-reply', cards: [], earlier: false, later: false });
+      await click('c-reply');
+      expect(q('[data-bots-thread-panel="pr:github.com/acme/api#1"]')).not.toBeNull();
+      expect(linked()).toEqual(['c-reply']);
+    });
+
+    it('opens another chat first, and shows it there', async () => {
+      await openGroup('Said on [2 Dec](wmux:message/c-dm), and on [3 Dec](wmux:message/c-old)', [old('c-dm', `dm:${VERIFIER}`)]);
+      message.mockImplementation(async (_ws: string, cardId: string) => ({ ok: true, conversation: { kind: 'bot', id: VERIFIER }, threadId: `dm:${VERIFIER}`, cardId, cards: [old(cardId, `dm:${VERIFIER}`)], earlier: false, later: false }));
+      await click('c-dm');
+      expect(openRowId()).toBe(`bot:${VERIFIER}`);
+      expect([linked(), !!q('[data-bots-message-panel]')]).toEqual([['c-dm'], false]);
+      act(() => q(GROUP_ROW)!.click());
+      await click('c-old');
+      expect([openRowId(), linked(), !!q('[data-bots-message-panel]')]).toEqual([`bot:${VERIFIER}`, ['c-old'], true]);
+      // Opened once: not again on a later visit.
+      act(() => q(GROUP_ROW)!.click());
+      act(() => q(`[data-bots-row="bot:${VERIFIER}"]`)!.click());
+      expect(q('[data-bots-message-panel]')).toBeNull();
+    });
+
+    it('says so when it is no longer kept, or cannot be opened, and opens nothing', async () => {
+      await openGroup('On [2 Dec](wmux:message/c-gone)');
+      message.mockResolvedValueOnce({ ok: false, code: 'gone', message: 'x' });
+      await click('c-gone');
+      message.mockResolvedValueOnce({ ok: false, code: 'unreadable', message: 'x' });
+      await click('c-gone');
+      message.mockRejectedValueOnce(new Error('x'));
+      await click('c-gone');
+      // Its chat is not in the list any more.
+      for (const conversation of [null, { kind: 'group', id: 'grp-gone' }]) {
+        message.mockResolvedValueOnce({ ok: true, conversation, threadId: 'general', cardId: 'c-gone', cards: [], earlier: false, later: false });
+        await click('c-gone');
+      }
+      expect(toasts).toEqual(['This message is no longer kept.', ...Array(4).fill('The message could not be opened.')]);
+      expect(q('[data-bots-message-panel]')).toBeNull();
+      expect(openRowId()).toBe('group:grp-000000a1');
+    });
+
+    it('opens nothing once the owner has gone to another chat meanwhile', async () => {
+      await openGroup('On [2 Dec](wmux:message/c-old)');
+      let answer: (v: unknown) => void = () => undefined;
+      message.mockImplementation(() => new Promise((done) => { answer = done; }));
+      await click('c-old');
+      act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
+      await act(async () => { answer({ ok: true, conversation: { kind: 'group', id: 'grp-000000a1' }, threadId: 'general', cardId: 'c-old', cards: [old('c-old', 'general')], earlier: false, later: false }); });
+      expect([openRowId(), !!q('[data-bots-message-panel]')]).toEqual([`bot:${LEAD}`, false]);
+    });
+
+    it('is a link in a bot\'s words alone and in its exact form', async () => {
+      await openGroup('[a](wmux:message/c2?x) [b](wmux:settings) [c]( wmux:message/c2) [d](WMUX:message/c2)');
+      expect(q('[data-bots-message-link]')).toBeNull();
+      act(() => root.unmount());
+      root = createRoot(container);
+      await openGroup('On [2 Dec](wmux:message/c2)', [], { kind: 'human' });
+      expect(q('[data-room-card-id="says"]')).not.toBeNull();
+      expect(q('[data-bots-message-link]')).toBeNull();
+    });
+  });
+
   it('a thread chip opens the thread beside the chat; the main timeline stays as it was', async () => {
     seedRooms();
     await render(<BotsPage />);
