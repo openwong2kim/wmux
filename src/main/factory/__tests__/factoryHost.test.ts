@@ -12,6 +12,7 @@ import {
 } from '../factoryHost';
 import { FACTORY_RPC_METHODS } from '../../../shared/botSurface';
 import { FACTORY_MIGRATION_STEPS, factoryMigrationMarkerPath } from '../migrate';
+import { createFilePersister } from '../versionedFile';
 
 let dir = '';
 
@@ -159,6 +160,21 @@ describe('registerFactoryRpc', () => {
     await disposing;
     await host.start();
     expect(calls).toEqual(['start slow', 'dispose next', 'dispose slow']);
+  });
+
+  it('dispose ends once the saves still under way have ended, a failed one included', async () => {
+    const file = path.join(dir, 'late.json');
+    registerFactoryRpcModule('groups', () => ({
+      dispose: () => {
+        void createFilePersister(file, () => ({ version: 1 }), { durable: true }).schedule();
+        void createFilePersister(path.join(file, 'under-a-file.json'), () => ({ version: 1 })).schedule().catch(() => undefined);
+      },
+    }));
+    const host = registerFactoryRpc(new RpcRouter(), deps());
+    await host.start();
+    expect(fs.existsSync(file)).toBe(false);
+    await host.dispose();
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ version: 1 });
   });
 
   it('quit stops every module before any dispose, so a dispose that never ends cannot keep a module running', async () => {

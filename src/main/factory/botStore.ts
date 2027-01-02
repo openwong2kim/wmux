@@ -644,7 +644,7 @@ export class BotStore implements BotDirectoryApi {
       const kept = (usage[id] as { sent?: { lostUpTo?: unknown; webUses?: { from?: unknown } } } | undefined)?.sent;
       if (u.sent?.lostUpTo !== kept?.lostUpTo || u.sent?.webUses?.from !== kept?.webUses?.from) migrated = true;
     }
-    if (migrated) void this.persister.schedule().catch((err) => console.warn(`[factory] bots.json write failed: ${String(err)}`));
+    if (migrated) void this.persister.schedule(true).catch((err) => console.warn(`[factory] bots.json write failed: ${String(err)}`));
   }
 
   /** The triage bots the last load moved to the current default triggers. */
@@ -687,11 +687,13 @@ export class BotStore implements BotDirectoryApi {
 
   /** Resolves once the current state is on disk. */
   flush(): Promise<void> {
-    return this.persister.schedule();
+    return this.persister.schedule(true);
   }
 
+  /** A bot itself changed: that save is flushed, so it survives a power
+   *  failure. Usage counts, written at every turn, are not (mutateUsage). */
   private changed(): void {
-    void this.persister.schedule().catch((err) => console.warn(`[factory] bots.json write failed: ${String(err)}`));
+    void this.persister.schedule(true).catch((err) => console.warn(`[factory] bots.json write failed: ${String(err)}`));
     for (const l of [...this.listeners]) {
       try {
         l();
