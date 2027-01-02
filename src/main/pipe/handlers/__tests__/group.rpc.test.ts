@@ -154,7 +154,7 @@ describe('repair of a damaged list', () => {
     const bad = { version: 1, migrated: true, groups: [SHIP, { ...SHARED, name: 'Release', memberIds: 'x' }, { ...SHIP, id: 'grp-0000beef', threadId: 'group:grp-0000beef', workspaceId: 'quiet', name: 7 }, { ...SHIP, id: 'grp-0000dead', threadId: 'group:grp-0000dead', memberIds: 'x', deletedAt: 0 }] };
     const store = broken(bad);
     const now = Date.now();
-    expect(repair(store, 'Repaired')).toEqual({ ok: true });
+    expect(await repair(store, 'Repaired')).toEqual({ ok: true });
     for (const s of [store, await reloaded(store)]) {
       expect(s.damaged()).toBe(false);
       expect(shown(s)).toEqual([['talked', 'own', 'Ship', 2], ['talked', 'general', 'Release', 0], ['quiet', 'own', 'Repaired', 0]]);
@@ -176,7 +176,7 @@ describe('repair of a damaged list', () => {
     const store = broken({ version: 1, migrated: true, groups: [{ ...SHARED, deletedAt: 5 }, { id: 'broken' }, { ...SHIP, threadId: undefined, id: 'grp-0000beef', workspaceId: 'quiet', name: 'Plans' }, { ...SHIP, workspaceId: undefined, name: 'Nowhere' }] });
     const now = Date.now();
     for (const ws of ['quiet', 'solo', 'no-bots-yet']) expect(readers(store, ws, 'general', now)).toEqual([]);
-    expect(repair(store)).toEqual({ ok: true });
+    expect(await repair(store)).toEqual({ ok: true });
     for (const s of [store, await reloaded(store)]) {
       expect(shown(s)).toEqual([['quiet', 'general', 'Plans', 0], ['quiet', 'own', 'Plans', 0], ['solo', 'general', 'Shared chat (repaired)', 0]]);
       for (const ws of ['quiet', 'solo']) expect(readers(s, ws, 'general', now)).toEqual([]);
@@ -198,7 +198,7 @@ describe('repair of a damaged list', () => {
     const now = Date.now();
     const store = broken(bad, good);
     expect([store.damaged(), store.list()]).toEqual([true, []]);
-    expect(repair(store)).toEqual({ ok: true });
+    expect(await repair(store)).toEqual({ ok: true });
     for (const s of [store, await reloaded(store)]) {
       expect(shown(s)).toEqual([['talked', 'own', 'Ship', 0], ['talked', 'general', '', 0]]);
       for (const t of ['general', CHAT]) expect(readers(s, 'talked', t, now)).toEqual([]);
@@ -210,7 +210,7 @@ describe('repair of a damaged list', () => {
     for (const backup of [undefined, '{"version":1,', { version: 1, groups: [SHIP] }]) {
       fs.rmSync(path.join(dir, 'factory'), { recursive: true, force: true });
       const none = broken(bad, backup);
-      expect(repair(none)).toEqual({ ok: true });
+      expect(await repair(none)).toEqual({ ok: true });
       for (const s of [none, await reloaded(none)]) {
         expect(shown(s).filter((g) => g[1] === 'general')).toEqual(['talked', 'quiet', 'solo'].map((ws) => [ws, 'general', 'Shared chat (repaired)', 0]));
         for (const ws of [...WS, 'no-bots-yet']) expect(readers(s, ws, 'general', now)).toEqual([]);
@@ -220,20 +220,59 @@ describe('repair of a damaged list', () => {
     }
   });
 
-  it('changes nothing for a list a newer wmux wrote, before the bots are loaded, or when the file cannot be kept; one put right by hand is read', () => {
+  it('changes nothing for a list a newer wmux wrote, before the bots are loaded, or when the file cannot be kept; one put right by hand is read', async () => {
     const newer = broken({ version: 2, groups: [] });
-    expect(repair(newer)).toMatchObject({ ok: false, message: expect.stringContaining('newer version of wmux') });
+    expect(await repair(newer)).toMatchObject({ ok: false, message: expect.stringContaining('newer version of wmux') });
     const store = broken({ version: 1, groups: {} });
     const early = new GroupStore(groupsFilePath(dir), { bots: () => null, log: () => undefined });
     early.load();
-    expect(repair(early)).toMatchObject({ ok: false, code: 'not_started' });
+    expect(await repair(early)).toMatchObject({ ok: false, code: 'not_started' });
     fs.writeFileSync(path.join(dir, 'factory', 'corrupted'), '');
-    expect(repair(store)).toMatchObject({ ok: false, code: 'error', message: expect.stringContaining('nothing was changed') });
+    expect(await repair(store)).toMatchObject({ ok: false, code: 'error', message: expect.stringContaining('nothing was changed') });
     expect([newer, early, store].map((s) => s.damaged())).toEqual([true, true, true]);
     fs.writeFileSync(groupsFilePath(dir), JSON.stringify({ version: 1, migrated: true, groups: [SHIP] }));
-    expect(repair(store)).toEqual({ ok: true });
+    expect(await repair(store)).toEqual({ ok: true });
     expect(shown(store)).toEqual([['talked', 'own', 'Ship', 2]]);
-    expect(repairGroups({}, { store: () => null })).toMatchObject({ ok: false, code: 'not_started' });
+    // Also when only an entry was damaged as wmux started.
+    const part = broken({ version: 1, migrated: true, groups: [{ ...SHIP, memberIds: 'x' }] });
+    fs.writeFileSync(groupsFilePath(dir), JSON.stringify({ version: 1, migrated: true, groups: [SHIP] }));
+    expect(await repair(part)).toEqual({ ok: true });
+    expect(shown(part)).toEqual([['talked', 'own', 'Ship', 2]]);
+    expect(await repairGroups({}, { store: () => null })).toMatchObject({ ok: false, code: 'not_started' });
+  });
+
+  it('goes by the backup where the file is cut short or gone: keeps both, refuses a newer one, and what an earlier repair closed stays so', async () => {
+    const at = groupsFilePath(dir);
+    const newer = broken('{"version":2,', { version: 2, groups: [] });
+    expect(await repair(newer)).toMatchObject({ ok: false, message: expect.stringContaining('newer version of wmux') });
+    fs.rmSync(path.join(dir, 'factory'), { recursive: true, force: true });
+    // The list was read from the backup, one entry of it damaged.
+    const bak = { version: 1, migrated: true, groups: [{ ...SHIP, name: 7 }] };
+    const cut = broken('{"version":1,', bak);
+    expect(await repair(cut)).toEqual({ ok: true });
+    expect(kept().sort()).toEqual(['{"version":1,', JSON.stringify(bak)].sort());
+    await cut.flush();
+    fs.rmSync(path.join(dir, 'factory'), { recursive: true, force: true });
+    broken('', bak);
+    fs.rmSync(at);
+    const gone = rig().store;
+    expect(gone.damaged()).toBe(true);
+    expect(await repair(gone, 'Repaired')).toEqual({ ok: true });
+    expect(shown(await reloaded(gone))).toEqual([['talked', 'own', 'Repaired', 0]]);
+    fs.rmSync(path.join(dir, 'factory'), { recursive: true, force: true });
+    const again = broken({ version: 1, groups: {} }, { version: 1, migrated: true, groups: [], sharedClosedUntil: 50 });
+    expect(await repair(again)).toEqual({ ok: true });
+    for (const s of [again, await reloaded(again)]) expect([readers(s, 'no-bots-yet', 'general', 50), readers(s, 'no-bots-yet', 'general', 51).length]).toEqual([[], 6]);
+  });
+
+  it('a change that could not be saved is not dropped by reading the file again', async () => {
+    const store = broken({ version: 1, migrated: true, groups: [{ ...SHIP, name: 7 }] });
+    const write = vi.spyOn(fs.promises, 'rename').mockRejectedValue(Object.assign(new Error('the disk is full'), { code: 'ENOSPC' }));
+    expect(createGroup({ workspaceId: 'quiet', name: 'New', memberIds: [C, D] }, { store: () => store })).toMatchObject({ ok: true });
+    await store.flush().catch(() => undefined);
+    write.mockRestore();
+    expect(await repair(store, 'Repaired')).toEqual({ ok: true });
+    expect(shown(await reloaded(store))).toEqual([['quiet', 'own', 'New', 2], ['talked', 'own', 'Repaired', 0]]);
   });
 });
 

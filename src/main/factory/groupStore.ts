@@ -91,6 +91,16 @@ export function parseStoredGroup(raw: unknown): StoredGroup | null {
 
 const invalid = (field: 'name' | 'members' | 'workspace', message: string): BotGroupRefusal => ({ ok: false, code: 'invalid', field, message });
 
+/** A file of the list as it is, or null when it is no JSON object. */
+function rawList(file: string): Record<string, unknown> | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+    return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 export class GroupStore {
   private groups: StoredGroup[] = [];
   private migratedFlag = false;
@@ -101,6 +111,8 @@ export class GroupStore {
   /** Set by a repair that could not tell which workspaces had a shared chat:
    *  where no entry says, no bot reads `general` up to then. */
   private sharedClosedUntil: number | null = null;
+  /** The last save failed: the file is older than what is here. */
+  private unsaved = false;
   private readonly persister: FilePersister;
   private readonly now: () => number;
   private readonly newId: () => string;
@@ -183,31 +195,35 @@ export class GroupStore {
    *  a list that cannot be read at all, give each workspace they close one. A
    *  group chat of its own whose workspace is not told does not come back.
    *  `unnamed`: the name for those whose name cannot be read. */
-  repair(unnamed: string): { ok: true } | BotGroupRefusal {
+  async repair(unnamed: string): Promise<{ ok: true } | BotGroupRefusal> {
     // It may have been put right by hand meanwhile.
-    if (this.unreadable) this.load();
+    await this.persister.settled();
+    if (!this.unsaved) this.load();
     const bots = this.opts.bots?.() ?? null;
     if (!bots) return { ok: false, code: 'not_started', message: 'The bots are not loaded yet. Try again in a moment.' };
     const whole = this.unreadable !== null;
-    if (!whole && this.lost.length === 0) {
+    if (!this.damaged()) {
       this.told();
       return { ok: true };
     }
-    if (whole && this.ofNewerWmux()) return { ok: false, code: 'store_unreadable', message: 'A newer version of wmux saved the group chats. Update wmux to open them.' };
-    // The save moves the file onto its backup.
-    let backup: Record<string, unknown> | null = null;
-    try {
-      backup = whole ? readVersionedFile(`${this.file}.bak`, GROUPS_FILE_VERSION) : null;
-      if (backup) copyToQuarantineSync(`${this.file}.bak`, 'the backup of the list of group chats, before its repair');
-    } catch {
-      backup = null;
+    const bak = `${this.file}.bak`;
+    const raws = [this.file, bak].map(rawList);
+    if (whole && raws.some((r) => typeof r?.version === 'number' && r.version > GROUPS_FILE_VERSION)) {
+      return { ok: false, code: 'store_unreadable', message: 'A newer version of wmux saved the group chats. Update wmux to open them.' };
     }
-    try {
-      copyToQuarantineSync(this.file, 'the list of group chats, before its repair');
-    } catch (err) {
-      return { ok: false, code: 'error', message: `factory/groups.json could not be copied aside, so nothing was changed: ${String(err)}` };
+    const backup = whole && raws[1]?.version === GROUPS_FILE_VERSION && Array.isArray(raws[1].groups) ? raws[1] : null;
+    // Both: the list may have been read from its backup, and the saves that
+    // follow write over it.
+    for (const file of [bak, this.file]) {
+      if (!fs.existsSync(file)) continue;
+      try {
+        copyToQuarantineSync(file, 'the list of group chats, before its repair');
+      } catch (err) {
+        if (file === this.file) return { ok: false, code: 'error', message: `factory/groups.json could not be copied aside, so nothing was changed: ${String(err)}` };
+        this.log(`the backup of ${path.basename(this.file)} was not copied aside: ${String(err)}`);
+      }
     }
-    const entries = backup && Array.isArray(backup.groups) ? (backup.groups as unknown[]) : this.lost;
+    const entries = backup ? (backup.groups as unknown[]) : this.lost;
     const at = this.now();
     const label = normalizeGroupName(unnamed) ?? 'Shared chat (repaired)';
     const put = (workspaceId: string, threadId: ThreadId, name: string, deletedAt?: unknown): void => {
@@ -217,7 +233,7 @@ export class GroupStore {
     };
     // Which workspaces had a shared chat is told by a backup made after the move
     // of rooms into groups, and by nothing else.
-    let everywhere = whole && !(Array.isArray(backup?.groups) && backup?.migrated === true);
+    let everywhere = whole && backup?.migrated !== true;
     for (const entry of entries) {
       const r = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
       const thread = parseThreadId(r.threadId);
@@ -235,21 +251,16 @@ export class GroupStore {
     if (everywhere) {
       for (const ws of new Set(bots.map((b) => b.workspaceId))) put(ws, GENERAL_THREAD, label);
       this.sharedClosedUntil = at;
+    } else if (whole) {
+      // What an earlier repair closed stays so.
+      const until = raws.flatMap((r) => (typeof r?.sharedClosedUntil === 'number' ? [r.sharedClosedUntil] : []));
+      if (until.length > 0) this.sharedClosedUntil = Math.max(...until);
     }
     this.lost = [];
     this.unreadable = null;
     if (whole) this.migratedFlag = true;
     this.changed();
     return { ok: true };
-  }
-
-  private ofNewerWmux(): boolean {
-    try {
-      const v = (JSON.parse(fs.readFileSync(this.file, 'utf8')) as { version?: unknown } | null)?.version;
-      return typeof v === 'number' && v > GROUPS_FILE_VERSION;
-    } catch {
-      return false;
-    }
   }
 
   /** Why a bot may not post in a group chat's thread: it is not in it, the
@@ -409,7 +420,10 @@ export class GroupStore {
   }
 
   private changed(): void {
-    void this.persister.schedule().catch((err) => this.log(`${path.basename(this.file)} not written: ${String(err)}`));
+    void this.persister.schedule().then(() => { this.unsaved = false; }, (err) => {
+      this.unsaved = true;
+      this.log(`${path.basename(this.file)} not written: ${String(err)}`);
+    });
     this.told();
   }
 
