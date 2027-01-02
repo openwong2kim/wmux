@@ -98,6 +98,25 @@ grant), `enter to confirm · esc to cancel` under Fetch, and under the plan
 is set. The countdown reads `⚠ Claude Code will automatically block this
 request in 1:59, to avoid holding up an unattended session` (2.1.337 already).
 
+A background agent's dialog while the lead has nothing to do (2.1.339 and
+2.1.358, 2027-01-02, 30 to 120 columns) has a longer key row: `tab to amend ·
+ctrl+x ctrl+k twice to stop background agents · esc to cancel`, without the
+first part on a standing grant; the front is what a narrow pane cuts
+(`tab to amend · ctrl+x ctr… · esc to cancel`). After one `ctrl+x ctrl+k` it
+says `again` for `twice` until the second. Fetch keeps its own key row, and so do
+all dialogs of the lead, its questions and its plan included; an agent has no
+AskUserQuestion. Below some 47 columns the title `Bash command · from the
+<name> agent` is drawn in two columns, each wrapped on its own. `<name>` is the
+agent's `name`, else its type. While two dialogs wait, the title row ends in
+`1 of 2`, and the second one keeps its `2 of 2` once the first is answered.
+Refusing such a dialog (`No` or `Esc`) ends neither the agent nor the lead's turn.
+
+The hooks of an agent's call carry its `agent_id` (PermissionRequest has no
+`tool_use_id`). The call is in `<session>/subagents/agent-<agent_id>.jsonl` next
+to the lead's transcript within a second of the hook, not yet when the hook
+runs. The lead's Stop lists the agents that still run in `background_tasks`; it
+can come with an agent's dialog up, and does each time another agent ends.
+
 The plan shown is the plan file's text, whatever `plan` the call itself carries
 (measured on 2.1.283, 2.1.311, 2.1.339 and 2.1.358 with another text and with
 none). The PermissionRequest hook and the transcript's `tool_use` both carry the
