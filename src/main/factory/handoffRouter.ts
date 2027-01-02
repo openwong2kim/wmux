@@ -421,6 +421,8 @@ interface RouteSpec {
   /** The marks of the card it carries (a room mention), null for none; absent:
    *  the sender's live conversation's. */
   marks?: CardMarks | null;
+  /** wmux says it for the bot: not one of the bot's own (countInTurn). */
+  byMain?: true;
 }
 
 /** The idempotency key of the message a card's mention sends one bot. */
@@ -932,6 +934,7 @@ export class HandoffRouter {
     const h = this.records.get(handoffId);
     if (!h || h.from.kind !== 'bot' || (h.kind !== 'dispatch' && h.kind !== 'message') || this.answered(h.id)) return;
     this.route(bot, {
+      byMain: true,
       kind: 'refusal',
       title: 'Not taken: this bot needs a new conversation first',
       body: 'wmux did not send it your words: its conversation may hold signed-in data, and it goes to the web by itself. The owner was told. Do not send it again before the owner says so.',
@@ -942,15 +945,17 @@ export class HandoffRouter {
   }
 
   /** How many handoffs and questions the bot's turn has put on record, refused
-   *  ones too: each takes the place of an older one (MAX_RECORDS). */
-  private inTurn(wake: RunningWake | null): { key: string; count: number } | null {
-    const key = wake ? `${wake.wakeId}#${wake.attempt}` : null;
-    return key ? { key, count: this.sentInTurn.get(key) ?? 0 } : null;
+   *  ones too: each takes the place of an older one (MAX_RECORDS). Outside a
+   *  turn, what it has in this hour. */
+  private inTurn(wake: RunningWake | null, botId: string): { key: string; count: number; max: number; words: string } {
+    const key = wake ? `${wake.wakeId}#${wake.attempt}` : `${botId}@${Math.floor(this.now() / 3600_000)}`;
+    const max = wake ? HANDOFF_LIMITS.MAX_PER_RUN : HANDOFF_LIMITS.MAX_PER_HOUR;
+    return { key, count: this.sentInTurn.get(key) ?? 0, max, words: wake ? `one turn sends at most ${max} handoffs and questions` : `outside a turn a bot sends at most ${max} handoffs and questions an hour` };
   }
 
-  private countInTurn(wake: RunningWake | null, result: HandoffResult): HandoffResult {
-    const turn = this.inTurn(wake);
-    if (!turn || result.duplicate || (!result.ok && result.handoffId === undefined)) return result;
+  private countInTurn(wake: RunningWake | null, botId: string, result: HandoffResult): HandoffResult {
+    const turn = this.inTurn(wake, botId);
+    if (result.duplicate || (!result.ok && result.handoffId === undefined)) return result;
     this.sentInTurn.delete(turn.key);
     this.sentInTurn.set(turn.key, turn.count + 1);
     if (this.sentInTurn.size > 1000) {
@@ -963,16 +968,16 @@ export class HandoffRouter {
   /** Once a turn was told that it is over the limit, nothing more of it is put
    *  on record. A relay's hop still is, up to twice the limit: its coordinator
    *  hears that the relay stopped. */
-  private turnIsOver(wake: RunningWake | null, answers?: Handoff | null): HandoffResult | null {
-    const count = this.inTurn(wake)?.count ?? 0;
-    const max = HANDOFF_LIMITS.MAX_PER_RUN;
+  private turnIsOver(wake: RunningWake | null, botId: string, answers?: Handoff | null): HandoffResult | null {
+    const { count, max, words } = this.inTurn(wake, botId);
     if (count <= max || (answers && isRelayHop(answers) && count < 2 * max)) return null;
-    return { ok: false, code: 'max_per_run', message: `one turn sends at most ${max} handoffs and questions` };
+    return { ok: false, code: 'max_per_run', message: words };
   }
 
   private route(sender: BotBinding, spec: RouteSpec): HandoffResult {
     const wake = runningWake(this.opts.ports(), sender.botId);
-    return this.countInTurn(wake, this.routeOnce(sender, spec));
+    const result = this.routeOnce(sender, spec);
+    return spec.byMain ? result : this.countInTurn(wake, sender.botId, result);
   }
 
   private routeOnce(sender: BotBinding, spec: RouteSpec): HandoffResult {
@@ -982,7 +987,7 @@ export class HandoffRouter {
     const wake = runningWake(ports, sender.botId);
     const prior = this.byClientId(sender.botId, spec.clientHandoffId);
     if (prior) return prior.kind === 'ask_person' ? invalid('clientHandoffId was used for a question') : this.resultOf(prior, true);
-    const over = this.turnIsOver(wake, this.records.get(spec.replyTo ?? wake?.handoffId ?? ''));
+    const over = spec.byMain ? null : this.turnIsOver(wake, sender.botId, this.records.get(spec.replyTo ?? wake?.handoffId ?? ''));
     if (over) return over;
 
     // The chain continues from the replyTo, else from the handoff the
@@ -1114,9 +1119,10 @@ export class HandoffRouter {
       return refused;
     }
     // One turn starts at most MAX_PER_RUN handoffs, parentless ones included.
-    if ((this.inTurn(wake)?.count ?? 0) >= HANDOFF_LIMITS.MAX_PER_RUN) {
-      const refused = this.refuse(draft, 'max_per_run', `one turn sends at most ${HANDOFF_LIMITS.MAX_PER_RUN} handoffs`);
-      if (inRelay) this.stopRelay(draft.id, target.bot, `its turn reached the handoff limit (${HANDOFF_LIMITS.MAX_PER_RUN})`);
+    const turn = this.inTurn(wake, sender.botId);
+    if (!spec.byMain && turn.count >= turn.max) {
+      const refused = this.refuse(draft, 'max_per_run', turn.words);
+      if (inRelay) this.stopRelay(draft.id, target.bot, `its turn reached the handoff limit (${turn.max})`);
       return refused;
     }
     // Marked now, in the sender's turn, from the wake it is running; a reply
@@ -1704,7 +1710,7 @@ export class HandoffRouter {
       }
       const prior = this.byClientId(sender.botId, clientHandoffId);
       if (prior) return prior.kind === 'ask_person' ? this.resultOf(prior, true) : invalid('clientHandoffId was used for a handoff');
-      const over = this.turnIsOver(asking);
+      const over = this.turnIsOver(asking, sender.botId);
       if (over) return over;
       const from = botParty(sender);
       const id = newId('h');
@@ -1771,7 +1777,7 @@ export class HandoffRouter {
         ...(raised.busyWith ? { queuedBehind: raised.busyWith } : {}),
       };
     };
-    return this.serial(async () => this.countInTurn(asking, await ask()));
+    return this.serial(async () => this.countInTurn(asking, sender.botId, await ask()));
   }
 
   /** Main asks the owner for a bot about its stopped task (gateStop.ts):

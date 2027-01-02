@@ -374,7 +374,7 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     expect(h.router.list()).toHaveLength(HANDOFF_LIMITS.MAX_PER_RUN + 1);
     expect(await h.router.askPerson(binding(lead), { title: 'q', body: '' })).toMatchObject({ ok: false, code: 'max_per_run' });
     expect(h.router.list()).toHaveLength(HANDOFF_LIMITS.MAX_PER_RUN + 1);
-    // The next turn starts anew. One refused send said again is one, and leaves room for others.
+    // The next turn starts anew. One refused send said again is one.
     h.wake.id = { wakeId: 'w-3', attempt: 1 } as never;
     for (let i = 0; i < 50; i += 1) expect(h.router.send(binding(lead), { kind: 'result', replyTo: 'h-made-up', title: 'r', body: '', clientHandoffId: 'same' })).toMatchObject({ ok: false, code: 'no_addressee' });
     expect(send()).toMatchObject({ code: 'no_addressee' });
@@ -382,6 +382,29 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     h.wake.id = { wakeId: 'w-2', attempt: 1 } as never;
     for (let i = 0; i < 40; i += 1) await h.router.askPerson(binding(lead), { title: `q${i}`, body: '' });
     expect(h.router.list({ limit: 200 })).toHaveLength(2 * (HANDOFF_LIMITS.MAX_PER_RUN + 1) + 2);
+  });
+
+  it('outside a turn a bot has a count an hour of its own', async () => {
+    const [lead, other] = [bot('ws1', 'lead'), bot('ws2', 'lead')];
+    const h = await harness([lead, other]);
+    h.wake.id = null;
+    const send = (by = lead) => h.router.send(binding(by), { kind: 'result', replyTo: 'h-made-up', title: 'r', body: '' });
+    const answers = Array.from({ length: HANDOFF_LIMITS.MAX_PER_HOUR + 20 }, () => send());
+    expect(answers[HANDOFF_LIMITS.MAX_PER_HOUR]).toMatchObject({ ok: false, code: 'no_addressee' });
+    expect(answers.at(-1)).toEqual({ ok: false, code: 'max_per_run', message: 'outside a turn a bot sends at most 120 handoffs and questions an hour' });
+    expect(h.router.list({ limit: 200 })).toHaveLength(HANDOFF_LIMITS.MAX_PER_HOUR + 1);
+    // Another bot, a turn of this one, and its next hour.
+    expect(send(other)).toMatchObject({ code: 'no_addressee' });
+    h.wake.id = { wakeId: 'w-1', attempt: 1 } as never;
+    expect(send()).toMatchObject({ code: 'no_addressee' });
+    h.wake.id = null;
+    // What wmux answers for it is no send of its own.
+    const asked = h.router.send(binding(other), { kind: 'message', toBotId: lead.id, title: 'Look at this', body: '' });
+    if (!asked.ok) throw new Error(asked.message);
+    h.router.sendBackApart(binding(lead), asked.handoffId);
+    expect(h.router.list({ limit: 200 }).find((x) => x.replyTo === asked.handoffId)).toMatchObject({ kind: 'refusal' });
+    now += 3600_000;
+    expect(send()).toMatchObject({ code: 'no_addressee' });
   });
 
   it('a wake the queue does not take is a failed hop: refused, not left delivered', async () => {
