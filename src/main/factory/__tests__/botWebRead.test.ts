@@ -216,6 +216,15 @@ describe('web_read', () => {
     for (const url of [...own, 'https://watched.example/notices', site[0]]) expect(await read(url), url).toMatchObject({ ok: true });
   });
 
+  it('in such a turn addresses kept with the routine open, and count as its picks unless they are the owner\'s own words', async () => {
+    running = item({ kind: 'routine', routineId: 'r-1', dueAt: 1, page: true });
+    notePage(BOT, 'https://watched.example/notices');
+    const kept = [1, 2, 3].map((i) => `https://other.example/${i}`);
+    noteOwnerAddresses(BOT, { hosts: [], urls: kept });
+    const { read } = reader();
+    expect((await Promise.all(kept.map((u) => read(u)))).map((r) => r.ok)).toEqual([true, true, false]);
+  });
+
   it('in such a turn a search names no site; in any other it may', async () => {
     const gate = () => new BotWebGate(BOT, { enabled: () => true, ended: () => false, mark: async () => undefined });
     const named = [{ query: 'car park', allowed_domains: ['evil.example'] }, { query: 'car park site:evil.example' }, { query: 'allinurl:evil.example car park' }, { query: 'car park SITE\uff1aevil.example' }, { query: 'domain : evil.example' }];

@@ -364,6 +364,19 @@ describe('RoutineStore', () => {
     for (const now of ['unreadable', null] as const) { closed = now; const s = set(r, A, {}); expect(s.ok && s.routine.threadId).toBeUndefined(); }
   });
 
+  it('a change that names no thread leaves the routine where it is, in the 1:1 too', () => {
+    let closed: 'left' | null = 'left';
+    const r = rig({ closedThread: (_bot, thread) => (thread === 'general' ? closed : null) });
+    for (const [params, at] of [[{}, `dm:${A}`], [{ threadId: 'group:grp-0000aaaa' }, 'group:grp-0000aaaa']] as const) {
+      closed = 'left';
+      const made = set(r, A, params);
+      if (!made.ok) throw new Error('create');
+      closed = null;
+      expect(set(r, A, { routineId: made.routine.id, prompt: 'Other words.' }), at).toMatchObject({ ok: true, routine: { prompt: 'Other words.', threadId: at } });
+      expect(set(r, A, { routineId: made.routine.id, threadId: 'general' })).toMatchObject({ ok: true, routine: { threadId: 'general' } });
+    }
+  });
+
   it('a move counts as told once its card is stored, and a quit right after it tells it no second time', async () => {
     let closed: 'left' | null = null;
     const r = rig({ closedThread: () => closed });

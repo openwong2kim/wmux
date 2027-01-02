@@ -88,7 +88,7 @@ import { createFilePersister, readVersionedFile, type FilePersister } from './ve
 import type { WakeQueue } from './wakeQueue';
 import { readTimeZone } from '../timeZone';
 import { hasHiddenText } from '../../shared/botTextScan';
-import { ownerAddresses, parseOwnerAddresses, type RoutineWeb, type OwnerAddresses } from './webAddresses';
+import { ownerAddresses, parseOwnerAddresses, routineWeb, type RoutineWeb, type OwnerAddresses } from './webAddresses';
 import { webAddress } from './webPage';
 import { WAKE_LIMITS, type WakeItem, type WakeState } from '../../shared/wake';
 
@@ -846,8 +846,9 @@ export class RoutineStore {
     return this.atCap(bot.botId) ? tooMany() : f;
   }
 
-  /** `had`: the apps of the routine that is changed. */
-  private fields(botId: string, params: RoutineSetParams, had?: readonly string[], fresh = params?.routineId === undefined): { ok: true; fields: RoutineFields } | Extract<RoutineResult, { ok: false }> {
+  /** `had`: the routine that is changed; what the call does not name of its
+   *  apps and its thread stays. */
+  private fields(botId: string, params: RoutineSetParams, had?: Pick<StoredRoutine, 'apps' | 'threadId'>, fresh = params?.routineId === undefined): { ok: true; fields: RoutineFields } | Extract<RoutineResult, { ok: false }> {
     const p = (params ?? {}) as Partial<RoutineSetParams>;
     const title = oneLine(p.title, ROUTINE_LIMITS.TITLE_MAX);
     if (!title) return bad(`title is required (one line, at most ${ROUTINE_LIMITS.TITLE_MAX} characters)`);
@@ -866,9 +867,9 @@ export class RoutineStore {
     }
     const quietHours = parseQuietHours(p.quietHours);
     if (typeof quietHours === 'string') return bad(quietHours);
-    const threadId = p.threadId === undefined ? undefined : parseThreadId(p.threadId);
+    const threadId = p.threadId === undefined ? had?.threadId : parseThreadId(p.threadId);
     if (threadId === null) return bad('threadId is not a thread id');
-    const apps = parseRoutineApps(p.apps ?? had ?? []);
+    const apps = parseRoutineApps(p.apps ?? had?.apps ?? []);
     if (typeof apps === 'string') return bad(apps);
     if (apps.length > 0) {
       // New files wake the bot, and a report from the apps never does.
@@ -900,7 +901,7 @@ export class RoutineStore {
    *  to keep with it, given those it has; the caller's, never the bot's. */
   set(bot: { botId: string; workspaceId: string }, params: RoutineSetParams, web: (fields: RoutineFields, had?: OwnerAddresses) => RoutineWeb = (_f, had) => had): RoutineResult {
     const p = (params ?? {}) as Partial<RoutineSetParams>;
-    const f = this.fields(bot.botId, params, p.routineId === undefined ? undefined : this.routines.find((x) => x.id === p.routineId && x.botId === bot.botId)?.apps);
+    const f = this.fields(bot.botId, params, p.routineId === undefined ? undefined : this.routines.find((x) => x.id === p.routineId && x.botId === bot.botId));
     if (!f.ok) return f;
     const { title, prompt, schedule, quietHours, threadId, apps } = f.fields;
     const now = this.now();
@@ -994,11 +995,17 @@ export class RoutineStore {
     const threadId = dmThreadId(bot.botId);
     const f = this.fields(bot.botId, { title: p.title, prompt: p.prompt, schedule: p.schedule, quietHours: p.quietHours, threadId } as RoutineSetParams);
     if (!f.ok) return f;
+    // A page's run may open what the owner wrote here, within its limits
+    // (PAGE_TURN_PICKS): they may have pasted it, so none is their own words.
+    const web = f.fields.schedule.kind === 'page' ? routineWeb({ hosts: [], urls: ownerAddresses(f.fields.prompt).urls }) : undefined;
+    if (web && 'tooMany' in web) return bad(web.tooMany);
     const owner: Party = { kind: 'human' };
     if (p.routineId !== undefined) {
       const r = this.routines.find((x) => x.id === p.routineId);
       if (!r || r.botId !== bot.botId || r.author !== 'owner') return { ok: false, code: 'not_found', message: `no routine ${String(p.routineId)} of yours for this bot` };
       if (r.state === 'done' && this.atCap(bot.botId)) return tooMany();
+      if (web) r.web = web;
+      else delete r.web;
       this.change(r, f.fields, owner);
       return { ok: true, routine: publicCopy(r) };
     }
@@ -1018,6 +1025,7 @@ export class RoutineStore {
       createdAt: now,
       updatedAt: now,
       ...dueAfter(schedule, now),
+      ...(web ? { web } : {}),
       author: 'owner',
     };
     this.routines.push(r);
@@ -1495,11 +1503,11 @@ export class RoutineStore {
   /** Where a routine runs and is told of. One started by new files or a page
    *  talks with the owner alone; so does one whose thread is no longer the bot's to post
    *  in. */
-  private threadOf(r: StoredRoutine): ThreadId {
+  threadOf(r: Pick<BotRoutine, 'botId' | 'workspaceId' | 'schedule' | 'threadId'>): ThreadId {
     return isWatched(r.schedule) || this.closedTo(r) ? dmThreadId(r.botId) : r.threadId ?? GENERAL_THREAD;
   }
 
-  private closedTo(r: StoredRoutine): keyof typeof ROUTINE_MOVED | null {
+  private closedTo(r: Pick<BotRoutine, 'botId' | 'workspaceId' | 'threadId'>): keyof typeof ROUTINE_MOVED | null {
     const at = (r.threadId ?? GENERAL_THREAD) as ThreadId;
     return at === dmThreadId(r.botId) ? null : this.deps.closedThread?.({ id: r.botId, workspaceId: r.workspaceId }, at) ?? null;
   }

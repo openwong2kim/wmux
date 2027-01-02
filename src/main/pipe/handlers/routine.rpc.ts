@@ -209,7 +209,7 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
       }
     }
     if (address) return proposeRoutine(bot, store, p, deps, address, true);
-    return answerBot(store.set({ botId: bot.botId, workspaceId: bot.workspaceId }, { ...(p as RoutineSetParams), ...(key ? { clientRoutineId: key } : {}) },
+    return answerBot(store, store.set({ botId: bot.botId, workspaceId: bot.workspaceId }, { ...(p as RoutineSetParams), ...(key ? { clientRoutineId: key } : {}) },
       (f, had) => routineAddresses(bot.botId, `${f.title}\n${f.prompt}`, (deps.ownerSaid ?? runningOwnerWords)(bot.botId), had, f.schedule.kind === 'page')));
   });
 
@@ -296,7 +296,7 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     const p = obj(raw);
     // Pausing is always allowed; a resumed routine wakes the bot later as clean work.
     if (p.paused !== true && (deps.guestWake ?? guestOfRunningWake)(ctx.bot.botId) !== false) return refuse('not_authorized', GUEST_TURN_STARTS_NO_WORKERS);
-    return answerBot(store.pause({ kind: 'bot', botId: ctx.bot.botId, workspaceId: ctx.bot.workspaceId }, p.routineId, p.paused));
+    return answerBot(store, store.pause({ kind: 'bot', botId: ctx.bot.botId, workspaceId: ctx.bot.workspaceId }, p.routineId, p.paused));
   });
 
   router.register(BOT_RPC.stopMyWork, async (_raw, ctx?: RpcContext) => {
@@ -330,9 +330,9 @@ function forBot(r: BotRoutine): BotRoutine {
   const { part: _part, ...stands } = page ?? { next: 0 };
   return { ...rest, ...(page ? { page: stands } : {}) };
 }
-/** With where its reports come, when that is the 1:1: the bot may have been
- *  asked elsewhere, or named another thread. */
-const answerBot = (r: RoutineResult): RoutineResult & { note?: string } => (r.ok ? { ...r, routine: forBot(r.routine), ...(r.routine.threadId === dmThreadId(r.routine.botId) ? { note: REPORTS_IN_DM } : {}) } : r);
+/** With where its reports come, when that is the 1:1, whatever thread is saved:
+ *  the bot may have been asked elsewhere, or named another thread. */
+const answerBot = (store: RoutineStore, r: RoutineResult): RoutineResult & { note?: string } => (r.ok ? { ...r, routine: forBot(r.routine), ...(store.threadOf(r.routine) === dmThreadId(r.routine.botId) ? { note: REPORTS_IN_DM } : {}) } : r);
 
 /** Who wrote the address of a page that is to be watched, when it was not the
  *  owner in their own words, exactly so, here or earlier in the conversation,
@@ -391,7 +391,7 @@ function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<Routine
     const around = near && ownerAskedTextProblem(near, true) === null ? near : null;
     const asked = service.proposeOwnerAsked(bot, { action: 'routine', routine: checked.fields, ...(address ? { address } : {}) }, around ? { ...proof, excerpt: around } : proof);
     if (!asked.ok) return { ok: false, code: asked.code === 'invalid' ? 'invalid_argument' : asked.code === 'too_many' || asked.code === 'not_started' ? asked.code : 'not_authorized', message: asked.message };
-    return { ok: true, pending: true, approvalId: asked.request.requestId, message: `${address ? ROUTINE_ADDRESS_PENDING : ROUTINE_PENDING}${checked.fields.threadId === dmThreadId(bot.botId) ? ` ${REPORTS_IN_DM}` : ''}` };
+    return { ok: true, pending: true, approvalId: asked.request.requestId, message: `${address ? ROUTINE_ADDRESS_PENDING : ROUTINE_PENDING}${store.threadOf({ ...checked.fields, botId: bot.botId, workspaceId: bot.workspaceId }) === dmThreadId(bot.botId) ?` ${REPORTS_IN_DM}` : ''}` };
   } catch {
     return refused;
   }

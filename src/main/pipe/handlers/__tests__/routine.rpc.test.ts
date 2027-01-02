@@ -48,7 +48,7 @@ function profile(id: string, extra: Partial<BotProfile> = {}): BotProfile {
   };
 }
 
-function rig(opts: { said?: string; savingFrom?: Parameters<typeof registerRoutineHandlers>[1]['savingFrom']; ownerWords?: boolean; guestWake?: boolean | 'unknown'; conversationTainted?: boolean; readFolder?: boolean; proposed?: unknown[]; quoted?: string[]; stop?: Parameters<typeof registerRoutineHandlers>[1]['stop'] } = {}) {
+function rig(opts: { said?: string; savingFrom?: Parameters<typeof registerRoutineHandlers>[1]['savingFrom']; ownerWords?: boolean; guestWake?: boolean | 'unknown'; conversationTainted?: boolean; readFolder?: boolean; proposed?: unknown[]; quoted?: string[]; stop?: Parameters<typeof registerRoutineHandlers>[1]['stop']; closedGeneral?: () => 'left' | 'unreadable' | null } = {}) {
   const store = new RoutineStore({
     file: routinesPath(dir),
     bots: () => ({ get: (id: string) => profile(id) }),
@@ -59,6 +59,8 @@ function rig(opts: { said?: string; savingFrom?: Parameters<typeof registerRouti
     apps: () => null,
     appsProblem: () => null,
     pageRefusal: () => null,
+    filesFolder: () => null,
+    closedThread: (_bot, thread) => (thread === 'general' ? opts.closedGeneral?.() ?? null : null),
     log: () => undefined,
   });
   stores.push(store);
@@ -118,6 +120,40 @@ describe('a routine that a changed page starts', () => {
     expect(proposed).toHaveLength(3);
     expect(proposed[0]).toMatchObject({ action: 'routine', routine: { schedule: { url: 'https://example.com/notices' }, threadId: `dm:${A}` } });
     expect(r.store.list(A)).toHaveLength(1);
+  });
+
+  it('keeps the addresses the owner wrote in the form\'s prompt, and no other site of theirs; a change takes them anew', async () => {
+    const r = rig();
+    const owner = (prompt: string, more: Record<string, unknown> = {}) => r.store.ownerSet({ botId: A, workspaceId: 'ws-1' }, { ...on(PAGE, { prompt }), botId: A, ...more } as never);
+    const made = owner('Compare it with https://example.org/list and shop.example');
+    if (!made.ok) throw new Error(made.message);
+    const web = () => r.store.get(made.routine.id)?.web;
+    const kept = { hosts: [], urls: ['https://example.org/list', 'https://shop.example/'] };
+    expect(web()).toEqual(kept);
+    await r.store.flush();
+    expect(rig().store.get(made.routine.id)?.web).toEqual(kept);
+    expect(owner('Only https://example.org/b', { routineId: made.routine.id })).toMatchObject({ ok: true });
+    expect(web()).toEqual({ hosts: [], urls: ['https://example.org/b'] });
+    expect(owner('Tell me of each.', { routineId: made.routine.id })).toMatchObject({ ok: true });
+    expect(web()).toBeUndefined();
+    expect(owner(Array.from({ length: 21 }, (_, i) => `https://example.org/${i}`).join(' '))).toMatchObject({ ok: false, message: expect.stringContaining('at most 20 web addresses') });
+  });
+
+  it('the bot is told of the 1:1 whenever a routine runs there, whatever thread is saved', async () => {
+    startConversation(A, { tainted: false, signedIn: false });
+    const note = { note: expect.stringContaining('1:1') };
+    const files = { schedule: { kind: 'files', folder: path.resolve('/d/in') }, clientRoutineId: undefined };
+    let closed: 'unreadable' | null = null;
+    const r = rig({ said: 'set it', closedGeneral: () => closed });
+    expect(await r.call(ROUTINE_RPC.set, { ...params, ...files }, bot)).toMatchObject({ ok: true, ...note });
+    const open = await r.call(ROUTINE_RPC.set, { ...params, clientRoutineId: 'k-3' }, bot) as { routine: { id: string } };
+    expect(open).not.toHaveProperty('note');
+    // General is closed while the list of group chats cannot be read.
+    closed = 'unreadable';
+    expect(await r.call(ROUTINE_RPC.set, { ...params, clientRoutineId: 'k-4' }, bot)).toMatchObject({ ok: true, ...note });
+    // On the owner's card the same.
+    const proposing = rig({ conversationTainted: true, proposed: [], readFolder: false });
+    expect(await proposing.call(ROUTINE_RPC.set, { ...params, ...files }, bot)).toMatchObject({ pending: true, message: expect.stringContaining('1:1 with the owner') });
   });
 
   it('changes its other words without asking, not its address; written earlier in the conversation is written', async () => {
