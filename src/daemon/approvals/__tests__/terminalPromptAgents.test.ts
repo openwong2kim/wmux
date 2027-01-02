@@ -575,15 +575,26 @@ describe('an allow comes back', () => {
     void t.hook();
     await t.registry.dialogGoneFromScreen('pty-a');
     expect(t.registry.subagentAsks('pty-a')).toBe(true);
-    t.h.now += 60_000;
-    for (let i = 0; i < 3; i++) await t.registry.dialogGoneFromScreen('pty-a');
-    // Looks in a row count from their first, which came before the request.
-    expect(t.registry.subagentAsks('pty-a')).toBe(true);
-    t.h.rows = WHOLE.frames[0]!.screen;
-    await t.registry.dialogGoneFromScreen('pty-a');
-    t.h.rows = noDialog;
+    // Its dialog had seconds to be drawn before the first of the last two looks.
+    t.h.now += 4_000;
     for (let i = 0; i < 2; i++) await t.registry.dialogGoneFromScreen('pty-a');
+    expect(t.registry.subagentAsks('pty-a')).toBe(true);
+    t.h.now += 2_000;
+    await t.registry.dialogGoneFromScreen('pty-a');
+    expect(t.registry.subagentAsks('pty-a')).toBe(true);
+    await t.registry.dialogGoneFromScreen('pty-a');
     expect(t.registry.subagentAsks('pty-a')).toBe(false);
+  });
+
+  it('however many empty looks there were before the request: the watch ends a few looks later', async () => {
+    const t = await blocked();
+    t.h.rows = noDialog;
+    for (let i = 0; i < 20; i++) { await t.registry.dialogGoneFromScreen('pty-a'); t.h.now += 3_000; }
+    expect(t.registry.subagentAsks('pty-a')).toBe(false);
+    await t.hook(edit, OTHER);
+    let looks = 0;
+    for (; t.registry.subagentAsks('pty-a') && looks < 20; looks++) { await t.registry.dialogGoneFromScreen('pty-a'); t.h.now += 3_000; }
+    expect(looks).toBe(4);
   });
 
   it('when the agent that asked ends', async () => {
