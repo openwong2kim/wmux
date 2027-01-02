@@ -72,6 +72,8 @@ import {
   parseTerminalPrompt,
   terminalPromptAnswerability,
   hasKnownDialog,
+  mayEndIn,
+  shownEnd,
   titleFromSubagent,
   titleSaysUnsandboxed,
   toolOfDialog,
@@ -418,9 +420,9 @@ interface DialogRead {
   readAt?: number;
   /**
    * `parsed` is the whole dialog, read on a taller screen (wholeDialog), and
-   * this is the fingerprint of the part the pane shows. All else is the pane's.
+   * this is the part the pane shows. All else is the pane's.
    */
-  shownFp?: string;
+  shown?: ParsedTerminalPrompt;
 }
 
 /** The tool call a dialog is bound to (transcript, or the PermissionRequest hook). */
@@ -616,8 +618,16 @@ function rivalsOf(uses: SessionToolUses, agentId: string | undefined, callId: st
  * name or type at most, which two may share, and the hook of another call may be
  * late or lost. So every other waiting call must be proven not to fit, which
  * without the title none is (mayBeDialogOf). `undefined`: the lead's, under its title.
+ *
+ * For a dialog read on a taller screen the pane itself shows only the end, and the
+ * key goes to the pane: some of the call's own command must be seen there, and no
+ * other waiting call may end in the same rows.
  */
-function nobodyElseFits(parsed: ParsedTerminalPrompt, rivals: readonly PendingToolUse[] | null | undefined): boolean {
+function nobodyElseFits({ parsed, shown }: Pick<DialogRead, 'parsed' | 'shown'>, command: string, rivals: readonly PendingToolUse[] | null | undefined): boolean {
+  if (shown) {
+    const end = shownEnd(shown, command);
+    if (!end || !rivals || rivals.some((c) => mayEndIn(shown, end, c.name, c.input))) return false;
+  }
   return rivals === undefined || (rivals !== null && !rivals.some((c) => mayBeDialogOf(parsed, c.name, c.input)));
 }
 
@@ -647,8 +657,12 @@ function agentBinding(evidence: PermissionEvidence, agentId: string, uses: Sessi
 
 /** How often a dialog is drawn taller for a card before it is taken for one that does not come out whole. */
 const TALL_LOOKS_MAX = 3;
-/** How often a card waits for a calm pane to read its dialog whole. */
+/** A card whose dialog was not read whole yet tries again after this long, and after some tries after the longer time. */
 const TALL_RETRY_MS = 5_000;
+const TALL_RETRY_SLOW_MS = 30_000;
+const TALL_TRIES_OFTEN = 5;
+/** How often it asks whether the pane is calm. */
+const TALL_POLL_MS = 1_000;
 /** A request younger than this may not have its dialog drawn yet. */
 const REQUEST_DRAWN_MS = 5_000;
 
@@ -790,10 +804,13 @@ export interface ApprovalRegistryDeps {
   /**
    * `terminal_prompt` — what the agent draws on a screen tall enough for its
    * whole dialog: the pane's program gets that size for a moment, and has the
-   * pane's own again when this resolves. `busy`: not now, nothing was touched.
+   * pane's own again when this resolves. `bytes`: the pane's output count (as in
+   * PromptScreenMark) right then. `busy`: not now, nothing was touched.
    * Absent where that cannot be done.
    */
-  readTallPrompt?: (sessionId: string) => Promise<{ rows: readonly string[]; cols: number } | 'busy' | null>;
+  readTallPrompt?: (sessionId: string) => Promise<{ rows: readonly string[]; cols: number; bytes: number } | 'busy' | null>;
+  /** `terminal_prompt` — would readTallPrompt not be `busy` right now? Cheap: nothing is read. */
+  tallPromptReady?: (sessionId: string) => boolean;
   /**
    * `terminal_prompt` — the latest `tool_use` in the pane's own transcript
    * that has no `tool_result` yet, or null. A record is answerable only when
@@ -882,6 +899,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
   private evidenceSeq = 0;
   /** Per pane, the dialog last read on a taller screen (wholeDialog), or the looks that did not get it. */
   private readonly tallReads = new Map<string, { of: string; looks: number; whole?: ParsedTerminalPrompt }>();
+  /** The cards an upgradeTerminalPromptLater loop runs for, by id. */
+  private readonly upgrades = new Map<string, { note: TerminalPromptNote; anew: boolean }>();
   /** When the last look was made, if it showed no dialog (dialogGoneFromScreen). */
   private readonly noDialogAt = new Map<string, number>();
   /** The calls whose PermissionRequest is gone already, by id. */
@@ -1557,13 +1576,13 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         note.packageCheckPending?.catch(() => undefined),
       ]);
       if (packageCheck) note = { ...note, packageCheck };
-      let binding = this.bindingFor(sessionId, note, read?.parsed ?? null, await this.toolUsesFor(sessionId, read?.parsed ?? null));
+      let binding = this.bindingFor(sessionId, note, read, await this.toolUsesFor(sessionId, read));
       // A subagent's call is written to its transcript a moment after the hook.
       const delay = this.deps.promptReadDelay
         ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); }));
       for (let attempt = 1; attempt < TERMINAL_PROMPT_CREATE_READS && binding?.agentId && binding.unbindable; attempt++) {
         await delay(TERMINAL_PROMPT_CREATE_READ_GAP_MS);
-        binding = this.bindingFor(sessionId, note, read?.parsed ?? null, await this.toolUsesFor(sessionId, read?.parsed ?? null));
+        binding = this.bindingFor(sessionId, note, read, await this.toolUsesFor(sessionId, read));
       }
       // The question must be proven gone from the screen, not just outlived by
       // a hook: a subagent's permission request can arrive while the lead
@@ -1645,6 +1664,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * one to look like the only one. Any other goes by the transcripts (dropSettled).
    */
   private pruneEvidence(record: ApprovalRequest): void {
+    this.tallReads.delete(record.sessionId);
     const identity = identityOf(record);
     if (!identity?.matched) return;
     const own = (this.permissionEvidence.get(record.sessionId) ?? []).find((e) => (identity.evidence !== undefined
@@ -1684,8 +1704,31 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * parse: the PermissionRequest hook can land before the dialog is drawn.
    * When it is now answerable, the record is replaced — `create` with
    * `replaces`, so the push carries over rather than firing twice.
+   *
+   * One loop for a card: a later request on it hands its note to the loop that
+   * runs, which then starts anew.
    */
   private async upgradeTerminalPromptLater(note: TerminalPromptNote, id: string): Promise<void> {
+    const running = this.upgrades.get(id);
+    if (running) {
+      running.note = note;
+      running.anew = true;
+      return;
+    }
+    const loop = { note, anew: false };
+    this.upgrades.set(id, loop);
+    try {
+      do {
+        loop.anew = false;
+        await this.upgradeTerminalPrompt(loop, id);
+      } while (loop.anew);
+    } finally {
+      this.upgrades.delete(id);
+    }
+  }
+
+  private async upgradeTerminalPrompt(loop: { note: TerminalPromptNote; anew: boolean }, id: string): Promise<void> {
+    const { sessionId } = loop.note;
     const delay = this.deps.promptReadDelay
       ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); }));
     const stillStale = (): ApprovalRequest | undefined => this.requests.find(
@@ -1693,16 +1736,24 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     );
     /** Its dialog does not fit the pane, and was not read whole yet: somebody typed, or output was running. */
     const waitsForLook = (): boolean => {
-      const known = this.tallReads.get(note.sessionId);
+      const known = this.tallReads.get(sessionId);
       return !!known && !known.whole && known.looks < TALL_LOOKS_MAX;
     };
+    const ready = (): boolean => this.deps.tallPromptReady?.(sessionId) !== false;
     for (let attempt = 0; attempt < TERMINAL_PROMPT_UPGRADE_READS || waitsForLook(); attempt++) {
-      await delay(attempt < TERMINAL_PROMPT_UPGRADE_READS ? TERMINAL_PROMPT_UPGRADE_GAP_MS : TALL_RETRY_MS);
-      if (!stillStale()) return;
-      const shown = await this.readActiveDialog(note.sessionId);
-      const read = shown && await this.wholeDialog(note.sessionId, shown);
+      if (attempt < TERMINAL_PROMPT_UPGRADE_READS) await delay(TERMINAL_PROMPT_UPGRADE_GAP_MS);
+      else {
+        // The pane is only asked whether it is calm, so the button comes soon after
+        // it is. One that is, and still gives no look, is tried less and less often.
+        const gap = attempt < TERMINAL_PROMPT_UPGRADE_READS + TALL_TRIES_OFTEN ? TALL_RETRY_MS : TALL_RETRY_SLOW_MS;
+        for (let waited = 0; stillStale() && !loop.anew && (waited < gap || !ready()); waited += TALL_POLL_MS) await delay(TALL_POLL_MS);
+      }
+      if (!stillStale() || loop.anew) return;
+      const { note } = loop;
+      const shown = await this.readActiveDialog(sessionId);
+      const read = shown && await this.wholeDialog(sessionId, shown);
       if (!read) continue;
-      const fresh = this.buildTerminalPrompt(note, read, this.bindingFor(note.sessionId, note, read.parsed, await this.toolUsesFor(note.sessionId, read.parsed)));
+      const fresh = this.buildTerminalPrompt(note, read, this.bindingFor(note.sessionId, note, read, await this.toolUsesFor(note.sessionId, read)));
       if (!fresh.promptFingerprint) continue;
       await this.mutate(() => {
         const stale = stillStale();
@@ -1718,7 +1769,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       });
       return;
     }
-    if (stillStale()) await this.logUnanswerable(note, id);
+    if (stillStale()) await this.logUnanswerable(loop.note, id);
   }
 
   /**
@@ -1729,7 +1780,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const screen = await this.readPromptScreenSafely(note.sessionId);
     if (!screen) return;
     const parsed = parseTerminalPrompt(screen.rows, parseOptsOf(screen)) ?? parsePlanPrompt(screen.rows, parseOptsOf(screen));
-    const binding = this.bindingFor(note.sessionId, note, parsed, await this.toolUsesFor(note.sessionId, parsed));
+    const binding = this.bindingFor(note.sessionId, note, parsed && { parsed }, await this.toolUsesFor(note.sessionId, parsed && { parsed }));
     const why = !parsed ? 'no-dialog'
       : !parsed.active ? 'not-active'
         : !binding ? 'no-call'
@@ -1920,7 +1971,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * screen) is the exception when the hook named the subagent: its call is in
    * that subagent's own transcript, never in the lead's (agentBinding).
    */
-  private bindingFor(sessionId: string, note: TerminalPromptNote, parsed: ParsedTerminalPrompt | null, uses: SessionToolUses | null): ToolCallBinding | null {
+  private bindingFor(sessionId: string, note: TerminalPromptNote, read: Pick<DialogRead, 'parsed' | 'shown'> | null, uses: SessionToolUses | null): ToolCallBinding | null {
+    const parsed = read?.parsed ?? null;
     const evidence = this.soleEvidence(sessionId);
     const fromAgent = !!parsed && !parsed.plan && parsed.topRuleFound && titleFromSubagent(parsed.title);
     if (evidence?.agentId && fromAgent) return agentBinding(evidence, evidence.agentId, uses);
@@ -1946,7 +1998,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         input: pending.input,
         ...(pending.unanswered !== undefined ? { unanswered: pending.unanswered } : {}),
         // Without its title, the dialog may be a subagent's.
-        ...(uses && !parsed?.topRuleFound ? { rivals: rivalsOf(uses, undefined, pending.id) } : {}),
+        ...(uses && (!parsed?.topRuleFound || read?.shown) ? { rivals: rivalsOf(uses, undefined, pending.id) } : {}),
       };
     }
     if (evidence) {
@@ -1957,6 +2009,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         // The dialog is the lead's, or does not show whose it is; the request is a subagent's.
         // Or the dialog is a subagent's, and the request names none.
         ...(parsed && (evidence.agentId || fromAgent) ? { unbindable: true } : {}),
+        ...(read?.shown ? { rivals: uses && rivalsOf(uses, undefined, undefined) } : {}),
       };
     }
     if (note.toolInput && note.toolName) return { name: note.toolName, input: note.toolInput, unbindable: true };
@@ -1968,9 +2021,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * or one whose title is off the screen, or with more than one request pending.
    * Null where nothing rests on it. On the way, requests that are over go (dropSettled).
    */
-  private async toolUsesFor(sessionId: string, parsed: ParsedTerminalPrompt | null): Promise<SessionToolUses | null> {
+  private async toolUsesFor(sessionId: string, read: Pick<DialogRead, 'parsed' | 'shown'> | null): Promise<SessionToolUses | null> {
     const asked = this.permissionEvidence.get(sessionId) ?? [];
-    const needed = asked.length > 1 || asked.some((e) => e.agentId) || (parsed !== null && !parsed.plan && !parsed.topRuleFound);
+    const needed = asked.length > 1 || asked.some((e) => e.agentId) || (read !== null && !read.parsed.plan && (!read.parsed.topRuleFound || read.shown !== undefined));
     if (!needed || !this.deps.sessionToolUses) return null;
     let uses: SessionToolUses | null = null;
     try {
@@ -2054,7 +2107,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       known = { of, looks: 0 };
       this.tallReads.set(sessionId, known);
     }
-    if (!opts.again && known.whole) return { ...read, parsed: known.whole, shownFp: parsed.fingerprint };
+    if (!opts.again && known.whole) return { ...read, parsed: known.whole, shown: parsed };
     if (!opts.again && known.looks >= TALL_LOOKS_MAX) return read;
     const before = await this.readPromptScreenSafely(sessionId);
     if (!before || this.parseActiveDialog(before)?.parsed.fingerprint !== parsed.fingerprint) return read;
@@ -2072,6 +2125,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const whole = tall && parseTerminalPrompt(tall.rows, { cols: tall.cols });
     if (!tall || !after || !shown || !whole?.active || !whole.topRuleFound || whole.plan
       || shown.parsed.fingerprint !== parsed.fingerprint || this.askedNow(sessionId) !== asked
+      // Nothing was drawn since the pane had its size back: it is still that dialog's end.
+      || after.mark.bytes !== tall.bytes
       || after.mark.incarnation !== mark.incarnation || after.mark.keyInputRevision !== mark.keyInputRevision
       || !endsWithScreen(tall.rows, before.rows) || !endsWithScreen(tall.rows, after.rows)) {
       this.deps.log?.('info', `[approvals] the dialog on ${sessionId} did not come out whole on a taller screen (look ${known.looks})`);
@@ -2079,7 +2134,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     }
     this.deps.log?.('info', `[approvals] the dialog on ${sessionId} was read whole on a taller screen (${opts.again ? 'before a key' : 'for its card'})`);
     known.whole = whole;
-    return { ...shown, readAt, parsed: whole, shownFp: parsed.fingerprint };
+    return { ...shown, readAt, parsed: whole, shown: shown.parsed };
   }
 
   /** One screen read, parsed. Outside the mutation chain: a render can take seconds. */
@@ -2130,7 +2185,10 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     if (!screen || !screen.rows.some((row) => row.trim().length > 0)) return false;
     const gone = this.parseActiveDialog(screen) === null && !screenShowsActiveDialog(screen.rows) && !screenShowsPermissionDialog(screen.rows);
     const before = this.noDialogAt.get(sessionId);
-    if (gone) this.noDialogAt.set(sessionId, at);
+    if (gone) {
+      this.noDialogAt.set(sessionId, at);
+      this.tallReads.delete(sessionId);
+    }
     else this.noDialogAt.delete(sessionId);
     // Twice in a row: whoever asked well before the first of the two no longer
     // waits. No hook tells that a subagent was stopped, or that its dialog was
@@ -2193,7 +2251,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const topCut = !!parsed && !parsed.topRuleFound;
     const mark = read?.mark ?? this.deps.promptScreenMark?.(note.sessionId) ?? null;
     const hookMark = this.soleEvidence(note.sessionId)?.mark;
-    const bound = !!parsed && !!binding && !!call && nobodyElseFits(parsed, binding.rivals) && (binding.id && binding.agentId
+    const bound = !!read && !!parsed && !!binding && !!call && nobodyElseFits(read, call.command, binding.rivals) && (binding.id && binding.agentId
       // By the id of the call in the subagent's own transcript, which the pane's
       // ONE pending PermissionRequest names (agentBinding), on the same PTY. The
       // dialog is on screen whole: its title says that a subagent asks and for
@@ -2299,7 +2357,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     // carries it, so the full command stays inside the registry.
     const identity: TerminalPromptIdentity = {
       ...(parsed ? { screenFp: parsed.fingerprint } : {}),
-      ...(read?.shownFp !== undefined ? { shownFp: read.shownFp } : {}),
+      ...(read?.shown ? { shownFp: read.shown.fingerprint } : {}),
       ...(mark ? { mark: { keyInputRevision: mark.keyInputRevision, incarnation: mark.incarnation } } : {}),
       ...(call && inputHash
         ? {
@@ -3012,7 +3070,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * call's command. Any doubt is `false`: the caller writes nothing.
    */
   private async provenDialog(record: ApprovalRequest, live: DialogRead): Promise<{ why: 'ok' | 'call' | 'input' | 'screen'; asked: string }> {
-    const uses = await this.toolUsesFor(record.sessionId, live.parsed);
+    const uses = await this.toolUsesFor(record.sessionId, live);
     // Nothing waits from here to the verdict; the write compares it once more.
     return { why: this.dialogProof(record, live, uses), asked: this.askedNow(record.sessionId) };
   }
@@ -3037,11 +3095,12 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       if (!evidence || evidence.agentId !== call.agentId || !sameCall(evidence)) return 'call';
       const again = agentBinding(evidence, call.agentId, uses);
       if (again.unbindable || again.id !== call.id) return 'call';
-      if (!nobodyElseFits(live.parsed, again.rivals)) return 'call';
+      if (!nobodyElseFits(live, call.command, again.rivals)) return 'call';
     } else if (call.id) {
       if (!pending || pending.id !== call.id || !sameCall(pending)) return 'call';
       if (!live.parsed.topRuleFound && !live.parsed.plan
-        && (!this.evidenceAgrees(record.sessionId, pending) || (uses && !nobodyElseFits(live.parsed, rivalsOf(uses, undefined, call.id))))) return 'call';
+        && (!this.evidenceAgrees(record.sessionId, pending) || (uses && !nobodyElseFits(live, call.command, rivalsOf(uses, undefined, call.id))))) return 'call';
+      if (live.shown && !(uses && nobodyElseFits(live, call.command, rivalsOf(uses, undefined, call.id)))) return 'call';
     } else {
       // Bound by the hook: still the pane's ONE pending PermissionRequest, for
       // the same whole input (and the same turn, when the hook named one); a
@@ -3050,6 +3109,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       if (!evidence || evidence.agentId !== undefined || !sameCall(evidence)) return 'call';
       if (call.promptId && evidence.promptId && evidence.promptId !== call.promptId) return 'call';
       if (pending && !sameCall(pending)) return 'call';
+      if (live.shown && !(uses && nobodyElseFits(live, call.command, rivalsOf(uses, undefined, undefined)))) return 'call';
     }
     if (live.mark.incarnation !== identity.mark.incarnation || live.mark.keyInputRevision !== identity.mark.keyInputRevision) {
       return 'input';
@@ -4483,7 +4543,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         : {}),
       source: 'detector',
     };
-    const fresh = this.buildTerminalPrompt(note, live, this.bindingFor(record.sessionId, note, live.parsed, await this.toolUsesFor(record.sessionId, live.parsed)));
+    const fresh = this.buildTerminalPrompt(note, live, this.bindingFor(record.sessionId, note, live, await this.toolUsesFor(record.sessionId, live)));
     const replaced = await this.mutate<ApprovalRequest | null>(() => {
       // A stepwise answer owns the record from its first key: never replaced.
       if (record.state !== 'pending' || record.pressedAt !== undefined || record.step) return { result: null };

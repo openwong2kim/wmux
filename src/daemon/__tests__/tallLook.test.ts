@@ -6,7 +6,7 @@ import type { IPty } from 'node-pty';
 import { DaemonPTYBridge } from '../DaemonPTYBridge';
 import { RingBuffer } from '../RingBuffer';
 import { liveGeometry } from '../AwaitingScreenVerifier';
-import { CALM_OUTPUT_MS, CALM_WAIT_MS, endsWithScreen, lookTall, TALL_ROWS, withoutTallDrawing, type TallLook } from '../tallLook';
+import { CALM_OUTPUT_MS, CALM_WAIT_MS, endsWithScreen, lookTall, TALL_ROWS, unfinishedSequence, withoutTallDrawing, type TallLook } from '../tallLook';
 
 const frame = (text: string): string => `\x1b[?2026h\x1b[2J\x1b[H${text}\x1b[?2026l`;
 
@@ -38,11 +38,11 @@ function makePane(drawMs: number | null = 20) {
   bridge.on('resize', () => log.push('told of a resize'));
   const pane = { meta: { cols: 60, rows: 40 }, ptyProcess, bridge, ringBuffer, tallLook: undefined as TallLook | undefined };
   const gone = { is: false };
-  const look = (allowed = (): boolean => true) => lookTall({ pane: () => (gone.is ? undefined : pane), allowed });
+  const look = (allowed = (): boolean => true, inFront = async (): Promise<boolean> => true) => lookTall({ pane: () => (gone.is ? undefined : pane), allowed, inFront });
   /** What resizeSession does. */
   const owner = (rows: number): void => {
     ptyProcess.resize(60, rows);
-    if (pane.tallLook) pane.tallLook.resized = true;
+    pane.tallLook?.takeSize();
     pane.meta.rows = rows;
   };
   return { pane, bridge, ringBuffer, ptyProcess, log, look, owner, gone, on, feed: (d: string) => feed(d), exit: () => exit({ exitCode: 0 }) };
@@ -126,9 +126,22 @@ describe('nothing is resized', () => {
     await untouched(p.look());
   });
 
+  it('when it is not in front, or something begins while that is asked', async () => {
+    await untouched(p.look(undefined, async () => false));
+    for (const begins of [() => { p.bridge.noteInput('a'); }, () => { p.feed('.'); }]) {
+      vi.advanceTimersByTime(10_000);
+      let asked = 0;
+      // Asked last, and everything else once more after it.
+      await untouched(p.look(undefined, async () => { asked++; begins(); return true; }));
+      expect(asked).toBeGreaterThan(0);
+    }
+    let may = true;
+    await untouched(p.look(() => may, async () => { may = false; return true; }));
+  });
+
   it('by a second look while one runs', async () => {
     const first = p.look();
-    const second = lookTall({ pane: () => p.pane, allowed: () => p.log.length < 2, delay: (ms) => new Promise((r) => { setTimeout(r, ms); }) });
+    const second = lookTall({ pane: () => p.pane, allowed: () => p.log.length < 2, inFront: async () => true, delay: (ms) => new Promise((r) => { setTimeout(r, ms); }) });
     expect(await settle(second)).toBe('busy');
     expect(await first).not.toBeNull();
     expect(p.log.filter((l) => l.startsWith('60x'))).toEqual([`60x${TALL_ROWS}`, '60x40']);
@@ -188,6 +201,17 @@ describe('the size goes back', () => {
     expect(p.log.at(-1)).toBe('viewer:at 40');
   });
 
+  it('and a sequence not finished when it is over goes out whole with its end', async () => {
+    p = makePane(null);
+    vi.advanceTimersByTime(10_000);
+    p.on.resize = (rows) => { if (rows === TALL_ROWS) setTimeout(() => p.feed('\x1b[2J\x1b[Htall\x1b[1000;1H\x07\x1b[38;5'), 10); };
+    await settle(p.look());
+    expect(p.ringBuffer.readAll().toString()).toBe('\x07');
+    p.feed(';246mlive');
+    p.feed(' on');
+    expect(p.ringBuffer.readAll().toString()).toBe('\x07\x1b[38;5;246mlive on');
+  });
+
   it('but not over the size the pane got meanwhile', async () => {
     const run = p.look();
     await vi.advanceTimersByTimeAsync(10);
@@ -210,12 +234,27 @@ describe('the size goes back', () => {
     expect(p.log.at(-1)).toBe('viewer:live');
   });
 
-  it('and a program that ends meanwhile leaves its last words', async () => {
+  it('at the owner\'s size, whose drawing is shown however soon it comes', async () => {
+    p = makePane(null);
+    vi.advanceTimersByTime(10_000);
+    const run = p.look();
+    await vi.advanceTimersByTimeAsync(30);
+    p.feed(`\x1b[2J\x1b[Hmore of the tall\x1b[1000;1H`);
+    p.owner(25);
+    // Before the look sees it.
+    p.feed('\x1b[2J\x1b[Hat 25\x1b[25;1H');
+    expect(await settle(run)).toBeNull();
+    expect(p.log.filter((l) => l.startsWith('viewer'))).toEqual(['viewer:at 25']);
+  });
+
+  it('and a program that ends meanwhile leaves its last words, and none of the tall drawing', async () => {
     const run = p.look();
     await vi.advanceTimersByTimeAsync(10);
-    p.feed('bye');
+    p.feed('\x1b[2J\x1b[Hhalf of the tall one');
+    p.feed('\x1b[?1049lbye');
     p.exit();
     expect(p.log.at(-1)).toBe('viewer:bye');
+    expect(p.ringBuffer.readAll().toString()).toBe('\x1b[?1049lbye');
     p.gone.is = true;
     expect(await settle(run)).toBeNull();
   });
@@ -250,12 +289,19 @@ describe('withoutTallDrawing', () => {
       expect(without(`${draw(`tall${s}`)}`, `later${s}`), JSON.stringify(s)).toBe(`${s}later${s}`);
     }
     expect(withoutTallDrawing('as it came', 0, 40)).toBe('as it came');
+    // Still on the tall screen when the program left it.
+    expect(withoutTallDrawing('\x1b[2Jtall\x07\x1b[?1049l\x1b[mbye', Infinity, 40)).toBe('\x07\x1b[?1049l\x1b[mbye');
     // The size went back in the middle of a sequence, and of a run of text.
     expect(withoutTallDrawing('tall\x1b[38;5;246mlater', 8, 40)).toBe('later');
     // A tall drawing that came too late, and nothing after it.
     expect(withoutTallDrawing('\x1b[?1000h\x1b[2Jtall\x1b[1000;1H\x07', 0, 40)).toBe('\x1b[?1000h\x07');
     expect(withoutTallDrawing('tall, still tall\x1b[mlater', 6, 40)).toBe('\x1b[mlater');
   });
+});
+
+it('unfinishedSequence is the start of one at the very end, and nothing else', () => {
+  for (const start of ['\x1b', '\x1b[', '\x1b[38;5', '\x1b[?10', '\x1b]0;a title', '\x1b]0;a title\x1b', '\x1bPq data', '\x1b(']) expect(unfinishedSequence(`text${start}`), JSON.stringify(start)).toBe(start);
+  for (const whole of ['', 'text', '\x1b[m', '\x1b[38;5;1mx', '\x1b]0;t\x07', '\x1b]0;t\x1b\\', '\x1b7', '\x1b(B']) expect(unfinishedSequence(whole), JSON.stringify(whole)).toBe('');
 });
 
 describe('endsWithScreen', () => {
