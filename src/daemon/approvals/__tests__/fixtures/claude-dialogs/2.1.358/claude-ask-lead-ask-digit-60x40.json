@@ -1,0 +1,129 @@
+{
+ "version": "Claude Code 2.1.358",
+ "cols": 60,
+ "rows": 40,
+ "case": "lead-ask",
+ "run": "digit",
+ "agent": [],
+ "questions": [
+  {
+   "question": "Which size?",
+   "header": "Size",
+   "multiSelect": false,
+   "options": [
+    {
+     "label": "Small",
+     "description": "Small size"
+    },
+    {
+     "label": "Medium",
+     "description": "Medium size"
+    },
+    {
+     "label": "Large",
+     "description": "Large size"
+    }
+   ]
+  }
+ ],
+ "answers": [
+  {
+   "keys": [
+    "2"
+   ]
+  }
+ ],
+ "buffer": "alternate",
+ "reported": "Your questions have been answered: \"Which size?\"=\"Medium\". You can now continue with these answers in mind.",
+ "frames": [
+  {
+   "screen": [
+    "",
+    " ▐▛███▛█   Claude Code v2.1.358",
+    "▝▜██████▀  Opus 5.6 · API Usage Billing",
+    " ▝▝   ▝▝   ~/proj",
+    "",
+    "",
+    "❯ case lead-ask                                             ",
+    "",
+    "● One moment.",
+    "",
+    "● Agent(Look after the made up work)",
+    "  ⎿  Backgrounded agent (↓ to manage · ctrl+o to…",
+    "",
+    "● One moment.",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "────────────────────────────────────────────────────────────",
+    "  Ask · Size",
+    "",
+    "  Which size?",
+    "  ❯ 1. Small",
+    "       Small size",
+    "    2. Medium",
+    "       Medium size",
+    "    3. Large",
+    "       Large size",
+    "    4. Type something else",
+    "  ",
+    "  ↑/↓ to navigate · enter to select · esc to cancel "
+   ]
+  },
+  {
+   "key": "2",
+   "screen": [
+    "",
+    " ▐▛███▛█   Claude Code v2.1.358",
+    "▝▜██████▀  Opus 5.6 · API Usage Billing",
+    " ▝▝   ▝▝   ~/proj",
+    "",
+    "",
+    "❯ case lead-ask                                             ",
+    "",
+    "● One moment.",
+    "",
+    "● Agent(Look after the made up work)",
+    "  ⎿  Backgrounded agent (↓ to manage · ctrl+o to…",
+    "",
+    "● One moment.",
+    "",
+    "● Answered Claude's questions:",
+    "  ⎿  · Which size? → Medium",
+    "",
+    "● Done.",
+    "",
+    "✻ Waiting for 1 background agent to finish",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "       ",
+    "────────────────────────────────────────────────────────────",
+    "❯  ",
+    "────────────────────────────────────────────────────────────",
+    "  ⏸ manual mode on · ? for shortcuts · ← for agents · ↓ t…",
+    "",
+    "  ● main",
+    "  ◯ general-purpose  Look after the made up work        1s"
+   ]
+  }
+ ]
+}
