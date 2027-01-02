@@ -2071,7 +2071,11 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     if (!tall || !after || !shown || !whole?.active || !whole.topRuleFound || whole.plan
       || shown.parsed.fingerprint !== parsed.fingerprint || this.askedNow(sessionId) !== asked
       || after.mark.incarnation !== mark.incarnation || after.mark.keyInputRevision !== mark.keyInputRevision
-      || !endsWithScreen(tall.rows, before.rows) || !endsWithScreen(tall.rows, after.rows)) return shown ? { ...shown, readAt } : read;
+      || !endsWithScreen(tall.rows, before.rows) || !endsWithScreen(tall.rows, after.rows)) {
+      this.deps.log?.('info', `[approvals] the dialog on ${sessionId} did not come out whole on a taller screen (look ${known.looks})`);
+      return shown ? { ...shown, readAt } : read;
+    }
+    this.deps.log?.('info', `[approvals] the dialog on ${sessionId} was read whole on a taller screen (${opts.again ? 'before a key' : 'for its card'})`);
     known.whole = whole;
     return { ...shown, readAt, parsed: whole, shownFp: parsed.fingerprint };
   }

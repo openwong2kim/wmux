@@ -119,11 +119,13 @@ export async function lookTall<P extends TallLookPane>(deps: TallLookDeps<P>): P
 
 /** A frame that starts with a clear: the whole screen anew. */
 const WHOLE_FRAME = `${FRAME_BEGIN}\x1b[2J`;
-/** Escape sequences, text, and the controls that move the cursor; `draw` is what only draws. */
-const PIECES = new RegExp([
-  /(?<signal>\x1b\](?!8;)[^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\)/, // OSC but links, DCS, SOS, PM, APC
-  /(?<draw>\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[\?2026[hl]|\x1b\[[\d;:]*[A-HJ-MPSTX@`adefm]|[\r\n\b\t]|[^\x00-\x1f\x7f]+)/,
-].map((r) => r.source).join('|') + '|[^]', 'gu');
+/* eslint-disable no-control-regex -- terminal output is made of them */
+/** What only draws: links, frame marks, cursor moves, erasing, scrolling, colours, text and its line breaks. */
+const DRAWS = /\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[\?2026[hl]|\x1b\[[\d;:]*[A-HJ-MPSTX@`adefm]|[\r\n\b\t]|[^\x00-\x1f\x7f]+/;
+/** Any other piece, whole: strings (OSC, DCS, SOS, PM, APC), CSI, a shorter escape, a control. */
+const SAYS = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b\[[ -?]*[@-~]|\x1b[ -/]*[0-~]|[^]/;
+/* eslint-enable no-control-regex */
+const PIECES = new RegExp(`(${DRAWS.source})|${SAYS.source}`, 'gu');
 
 /**
  * The output of a look without what was drawn before its last whole frame, which
@@ -135,7 +137,7 @@ export function withoutTallDrawing(output: string): string {
   const last = output.lastIndexOf(WHOLE_FRAME);
   if (last <= 0 || output.indexOf(FRAME_END, last) < 0) return output;
   let kept = '';
-  for (const piece of output.slice(0, last).matchAll(PIECES)) if (piece.groups!['draw'] === undefined) kept += piece[0];
+  for (const [piece, draws] of output.slice(0, last).matchAll(PIECES)) if (draws === undefined) kept += piece;
   return kept + output.slice(last);
 }
 
