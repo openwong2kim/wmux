@@ -668,15 +668,15 @@ export async function postTurnText(
   // retried room_post returns that card), already answered: nothing more.
   // The instruction said back is no answer.
   const attemptKey = `wake:${item.id}:`;
-  // So did wmux's notice that it found nothing for the owner. In the run of a
-  // changed page a card may have come before the news: only one that says these
-  // words answers.
+  // In the run of a changed page a card may have come before the news: there only
+  // one of the run that says these words answers, or wmux's notice that none of
+  // it is for the owner.
   const ofPage = item.reason?.kind === 'routine' && item.reason.page === true;
   const plain = (t: string): string => t.replace(/\s+/g, ' ');
-  const own = writer.find(profile.workspaceId, (c) => c.threadId === threadId && ((isNothingNotice(c) && c.routineRun?.wakeId === item.id)
-    || (c.actor.kind === 'bot' && c.actor.botId === profile.id
-    && !isReadBack(c) && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true)
-    && (!ofPage || plain(`${c.title}\n${c.body ?? ''}`).includes(plain(trimmed))))), { guests: true });
+  const byBot = (c: RoomCard): boolean => c.actor.kind === 'bot' && c.actor.botId === profile.id;
+  const own = writer.find(profile.workspaceId, (c) => c.threadId === threadId && (ofPage
+    ? c.routineRun?.wakeId === item.id && (isNothingNotice(c) || (byBot(c) && plain(`${c.title}\n${c.body ?? ''}`).includes(plain(trimmed))))
+    : byBot(c) && !isReadBack(c) && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true)), { guests: true });
   if (own) return null;
   const nl = trimmed.indexOf('\n');
   const first = nl < 0 ? trimmed : trimmed.slice(0, nl);

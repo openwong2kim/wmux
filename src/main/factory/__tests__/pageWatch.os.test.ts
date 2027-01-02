@@ -1166,7 +1166,7 @@ describe('PageWatch', () => {
       r.w.start();
       await vi.advanceTimersByTimeAsync(PAGE_WATCH.START_MS);
       up = true;
-      for (let i = 0; i < 20 && fs.existsSync(file()); i++) { await vi.advanceTimersByTimeAsync(PAGE_WATCH.TICK_MS); await new Promise((d) => setImmediate(d)); }
+      for (const until = Date.now() + 4_000; Date.now() < until && fs.existsSync(file());) { await vi.advanceTimersByTimeAsync(PAGE_WATCH.TICK_MS); await new Promise((d) => setImmediate(d)); }
       expect(fs.existsSync(file())).toBe(false);
       r.w.dispose();
     } finally {
