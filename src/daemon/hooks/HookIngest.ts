@@ -1911,6 +1911,7 @@ export class HookIngest {
       const toolUseId = typeof signal.payload?.tool_use_id === 'string' ? signal.payload.tool_use_id : undefined;
       const hookSessionId = typeof signal.payload?.session_id === 'string' ? signal.payload.session_id : undefined;
       const promptId = typeof signal.payload?.prompt_id === 'string' ? signal.payload.prompt_id : undefined;
+      const agentId = typeof signal.payload?.agent_id === 'string' ? signal.payload.agent_id : undefined;
       const packageCheckPending = this.packageCheckFor(signal.payload, session);
       // The rule a "don't ask again" option would save: read-only, display-only.
       const ruleSuggestion = ruleFromSuggestions(signal.payload?.permission_suggestions);
@@ -1924,6 +1925,7 @@ export class HookIngest {
         ...(toolUseId ? { toolUseId } : {}),
         ...(hookSessionId ? { hookSessionId } : {}),
         ...(promptId ? { promptId } : {}),
+        ...(agentId ? { agentId } : {}),
         ...(packageCheckPending ? { packageCheckPending } : {}),
         ...(ruleSuggestion ? { ruleSuggestion } : {}),
         source: 'hook',

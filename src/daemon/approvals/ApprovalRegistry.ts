@@ -77,7 +77,7 @@ import {
   type ParsedTerminalPrompt,
   type PromptParseOpts,
 } from './terminalPromptParse';
-import { commandOfToolInput, type PendingToolUse } from '../transcript/pendingToolUse';
+import { type AgentToolUses, commandOfToolInput, type PendingToolUse } from '../transcript/pendingToolUse';
 import { screenShowsActiveDialog, screenShowsPermissionDialog } from '../transcript/chatScreenGate';
 import { terminalPromptTextRisk } from '../push/approvalRisk';
 import {
@@ -418,6 +418,8 @@ interface DialogRead {
 interface ToolCallBinding {
   /** The transcript `tool_use` id; absent for a hook binding. */
   id?: string;
+  /** The subagent whose call it is (the hook's `agent_id`); `id` is then from its own transcript. */
+  agentId?: string;
   name: string;
   input: Record<string, unknown>;
   /** Transcript bindings: unanswered `tool_use` blocks in the window (see PendingToolUse). */
@@ -480,8 +482,9 @@ interface TerminalPromptIdentity {
   /**
    * The tool call the record was bound to, with its whole input's hash: by
    * its transcript id, or (no id) by the PermissionRequest hook's evidence.
+   * `agentId`: a subagent's call, its id from that subagent's transcript.
    */
-  call?: { id?: string; name: string; command: string; description?: string; unsandboxed?: true; inputHash: string; promptId?: string; inputKeys?: string[] };
+  call?: { id?: string; agentId?: string; name: string; command: string; description?: string; unsandboxed?: true; inputHash: string; promptId?: string; inputKeys?: string[] };
   /** The dialog read at creation spelled exactly that call's command. */
   matched: boolean;
   /** Matched with its top scrolled off (see buildTerminalPrompt). */
@@ -544,6 +547,8 @@ interface PermissionEvidence {
   input: Record<string, unknown>;
   inputHash: string;
   promptId?: string;
+  /** The subagent that asks (TerminalPromptNote.agentId); absent for the lead. */
+  agentId?: string;
   mark: { keyInputRevision: number; incarnation: string | null } | null;
   /** When the hook arrived (registry clock). */
   at: number;
@@ -692,6 +697,11 @@ export interface ApprovalRegistryDeps {
    * its dialog binds to this call (or to the PermissionRequest hook's input).
    */
   pendingToolUse?: (sessionId: string) => PendingToolUse | null;
+  /**
+   * The calls that wait in the own transcript of one of the pane's subagents
+   * (the hook's `agent_id`), and who else waits; null when it has none.
+   */
+  agentToolUses?: (sessionId: string, agentId: string) => AgentToolUses | null;
   /**
    * The pane's own Claude session id (its transcript's basename), or null when
    * unknown. A PermissionRequest hook counts as evidence for this pane only
@@ -1437,7 +1447,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         note.packageCheckPending?.catch(() => undefined),
       ]);
       if (packageCheck) note = { ...note, packageCheck };
-      const binding = this.bindingFor(sessionId, note);
+      const binding = this.bindingFor(sessionId, note, read?.parsed ?? null);
       // The question must be proven gone from the screen, not just outlived by
       // a hook: a subagent's permission request can arrive while the lead
       // turn's question is still up.
@@ -1500,6 +1510,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       input: note.toolInput,
       inputHash: toolInputHash(note.toolInput),
       ...(note.promptId ? { promptId: note.promptId } : {}),
+      ...(note.agentId ? { agentId: note.agentId } : {}),
       mark: mark ? { keyInputRevision: mark.keyInputRevision, incarnation: mark.incarnation } : null,
       at: this.now(),
       ...(note.ruleSuggestion ? { ruleSuggestion: note.ruleSuggestion } : {}),
@@ -1552,7 +1563,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       if (!stillStale()) return;
       const read = await this.readActiveDialog(note.sessionId);
       if (!read) continue;
-      const fresh = this.buildTerminalPrompt(note, read, this.bindingFor(note.sessionId, note));
+      const fresh = this.buildTerminalPrompt(note, read, this.bindingFor(note.sessionId, note, read.parsed));
       if (!fresh.promptFingerprint) continue;
       await this.mutate(() => {
         const stale = stillStale();
@@ -1579,7 +1590,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const screen = await this.readPromptScreenSafely(note.sessionId);
     if (!screen) return;
     const parsed = parseTerminalPrompt(screen.rows, parseOptsOf(screen)) ?? parsePlanPrompt(screen.rows, parseOptsOf(screen));
-    const binding = this.bindingFor(note.sessionId, note);
+    const binding = this.bindingFor(note.sessionId, note, parsed);
     const why = !parsed ? 'no-dialog'
       : !parsed.active ? 'not-active'
         : !binding ? 'no-call'
@@ -1765,8 +1776,16 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * the transcript only after the dialog is answered). A note's own input
    * that is not such evidence (another session, two pending) is a label for
    * the card, never a binding.
+   *
+   * A subagent's dialog (`parsed`: its title says so, or its title is off the
+   * screen) is the exception when the hook named the subagent: its call is in
+   * that subagent's own transcript, never in the lead's (agentBinding).
    */
-  private bindingFor(sessionId: string, note: TerminalPromptNote): ToolCallBinding | null {
+  private bindingFor(sessionId: string, note: TerminalPromptNote, parsed: ParsedTerminalPrompt | null): ToolCallBinding | null {
+    const evidence = this.soleEvidence(sessionId);
+    if (evidence?.agentId && parsed && !parsed.plan && (parsed.title === undefined || titleFromSubagent(parsed.title))) {
+      return this.agentBinding(sessionId, evidence, evidence.agentId);
+    }
     let pending: PendingToolUse | null = null;
     try {
       pending = this.deps.pendingToolUse?.(sessionId) ?? null;
@@ -1790,12 +1809,61 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         ...(pending.unanswered !== undefined ? { unanswered: pending.unanswered } : {}),
       };
     }
-    const evidence = this.soleEvidence(sessionId);
     if (evidence) {
       return { name: evidence.name, input: evidence.input, ...(evidence.promptId ? { promptId: evidence.promptId } : {}) };
     }
     if (note.toolInput && note.toolName) return { name: note.toolName, input: note.toolInput, unbindable: true };
     return null;
+  }
+
+  /**
+   * The call a subagent's PermissionRequest names: the one call waiting in that
+   * subagent's own transcript with the hook's tool and whole input, by its id.
+   * Without such a call it is the hook's alone (no id), which binds as before:
+   * only under a title that names its tool.
+   */
+  private agentBinding(sessionId: string, evidence: PermissionEvidence, agentId: string): ToolCallBinding {
+    const transcript = this.agentToolUsesSafely(sessionId, agentId);
+    const same = transcript?.own.filter((c) => c.name === evidence.name && toolInputHash(c.input) === evidence.inputHash) ?? [];
+    return {
+      name: evidence.name,
+      input: evidence.input,
+      agentId,
+      ...(evidence.promptId ? { promptId: evidence.promptId } : {}),
+      ...(transcript && same.length === 1
+        ? { id: same[0]!.id, ...(transcript.whole ? { unanswered: transcript.own.length } : {}) }
+        : {}),
+    };
+  }
+
+  private agentToolUsesSafely(sessionId: string, agentId: string): AgentToolUses | null {
+    try {
+      return this.deps.agentToolUses?.(sessionId, agentId) ?? null;
+    } catch (err) {
+      this.deps.log?.('warn', `[approvals] subagent transcript read failed for ${sessionId}: ${String(err)}`);
+      return null;
+    }
+  }
+
+  /**
+   * Is a headless dialog this subagent's and nobody else's? With its title off
+   * the screen nothing on it says who asks, so no other call that waits in this
+   * Claude session (the lead's, another subagent's) may fit the same rows: its
+   * hook may be late or lost. Not readable: no.
+   */
+  private onlyAgentFits(sessionId: string, agentId: string, parsed: ParsedTerminalPrompt): boolean {
+    try {
+      const others = this.agentToolUsesSafely(sessionId, agentId)?.others();
+      return !!others && !others.some((c) => {
+        const command = commandOfToolInput(c.name, c.input);
+        const description = c.input['description'];
+        return command !== undefined && dialogMatchesToolCall(parsed, {
+          name: c.name, command, unsandboxed: true, ...(typeof description === 'string' && description ? { description } : {}),
+        }, { topCut: true });
+      });
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -1906,7 +1974,20 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       : null;
     const topCut = !!parsed && !parsed.topRuleFound;
     const mark = read?.mark ?? this.deps.promptScreenMark?.(note.sessionId) ?? null;
-    const bound = !!parsed && !!binding && !!call && (binding.id
+    const hookMark = this.soleEvidence(note.sessionId)?.mark;
+    const bound = !!parsed && !!binding && !!call && (binding.id && binding.agentId
+      // By the id of the call in the subagent's own transcript, which the pane's
+      // ONE pending PermissionRequest names (agentBinding), on the same PTY. Its
+      // title says a subagent asks and for which tool. With the title off the
+      // screen, that subagent must have no other call waiting, and nobody else
+      // in the session one that fits the rows on screen.
+      ? this.evidenceAgrees(note.sessionId, binding)
+        && !!mark && hookMark?.incarnation === mark.incarnation
+        && dialogMatchesToolCall(parsed, call, { topCut })
+        && (parsed.title !== undefined
+          ? toolOfDialog(parsed) === binding.name
+          : binding.unanswered === 1 && this.onlyAgentFits(note.sessionId, binding.agentId, parsed))
+      : binding.id
       // By the transcript's own call id. The hook's evidence, when there is
       // any, must name the same call. A dialog whose top scrolled off also
       // needs that evidence and the call to be provably the only one pending:
@@ -2002,9 +2083,10 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
             call: {
               ...call,
               ...(binding?.id ? { id: binding.id } : {}),
+              ...(binding?.agentId ? { agentId: binding.agentId } : {}),
               ...(binding?.promptId ? { promptId: binding.promptId } : {}),
               inputHash,
-              ...(binding ? { inputKeys: Object.keys(binding.input) } : {}),
+              ...(binding ?{ inputKeys: Object.keys(binding.input) } : {}),
             },
           }
         : {}),
@@ -2694,7 +2776,17 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     }
     const sameCall = (c: { name: string; input: Record<string, unknown> }): boolean =>
       c.name === call.name && toolInputHash(c.input) === call.inputHash;
-    if (call.id) {
+    if (call.id && call.agentId) {
+      // A subagent's: still the one the pane's only pending PermissionRequest
+      // names, still waiting in its transcript, and on a headless dialog still
+      // the only call of the session that fits it.
+      const evidence = this.soleEvidence(record.sessionId);
+      if (!evidence || evidence.agentId !== call.agentId || !sameCall(evidence)) return 'call';
+      const again = this.agentBinding(record.sessionId, evidence, call.agentId);
+      if (again.id !== call.id) return 'call';
+      if (live.parsed.title === undefined
+        && (again.unanswered !== 1 || !this.onlyAgentFits(record.sessionId, call.agentId, live.parsed))) return 'call';
+    } else if (call.id) {
       if (!pending || pending.id !== call.id || !sameCall(pending)) return 'call';
     } else {
       // Bound by the hook: still the pane's ONE pending PermissionRequest, for
@@ -2703,7 +2795,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       const evidence = this.soleEvidence(record.sessionId);
       if (!evidence || !sameCall(evidence)) return 'call';
       if (call.promptId && evidence.promptId && evidence.promptId !== call.promptId) return 'call';
-      if (pending && !sameCall(pending)) return 'call';
+      // (Not for a subagent's, whose calls are not in that transcript.)
+      if (pending && !call.agentId && !sameCall(pending)) return 'call';
     }
     if (live.mark.incarnation !== identity.mark.incarnation || live.mark.keyInputRevision !== identity.mark.keyInputRevision) {
       return 'input';
@@ -4127,7 +4220,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         : {}),
       source: 'detector',
     };
-    const fresh = this.buildTerminalPrompt(note, live, this.bindingFor(record.sessionId, note));
+    const fresh = this.buildTerminalPrompt(note, live, this.bindingFor(record.sessionId, note, live.parsed));
     const replaced = await this.mutate<ApprovalRequest | null>(() => {
       // A stepwise answer owns the record from its first key: never replaced.
       if (record.state !== 'pending' || record.pressedAt !== undefined || record.step) return { result: null };

@@ -704,6 +704,8 @@ export interface TerminalPromptNote {
   hookSessionId?: string;
   /** The hook's `prompt_id` (the user turn): an extra discriminator, never proof alone. */
   promptId?: string;
+  /** The hook's `agent_id`: the subagent whose call it is. Absent for the lead's own call. */
+  agentId?: string;
   /** `hook` (PermissionRequest) or `detector` (confirmed screen attention). */
   source: 'hook' | 'detector';
   /**

@@ -187,15 +187,19 @@ const CASES = {
   'plan-tall': { calls: planCalls(Array.from({ length: 50 }, (_, i) => `${i + 1}. Step ${i + 1} of the made up plan`).join('\n')), args: ['--permission-mode', 'plan'], runs: { feedback: ['3'] } },
   'plan-editor': { calls: planCalls('1. Look at the folder\n2. Empty it'), args: ['--permission-mode', 'plan'], env: { EDITOR: 'vim', VISUAL: 'vim' }, runs: { feedback: ['3'] } },
 
-  // A background agent's own dialog, drawn while the lead has nothing to do.
-  'agent-short': { agent: [bash('npm publish --dry-run', 'Try the publish step')], calls: [], args: manual, runs: { down: [DOWN] } },
-  'agent-danger': { agent: [bash(dangerousRm, 'Clear the stage folder')], calls: [], files: stage, args: ['--permission-mode', 'auto'], runs: { down: [DOWN] } },
-  'agent-tall': { agent: [bash(tallCommand(100), 'Clear the stage folder')], calls: [], files: stage, args: ['--permission-mode', 'auto'], runs: { show: [] } },
+  // A background agent's own dialog while the lead has nothing to do: its key
+  // hint has a part more, and a narrow pane draws its title in two columns.
+  'agent-short': { agent: [bash('npm publish --dry-run', 'Try the publish step')], calls: [], args: manual, runs: { down: [DOWN, DOWN, DOWN] } },
+  'agent-danger': { agent: [bash(dangerousRm, 'Clear the stage folder')], calls: [], files: stage, args: manual, runs: { down: [DOWN] } },
+  'agent-tall': { agent: [bash(tallCommand(100), 'Clear the stage folder')], calls: [], files: stage, args: manual, runs: { show: [] } },
+  'agent-fetch': { agent: [{ tool: 'WebFetch', input: { url: 'https://example.com/a/page', prompt: 'Read the page and say what it is about' } }], calls: [], args: manual, runs: { show: [] } },
+  'agent-search': { agent: [{ tool: 'WebSearch', input: { query: 'how tall is a made up tower' } }], calls: [], args: manual, runs: { show: [] } },
+  // The lead's own dialogs while a background agent runs.
+  'lead-ask': { agent: [], questions: [size], args: manual, runs: { digit: ['2'] }, answers: { digit: [{ keys: ['2'] }] } },
+  'lead-bash': { agent: [], calls: [bash('npm publish --dry-run', 'Try the publish step')], args: manual, runs: { show: [] } },
+  // Without that setting the plan mode first asks whether the agent may start.
+  'lead-plan': { agent: [], calls: planCalls('1. Look at the folder\n2. Empty it'), args: ['--permission-mode', 'plan', '--settings', '{"useAutoModeDuringPlan":false}'], runs: { show: [] } },
 };
-// The lead's own dialogs while an agent runs in the background: their key hint has a part more.
-for (const name of ['single', 'two', 'multi', 'bash-short', 'bash-danger', 'bash-tall', 'bash-taller', 'fetch', 'search', 'write', 'edit', 'plan', 'plan-tall', 'plan-editor']) {
-  CASES[`${name}-agents`] = { ...CASES[name], agent: [] };
-}
 
 /** The call that starts a case's background agent; its prompt is how the stand-in knows that agent's requests. */
 const background = (name) => ({ tool: 'Agent', input: { description: 'Look after the made up work', prompt: `agent of ${name}`, subagent_type: 'general-purpose', run_in_background: true } });

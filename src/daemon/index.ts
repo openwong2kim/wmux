@@ -129,7 +129,7 @@ import { BROWSER_HELP_PUSH_CAPABILITY, BrowserHelpPushRouter, browserHelpPushAud
 import type { PushTableRouterDeps } from './push/pushTableRouter';
 import { parseBotApprovalPushRows, type BotApprovalPushRow } from '../shared/botApprovalPush';
 import { parseBotPromptPushRows, type BotPromptPushRow } from '../shared/botPromptPush';
-import { readPendingToolUse } from './transcript/pendingToolUse';
+import { readAgentToolUses, readPendingToolUse } from './transcript/pendingToolUse';
 import { STALL_AGENT, StallWatch, lastHumanPrompt, readTranscriptTail, spinnerTokenCount, stopAndPrefill } from './transcript/stallWatch';
 import { isClaudeFamilyAgent } from './approvals/terminalPrompt';
 import { StateWriter, scrubPersistedCredentials, detachedExpired } from './StateWriter';
@@ -1146,6 +1146,10 @@ function createApprovalRegistry(sessionManager: DaemonSessionManager): ApprovalR
     pendingToolUse: (sessionId) => {
       const transcriptPath = transcriptProjector?.transcriptPath(sessionId) ?? null;
       return transcriptPath ? readPendingToolUse(transcriptPath) : null;
+    },
+    agentToolUses: (sessionId, agentId) => {
+      const transcriptPath = transcriptProjector?.transcriptPath(sessionId) ?? null;
+      return transcriptPath ? readAgentToolUses(transcriptPath, agentId) : null;
     },
     // The pane's own Claude session: its bound transcript's basename.
     agentSessionId: (sessionId) => {

@@ -200,6 +200,20 @@ const RULE_ROW = /^[╭╰┌└]?[─━═╌╍┄┅]+[╮╯┐┘]?$/;
 const RULE_MIN_CHARS_WITHOUT_COLS = 40;
 /** The footer: `Esc to cancel · Tab to amend`, from 2.1.339 `tab to amend · esc to cancel`. */
 const FOOTER_ROW = /^(?:tab to amend · )?Esc to (?:cancel|exit|close|go back|dismiss)\b/i;
+/**
+ * While the lead has nothing to do and a background agent runs, that footer has
+ * a part in its middle (2.1.339 and 2.1.358): `tab to amend · ctrl+x ctrl+k
+ * twice to stop background agents · esc to cancel`. A narrow pane cuts the part,
+ * not the row: `tab to amend · ctrl+x ctr… · esc to cancel`.
+ */
+const AGENTS_FOOTER_ROW = /^tab to amend · (\S.*) · esc to cancel$/;
+const AGENTS_FOOTER_PART = 'ctrl+x ctrl+k twice to stop background agents';
+
+function isFooterRow(row: string): boolean {
+  if (FOOTER_ROW.test(row)) return true;
+  const part = AGENTS_FOOTER_ROW.exec(row)?.[1];
+  return part === AGENTS_FOOTER_PART || (!!part?.endsWith('…') && AGENTS_FOOTER_PART.startsWith(part.slice(0, -1)));
+}
 /** The Fetch dialog's footer from 2.1.339. Other menus draw the same row, so it counts there only (isActive). */
 const CONFIRM_FOOTER_ROW = /^enter to confirm · esc to cancel$/i;
 /**
@@ -362,7 +376,7 @@ export function parseTerminalPrompt(
   if (f < lines.length && !lines[f]!.trim()) f++;
   const scrolled = f < lines.length && SCROLLED_ROW.test(lines[f]!.trim());
   if (scrolled) f++;
-  const footerBelow = f < lines.length && FOOTER_ROW.test(lines[f]!.trim());
+  const footerBelow = f < lines.length && isFooterRow(lines[f]!.trim());
   const blankAfterFooter = withoutSessionName(lines).slice(f + 1).every((line) => !line.trim());
   const activity: Activity = {
     withFooter: selectedCount === 1 && footerBelow && blankAfterFooter,
@@ -381,7 +395,7 @@ export function parseTerminalPrompt(
   // above is then the box's LOWER edge, not the dialog's top.
   const boxed = top >= 0 ? boxedCommand(lines, top - 1, questionStart, isTopRule, scrolled) : null;
   if (boxed) return parseBoxedPrompt(grid, boxed, questionStart, fullQuestion, fullOptions, activity, unseenFrom(opts, boxed.top));
-  const drawn = lines.slice(topRuleFound ? top : 0, questionStart).filter((line) => line.trim().length > 0);
+  const drawn = withTitleInOneRow(lines.slice(topRuleFound ? top : 0, questionStart).filter((line) => line.trim().length > 0));
   const autoDeny = trailingAutoDeny(grid, topRuleFound ? top : 0, questionStart, indentOf(lines[questionStart]!));
   const body = autoDeny ? drawn.slice(0, drawn.length - autoDeny.rows) : drawn;
   const bodyCut = body.some((line) => CUT_ROW.test(line)) || unseenFrom(opts, topRuleFound ? top - 1 : 0);
@@ -584,7 +598,7 @@ function parseBoxedPrompt(
   // With the top cut off, rows above the box may be anything the screen still
   // shows: only a "<Tool> command" row there reads as the title, and only the
   // rows after it as the description.
-  let head = box.upper < 0 ? [] : nonBlank(box.top + 1, box.upper);
+  let head = box.upper < 0 ? [] : withTitleInOneRow(nonBlank(box.top + 1, box.upper));
   let titleLikeRows: string[] = [];
   if (!topRuleFound) {
     const t = head.findIndex((line) => toolFromDialogTitle(normalizePromptText(line)) !== undefined);
@@ -1043,6 +1057,39 @@ const toolTitle = (title: string): string => title.replace(SUBAGENT_SUFFIX, '');
 /** A subagent's call raised the dialog (its title carries the suffix). */
 export function titleFromSubagent(title: string | undefined): boolean {
   return !!title && SUBAGENT_SUFFIX.test(title);
+}
+
+/** Rows a subagent's title may take in two columns. */
+const TITLE_MAX_ROWS = 4;
+
+/**
+ * A pane too narrow for a subagent's title draws it in two columns, each
+ * wrapped on its own (2.1.358, 44 columns):
+ *
+ *    Bash        · from the general-purpose
+ *    command     agent
+ *
+ * Those rows as the one row they are in a wider pane, where together they are a
+ * title wmux knows; every other row as it is.
+ */
+function withTitleInOneRow(rows: string[]): string[] {
+  for (let i = 0; i < rows.length; i++) {
+    const at = rows[i]!.indexOf(' · from the ') + 1;
+    if (at < 1 || SUBAGENT_SUFFIX.test(normalizePromptText(rows[i]!))) continue;
+    const left: string[] = [];
+    const right: string[] = [];
+    for (let k = i; k < rows.length && k < i + TITLE_MAX_ROWS; k++) {
+      // The gap between the columns runs through every row of the title.
+      if (k > i && rows[k]!.length >= at && rows[k]![at - 1] !== ' ') break;
+      left.push(rows[k]!.slice(0, at));
+      right.push(rows[k]!.slice(at));
+      const title = normalizePromptText(`${left.join(' ')} ${right.join(' ')}`);
+      if (k > i && SUBAGENT_SUFFIX.test(title) && toolFromDialogTitle(title) !== undefined) {
+        return [...rows.slice(0, i), `${' '.repeat(indentOf(rows[i]!))}${title}`, ...rows.slice(k + 1)];
+      }
+    }
+  }
+  return rows;
 }
 
 /** "Bash command" → "Bash", "Fetch" → "WebFetch": the tool a permission dialog's title names. */
