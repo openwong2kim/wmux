@@ -59,7 +59,7 @@ describe('ROOM_SEARCH_CONVERSATIONS', () => {
   it('returns one bounded one-line snippet per conversation, newest match first', () => {
     say(`dm:${BOT_A}`, 'old zebra');
     say(`group:${GROUP}`, 'group zebra');
-    say(`dm:${BOT_A}`, 'note', `${'a'.repeat(500)}\nthe zebra\nline ${'b'.repeat(500)}`);
+    const newest = say(`dm:${BOT_A}`, 'note', `${'a'.repeat(500)}\nthe zebra\nline ${'b'.repeat(500)}`);
     say(`dm:${BOT_B}`, 'nothing here');
     const r = searchConversations({ query: '  ZEBRA ' }, writer, scope);
     if (!r.ok) throw new Error('refused');
@@ -68,7 +68,8 @@ describe('ROOM_SEARCH_CONVERSATIONS', () => {
     expect(snippet.length).toBeLessThanOrEqual(CONVERSATION_SNIPPET_MAX);
     expect(snippet).toContain('zebra');
     expect(snippet).not.toMatch(/\n/);
-    expect(Object.keys(r.matches[0]).sort()).toEqual(['id', 'kind', 'snippet']);
+    expect(Object.keys(r.matches[0]).sort()).toEqual(['cardId', 'id', 'kind', 'snippet', 'workspaceId']);
+    expect(r.matches[0]).toMatchObject({ workspaceId: WS, cardId: newest!.id });
   });
 
   it('a link to a message stands as its label in the snippet', () => {

@@ -8,8 +8,9 @@ import { botConversationId, groupConversationId } from './botsModel';
 /** Typing pauses this long before main is asked. */
 export const CHAT_SEARCH_DEBOUNCE_MS = 200;
 
-/** Conversation id → its newest matching message's snippet. */
-export type ChatSearchMatches = ReadonlyMap<string, string>;
+/** Conversation id → its newest matching message: its snippet, and where it
+ *  is kept (a click on the row opens it). */
+export type ChatSearchMatches = ReadonlyMap<string, { snippet: string; workspaceId: string; cardId: string }>;
 
 /** The rows shown for `q` (trimmed, lowercase): a title or preview match at
  *  once, or a message match from `matches`, whose row then previews the
@@ -18,7 +19,7 @@ export function mergeChatSearch<R extends { c: { id: string }; title: string; pr
   if (!q) return [...rows];
   const out: R[] = [];
   for (const r of rows) {
-    const snippet = matches?.get(r.c.id);
+    const snippet = matches?.get(r.c.id)?.snippet;
     if (snippet !== undefined) out.push({ ...r, preview: snippet });
     else if (r.title.toLowerCase().includes(q) || r.preview.toLowerCase().includes(q)) out.push(r);
   }
@@ -40,8 +41,7 @@ export function useBotsChatSearch(q: string, api?: RoomsApi | null): { matches: 
     const timer = window.setTimeout(() => {
       void bridge.searchConversations(q).then((r) => {
         if (!r.ok) return settle(null);
-        const matches = new Map<string, string>();
-        for (const m of r.matches) matches.set(m.kind === 'bot' ? botConversationId(m.id) : groupConversationId(m.id), m.snippet);
+        const matches: ChatSearchMatches = new Map(r.matches.map(({ kind, id, ...match }) => [kind === 'bot' ? botConversationId(id) : groupConversationId(id), match]));
         settle(matches);
       }, () => settle(null));
     }, CHAT_SEARCH_DEBOUNCE_MS);

@@ -231,8 +231,8 @@ export interface ConversationSearchScope {
 }
 
 /** One matching conversation: a bot's 1:1 or a group chat, with a one-line
- *  excerpt of its newest matching message. */
-export interface ConversationMatch { kind: 'bot' | 'group'; id: string; snippet: string }
+ *  excerpt of its newest matching message, and which one that is. */
+export interface ConversationMatch { kind: 'bot' | 'group'; id: string; snippet: string; workspaceId: string; cardId: string }
 
 export type ConversationSearchResult = { ok: true; matches: ConversationMatch[] } | RoomRefusal;
 
@@ -306,13 +306,13 @@ export function searchConversations(raw: unknown, writer: RoomWriter | null, sco
         const key = `${owner.kind}:${owner.id}`;
         const prev = found.get(key);
         if (prev && prev.at >= hit.at) continue;
-        found.set(key, { ...owner, snippet: oneLine(withoutMessageLinks(hit.snippet), CONVERSATION_SNIPPET_MAX), at: hit.at });
+        found.set(key, { ...owner, snippet: oneLine(withoutMessageLinks(hit.snippet), CONVERSATION_SNIPPET_MAX), workspaceId: ws, cardId: hit.cardId, at: hit.at });
       }
       if (!r.hasMore) break;
       before = r.nextBefore;
     }
   }
-  const matches = [...found.values()].sort((a, b) => b.at - a.at).map(({ kind, id, snippet }) => ({ kind, id, snippet }));
+  const matches = [...found.values()].sort((a, b) => b.at - a.at).map(({ at: _at, ...match }) => match);
   return { ok: true, matches };
 }
 

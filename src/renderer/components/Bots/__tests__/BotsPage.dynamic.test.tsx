@@ -279,7 +279,7 @@ describe('Bots page', () => {
 
   it('search matches message text: the matching row shows, previewing the match', async () => {
     const withSearch = api();
-    const searchConversations = vi.fn(async () => ({ ok: true as const, matches: [{ kind: 'bot' as const, id: VERIFIER, snippet: '…the flamingo cache is rebuilt…' }] }));
+    const searchConversations = vi.fn(async () => ({ ok: true as const, matches: [{ kind: 'bot' as const, id: VERIFIER, snippet: '…the flamingo cache is rebuilt…', workspaceId: 'w1', cardId: 'c-old' }] }));
     (withSearch as unknown as { searchConversations: typeof searchConversations }).searchConversations = searchConversations;
     setRoomsApiForTests(withSearch);
     seedRooms(true);
@@ -1464,6 +1464,41 @@ describe('Bots page', () => {
       await older([tidied]);
       expect(q('[data-bots-message-panel] [data-room-card-id="c-old"]')).not.toBeNull();
       expect(q('[data-bots-message-panel] [data-bots-tidy-review]')).toBeNull();
+    });
+
+    it('a row that a search matched by a message leads to that message, or to its chat where it cannot be opened', async () => {
+      await openGroup('Nothing here');
+      const searching = api();
+      const matches = [{ kind: 'bot' as const, id: VERIFIER, snippet: '…the flamingo…', workspaceId: 'w1', cardId: 'c-old' }];
+      Object.assign(searching, { message, searchConversations: vi.fn(async () => ({ ok: true, matches })) });
+      setRoomsApiForTests(searching);
+      const search = async (text: string) => {
+        if (!q('[data-bots-search]')) act(() => q('[data-bots-search-toggle]')!.click());
+        act(() => {
+          const field = q<HTMLInputElement>('[data-bots-search]')!;
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text);
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        if (text) await vi.waitFor(() => expect(q(`[data-bots-row="bot:${VERIFIER}"]`)?.textContent).toContain('the flamingo'), { timeout: 5_000 });
+      };
+      const row = async () => { await act(async () => { q(`[data-bots-row="bot:${VERIFIER}"]`)!.click(); }); };
+      message.mockResolvedValue({ ok: true, conversation: { kind: 'bot', id: VERIFIER }, threadId: `dm:${VERIFIER}`, cardId: 'c-old', cards: [old('c-old', `dm:${VERIFIER}`)], earlier: false, later: false });
+      await search('Flamingo');
+      await row();
+      expect(message).toHaveBeenCalledWith('w1', 'c-old');
+      expect([openRowId(), linked()]).toEqual([`bot:${VERIFIER}`, ['c-old']]);
+      // Without a search the row opens its chat as ever.
+      await search('');
+      act(() => q(GROUP_ROW)!.click());
+      await row();
+      expect(message).toHaveBeenCalledTimes(1);
+      expect([openRowId(), !!q('[data-bots-message-panel]')]).toEqual([`bot:${VERIFIER}`, false]);
+      // Gone meanwhile: the chat opens, and nothing else is said.
+      act(() => q(GROUP_ROW)!.click());
+      await search('flamingo');
+      message.mockResolvedValue({ ok: false, code: 'gone', message: 'x' });
+      await row();
+      expect([openRowId(), !!q('[data-bots-message-panel]'), toasts]).toEqual([`bot:${VERIFIER}`, false, []]);
     });
 
     it('stands as its label in the list', async () => {

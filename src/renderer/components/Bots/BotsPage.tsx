@@ -816,7 +816,9 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
     setMessageAsk(null);
   };
   const select = (id: string) => guard(() => selectNow(id));
-  // A link to a message, clicked in a chat or on the Needs-you home: main says
+  // A link to a message, clicked in a chat or on the Needs-you home, or a row
+  // that a search matched by a message (`orElse`: what then, in place of a
+  // toast, where it cannot be opened): main says
   // where the message stands, and its chat shows it (BotsChat). An answer that
   // comes after another click, or after the owner went elsewhere, opens nothing.
   const [messageAsk, setMessageAsk] = useState<{ conversationId: string; workspaceId: string; found: LinkedMessage; nonce: number } | null>(null);
@@ -824,13 +826,13 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   const atNow = useRef({ conversations: model.conversations, place: '' });
   atNow.current = { conversations: model.conversations, place: `${selectedId} ${view} ${settingsBotId}` };
   useEffect(() => () => { clicks.current += 1; }, []);
-  const openMessage = (to: { workspaceId: string; cardId: string } | null) => {
+  const openMessage = (to: { workspaceId: string; cardId: string } | null, orElse?: () => void) => {
     const click = ++clicks.current;
     if (!to) return;
     const { workspaceId, cardId } = to;
     const { place } = atNow.current;
     const gone = () => click !== clicks.current || place !== atNow.current.place;
-    const say = (key: string) => useStore.getState().pushToast({ message: t(key), level: 'info' });
+    const say = (key: string) => (orElse ? orElse() : useStore.getState().pushToast({ message: t(key), level: 'info' }));
     const read = (api === undefined ? roomsApi() : api)?.message;
     if (typeof read !== 'function') { say('botsPage.chat.messageFailed'); return; }
     void read(workspaceId, cardId).then((found) => {
@@ -1135,7 +1137,11 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
           if (e.shiftKey) { e.preventDefault(); extendTo(botId); return; }
           selectOnly(botId);
         }
-        openRow(r.c);
+        // A row that a search matched by a message leads to that message; where
+        // it cannot be opened, to the chat as ever.
+        const match = q ? chatSearch.matches?.get(r.c.id) : undefined;
+        if (match) openMessage(match, () => openRow(r.c));
+        else openRow(r.c);
       };
       const isSelected = selected?.c.id === r.c.id || (!!starting && r.c.id === pendingId);
       const open = tree.length > 0 && (unfolded[r.c.id] ?? isSelected);
