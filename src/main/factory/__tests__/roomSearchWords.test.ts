@@ -62,6 +62,8 @@ describe('a question finds the message', () => {
     ['차림표_봄.png', 'photo'], ['labels/draw.ts', 'path'], ['draw.ts label', 'path'],
     // mixed, and English
     ['printer-kit을 설치', null], ['releases tuesday', 'release'], ['Spring MENU', 'release'],
+    // a word that only asks
+    ['반죽 누구야', 'baker'], ['who oven', null], ['when spring menu', 'release'],
     // every word must be there, and a longer number is another one
     ['오븐 밀가루', null], ['340000', null], ['2340', null], ['정전', null],
   ])('%s', (query, want) => {

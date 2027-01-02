@@ -13,6 +13,9 @@ const TITLE = /(?:씨|님)$/;
 /** 하다 and 되다 behind a noun, in the forms a question has them. */
 const VERB = /(?:했|할|한|해|하|합|됐|될|된|돼|되)(?:습니다|니다|었어|었다|어요|려고|다|는|고|며|면|지|자|기|어|요|줘|서|던|게|까){0,3}$/;
 
+/** A word that asks and stands in no answer. */
+const ASKS = /^(?:(?:누구|누가|언제|어디|무엇|무슨|뭐|뭘|얼마|왜|어떻게|어느)(?:에서|에|서|로|야|지|였지|였어|인지|가|를|의)?|who|when|where|what|which|why|how)$/;
+
 /** What a query's word is looked for by: always a piece of it. Pure. */
 export function wordStem(word: string): string {
   if (HANGUL.test(word)) return [PARTICLE, TITLE, VERB].reduce((w, ending) => { const cut = w.replace(ending, ''); return cut.length >= 2 ? cut : w; }, word);
@@ -33,9 +36,12 @@ function either(word: string): Find {
   return (text) => { const at = text.indexOf(word); return at >= 0 ? at : text.indexOf(parts); };
 }
 
-/** The distinct words of a query, in lower case. Pure. */
+/** The distinct words of a query, in lower case, without those that only ask
+ *  (디자이너 누구) where others are left. Pure. */
 export function searchWords(query: string): SearchWord[] {
-  return [...new Set(query.normalize('NFC').toLowerCase().split(/\s+/).filter(Boolean))].map((word) => {
+  const all = [...new Set(query.normalize('NFC').toLowerCase().split(/\s+/).filter(Boolean))];
+  const said = all.filter((word) => !ASKS.test(word));
+  return (said.length > 0 ? said : all).map((word) => {
     const typed = either(word);
     const stem = wordStem(word);
     // 서버이전 finds 서버 이전.
