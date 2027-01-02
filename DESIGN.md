@@ -678,7 +678,11 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   card), and a bot's greeting stays in its 1:1. A room the owner had
   written in before group chats became a group named after its workspace,
   with that workspace's bots, reading on in General; a room the owner never
-  wrote in is just no longer listed.
+  wrote in is just no longer listed. While part of the saved list cannot be
+  read, one line in `--text-sub` above the rows says so, with Repair…
+  (secondary, small) under it. Its dialog (440px) says in three short lines
+  what happens, with the one that matters (add the bots in the group's
+  settings) in `--text-main`, and has one button.
   In a group chat a bot woken by the owner's message or another bot's
   mention may react instead of speaking, and one that stays silent leaves
   an acknowledgement (shared/botGroupProtocol.ts). These sit under the card

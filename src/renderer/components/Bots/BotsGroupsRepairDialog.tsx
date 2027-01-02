@@ -35,7 +35,7 @@ export default function BotsGroupsRepairDialog({ port, t, onClose }: {
           <p>{t('botsPage.repair.gone')}</p>
           {error && <p role="alert" data-bots-repair-error className="text-[var(--accent-red)]">{error}</p>}
           <div className="flex justify-end">
-            <Button variant="primary" disabled={busy} data-bots-repair-run onClick={() => void repair()}>{t('botsPage.repair.run')}</Button>
+            <Button size="sm" variant="primary" disabled={busy} data-bots-repair-run onClick={() => void repair()}>{t('botsPage.repair.run')}</Button>
           </div>
         </div>
       </DialogBody>
