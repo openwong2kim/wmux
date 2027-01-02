@@ -42,7 +42,7 @@ beforeEach(() => {
 afterEach(async () => {
   // Its own: a hook that is late would take the folder of the next test.
   const mine = dir;
-  for (const off of offs) await off();
+  for (const off of [...offs]) await off();
   await persisterWritesSettled();
   setRoutineRunProbe(null);
   __resetBotRuntimePortsForTesting();
