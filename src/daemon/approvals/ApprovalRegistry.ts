@@ -1531,12 +1531,15 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * call, is the next dialog's and stays.
    */
   private pruneEvidence(record: ApprovalRequest): void {
-    const list = this.permissionEvidence.get(record.sessionId);
-    if (!list) return;
     const hash = identityOf(record)?.call?.inputHash;
-    const kept = list.filter((e) => e.at > record.createdAt && e.inputHash !== hash);
-    if (kept.length > 0) this.permissionEvidence.set(record.sessionId, kept);
-    else this.permissionEvidence.delete(record.sessionId);
+    this.keepEvidence(record.sessionId, (e) => e.at > record.createdAt && e.inputHash !== hash);
+  }
+
+  /** Drop the pane's evidence but what `keep` says. */
+  private keepEvidence(sessionId: string, keep: (e: PermissionEvidence) => boolean): void {
+    const kept = (this.permissionEvidence.get(sessionId) ?? []).filter(keep);
+    if (kept.length > 0) this.permissionEvidence.set(sessionId, kept);
+    else this.permissionEvidence.delete(sessionId);
   }
 
   /** The ONE pending PermissionRequest on this pane, or null (none, or two at once). */
@@ -2269,11 +2272,16 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
   ): Promise<void> {
     // Stamped at call time. The cooldown remembers WHICH dialog was released,
     // so only a repeat of that same dialog is held back.
-    this.sweepSeq.set(sessionId, (this.sweepSeq.get(sessionId) ?? 0) + 1);
+    const seqs = reason === 'prompt-submitted' ? this.turnSeq : this.sweepSeq;
+    seqs.set(sessionId, (seqs.get(sessionId) ?? 0) + 1);
     // The turn, the session or the pane is over: no PermissionRequest from it
     // is pending any more. (A dialog leaving the screen settles its record,
-    // which prunes that record's own evidence — see pruneEvidence.)
-    if (reason !== 'screen-cleared' && reason !== 'answered-locally' && reason !== 'prompt-gone') {
+    // which prunes that record's own evidence — see pruneEvidence.) A prompt
+    // ends only what the lead asked: Claude Code also submits one by itself, to
+    // tell the lead that a subagent ended, with another one's dialog up.
+    if (reason === 'prompt-submitted') {
+      this.keepEvidence(sessionId, (e) => e.agentId !== undefined);
+    } else if (reason !== 'screen-cleared' && reason !== 'answered-locally' && reason !== 'prompt-gone') {
       this.permissionEvidence.delete(sessionId);
     }
     if (reason === 'screen-cleared') {
@@ -2309,9 +2317,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * called watches the screen for its end, as no turn of the lead says it.
    */
   endTurnBehindAgents(sessionId: string, running: readonly string[]): boolean {
-    const kept = (this.permissionEvidence.get(sessionId) ?? []).filter((e) => e.agentId && running.includes(e.agentId));
-    if (kept.length > 0) this.permissionEvidence.set(sessionId, kept);
-    else this.permissionEvidence.delete(sessionId);
+    this.keepEvidence(sessionId, (e) => e.agentId !== undefined && running.includes(e.agentId));
     this.turnSeq.set(sessionId, (this.turnSeq.get(sessionId) ?? 0) + 1);
     const stays = (r: ApprovalRequest): boolean => r.pressedAt === undefined && running.includes(identityOf(r)?.askedBy ?? '');
     void this.mutate(() => this.expirePendingWhere((r) => r.sessionId === sessionId && !stays(r), 'turn-ended'));
