@@ -74,6 +74,7 @@ import { getBotFolderPort, type BotFolderPort } from '../Room/botFolders';
 import { BotFolderMenu, FolderActionsMenu, FolderHeader, FolderNameInput, NeedsBadge, UnreadBadge, menuKeyPoint } from './BotFolderUi';
 import { useBotFolderSelection } from './useBotFolderSelection';
 import { UNFILED_DROP, useBotFolderDrag } from './useBotFolderDrag';
+import BotsGroupsRepairDialog from './BotsGroupsRepairDialog';
 import BotsGroupDialog, { type GroupDialogStart } from './BotsGroupDialog';
 import { getBotGroupPort, type BotGroupPort } from '../Room/botGroups';
 import type { BotGroup } from '../../../shared/botGroup';
@@ -696,7 +697,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   // The factory may have been switched on since the status was read (in
   // Settings): opening the page asks again.
   useEffect(() => { void refreshRoomStatus(); }, []);
-  const { model, status, bots, on, listed, groupsListed, closedRooms, lostChats, folders, reloadFolders } = botsState;
+  const { model, status, bots, on, listed, groupsListed, groupsDamaged, folders, reloadFolders } = botsState;
   // The page is there only while the bots are on: turned off (here or in
   // Settings), it leaves for Workspaces, as its rail item goes.
   const known = !!status;
@@ -1058,6 +1059,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   // Group chats: New group chat ("+"), a group's settings (its pill), and
   // the one action Add team leaves under the header.
   const [groupDialog, setGroupDialog] = useState<GroupDialogStart | null>(null);
+  const [repairing, setRepairing] = useState(false);
   const [teamMade, setTeamMade] = useState<{ workspaceId: string; botIds: string[] } | null>(null);
   const onTeam = (team: readonly BotProfile[]) => {
     if (team.length >= 2) setTeamMade({ workspaceId: team[0].workspaceId, botIds: team.map((b) => b.id) });
@@ -1308,8 +1310,12 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
           >
             {shown.length === 0 && rows.length > 0 && !chatSearch.pending && <p className="px-4 py-3 text-[12px] text-[var(--text-muted)]">{t('botsPage.noMatch')}</p>}
             {rows.length === 0 && !starting && <p data-bots-empty className="px-4 py-3 text-[12px] text-[var(--text-muted)]">{t('botsPage.noConversations')}</p>}
-            {closedRooms.length > 0 && <p data-bots-groups-damaged role="status" className="px-4 py-2 text-[12px] text-[var(--text-sub)]">{t('botsPage.groupsDamaged', { rooms: closedRooms.map((id) => nameOf(id) ?? id).join(', ') })}</p>}
-            {lostChats.length > 0 && <p data-bots-chats-lost role="status" className="px-4 py-2 text-[12px] text-[var(--text-sub)]">{t('botsPage.groupsLost', { groups: lostChats.map((c) => [c.name ?? (c.workspaceId ? null : c.threadId), c.workspaceId && (nameOf(c.workspaceId) ?? c.workspaceId)].filter(Boolean).join(' · ')).join(', ') })}</p>}
+            {groupsDamaged && (
+              <div data-bots-groups-damaged role="status" className="flex flex-col items-start gap-1.5 px-4 py-2 text-[12px] text-[var(--text-sub)]">
+                <p>{t('botsPage.groupsDamaged')}</p>
+                <Button size="sm" variant="secondary" data-bots-groups-repair onClick={() => setRepairing(true)}>{t('botsPage.groupsRepair')}</Button>
+              </div>
+            )}
             {folderError !== null && <p data-bots-folder-error role="alert" className="px-4 py-2 text-[12px] text-[var(--accent-red)]">{t('botsPage.folders.failed', { reason: folderError })}</p>}
             {!q && rows.length > 0 && (
               <button
@@ -1502,6 +1508,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
           </DialogBody>
         </Dialog>
       )}
+      {repairing && <BotsGroupsRepairDialog port={groupsPort} t={t} onClose={() => setRepairing(false)} />}
       {groupDialog && (
         <BotsGroupDialog
           start={groupDialog}

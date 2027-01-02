@@ -2097,6 +2097,8 @@ const electronAPI = {
         ipcRenderer.invoke(BOT_GROUP_IPC.update, req) as Promise<import('../shared/botGroup').BotGroupResult>,
       remove: (id: string) =>
         ipcRenderer.invoke(BOT_GROUP_IPC.remove, { id }) as Promise<import('../shared/botGroup').BotGroupRemoveResult>,
+      repair: (name: string) =>
+        ipcRenderer.invoke(BOT_GROUP_IPC.repair, { name }) as Promise<import('../shared/botGroup').BotGroupRemoveResult>,
     },
     // The owner's bot folders (shared/botFolder.ts); changes arrive as
     // BOT_EVENT {type:'folders-changed'}.
