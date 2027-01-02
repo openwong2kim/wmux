@@ -21,7 +21,7 @@ const ROOM_TITLE_MAX = ROOM_LIMITS.TITLE_MAX;
 const ROOM_BODY_MAX = ROOM_LIMITS.CARD_BODY_MAX;
 import { loadThreadDecision } from '../../../deck/deckDecisionStore';
 import { HANDOFFS_FILENAME, HandoffRouter, deckDecisionPort, invitesFreeText, setHandoffRouter } from '../../../factory/handoffRouter';
-import { RoomWriter, type FactoryRoomPorts, type RunningWake } from '../../../factory/roomWriter';
+import { RoomWriter, setRoutineRunProbe, type FactoryRoomPorts, type RunningWake } from '../../../factory/roomWriter';
 import { humanAddressees, humanCardIdOfRun, humanRunId, postHumanMessage } from '../../../factory/humanMessage';
 import { __resetConversationMarksForTesting, cardMarksAfter, cardMarksOf, conversationFolders, conversationMarks, endConversation, noteConversationSaved, holdSignedInForWake, markConversation, releaseWakeHold, setConversationMarkSaver, setSignedInStaysOut, startConversation, takeMarkRefusals } from '../../../factory/conversationMarks';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../../../factory/guestWorkspaces';
@@ -1101,6 +1101,33 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       expect(await handleRoomPost({ kind: 'report', title: 'News' }, asBot(mine), clean)).toMatchObject({ ok: true });
     } finally {
       setWakeTaint(null);
+    }
+  });
+
+  it('nothing for the owner in a changed page: one quiet notice of wmux for the run, with the bot\'s line; refused in any other turn', async () => {
+    const mine = bot('ws1', 'lead');
+    const s = setup([mine]);
+    const clean = { ...s.deps, signedIn: () => false };
+    const dm = `dm:${mine.id}`;
+    s.wake.thread = dm;
+    s.wake.id = { wakeId: 'w-page', attempt: 1 };
+    const nothing = { kind: 'status' as const, title: 'Only the date changed', nothing: true };
+    expect(await handleRoomPost(nothing, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now' });
+    const item: WakeItem = { id: 'w-page', botId: mine.id, workspaceId: 'ws1', reason: { kind: 'routine', routineId: 'r-1', dueAt: 7, page: true }, priority: 2, enqueuedAt: 1, attempts: 1, state: 'running' };
+    const runningWake = () => ({ item, startedAt: 1 });
+    setWakeTaint(new WakeTaint({ facts: () => [], handoff: () => null, taskRow: () => null, runningWake }), runningWake);
+    setRoutineRunProbe(() => ({ routineId: 'r-1', wakeId: 'w-page', title: 'Notices', dueAt: 7 }));
+    try {
+      expect(await handleRoomPost({ ...nothing, body: 'more' }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'invalid' });
+      expect(await handleRoomPost({ ...nothing, nothing: 'yes' as never }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'invalid' });
+      const first = await handleRoomPost(nothing, asBot(mine), clean) as { card: RoomCard };
+      expect(first).toMatchObject({ ok: true, card: { threadId: dm, kind: 'status', actor: { kind: 'system' }, title: 'Nothing for you: Notices', notice: { code: 'page.nothing', args: { routine: 'Notices' } }, refs: { routineId: 'r-1', botId: mine.id } } });
+      expect(first.card.body).toBe('```\nOnly the date changed\n```');
+      expect(s.writer.ownerCards('ws1', () => true).cards[0].routineRun).toMatchObject({ routineId: 'r-1', dueAt: 7 });
+      expect(await handleRoomPost({ ...nothing, title: 'Again' }, asBot(mine), clean)).toMatchObject({ ok: true, duplicate: true, card: { id: first.card.id } });
+    } finally {
+      setWakeTaint(null);
+      setRoutineRunProbe(null);
     }
   });
 

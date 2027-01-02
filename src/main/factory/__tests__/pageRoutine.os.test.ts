@@ -12,9 +12,9 @@ import { BotRuntime, BotSessionStore, botSessionsPath, setBotRuntimePorts, __res
 import { BotStore, botsFilePath } from '../botStore';
 import { __resetConversationMarksForTesting, cardMarkNews, conversationMarks, startConversation } from '../conversationMarks';
 import { DEFAULT_FACTORY_SETTINGS } from '../factorySettings';
-import { tellOfPage } from '../pageCards';
+import { tellNothing, tellOfPage } from '../pageCards';
 import { PAGE_WATCH, PageWatch } from '../pageWatch';
-import { RoomWriter, setRoutineRunProbe } from '../roomWriter';
+import { RoomWriter, routineRunNow, setRoutineRunProbe } from '../roomWriter';
 import { RoutineStore, routinesMorePath, routinesPath, scheduleLabel } from '../routines';
 import { persisterWritesSettled } from '../versionedFile';
 import { WakeQueue, wakeQueuePath } from '../wakeQueue';
@@ -48,7 +48,7 @@ afterEach(async () => {
 const ticks = async (n = 12): Promise<void> => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
 
 interface Site { text: string; cut?: boolean; down?: string }
-type During = (o: { prompt: string; say: (title: string) => void; runtime: BotRuntime; botId: string }) => Promise<BrainEvent[] | void> | BrainEvent[] | void;
+type During = (o: { prompt: string; say: (title: string) => void; /** room_post with `nothing`. */ nothing: (line: string) => void; runtime: BotRuntime; botId: string }) => Promise<BrainEvent[] | void> | BrainEvent[] | void;
 /** What a bot does that tells its owner of each new line. */
 const tells: During = ({ prompt, say }) => {
   const news = /New on it:\n```page\n([^]*?)\n```/.exec(prompt)?.[1];
@@ -87,8 +87,14 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
           if (!r.ok) throw new Error(r.message);
           opts.onPost?.();
         };
+        const nothing = (line: string): void => {
+          opts.onPost?.();
+          const r = tellNothing(rooms, { workspaceId: 'ws-1', botId }, routineRunNow(botId)!, line);
+          if (!r?.ok) throw new Error('not posted');
+          opts.onPost?.();
+        };
         const stopped = new Promise<BrainEvent[]>((resolve) => { stop = () => resolve([]); });
-        const done = Promise.resolve((opts.during ?? tells)({ prompt: text, say, runtime: ref.runtime!, botId })).then((r) => r ?? [{ type: 'turn-end', sessionId: 's' } as BrainEvent]);
+        const done = Promise.resolve((opts.during ?? tells)({ prompt: text, say, nothing, runtime: ref.runtime!, botId })).then((r) => r ?? [{ type: 'turn-end', sessionId: 's' } as BrainEvent]);
         for (const e of await Promise.race([done, stopped])) yield e;
       },
       interrupt: () => stop(),
@@ -162,7 +168,7 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
     for (const r of routines.list(botId)) if (r.state === 'paused') routines.pause({ kind: 'owner' }, r.id, false);
   };
   /** All the owner hears of a change: the bot's own cards, and main's that it was not told. */
-  const heard = (): string[] => cards().flatMap((c) => (c.notice?.code === 'page.untold' ? [`untold:${c.notice.args?.why}`] : c.actor.kind === 'bot' && c.kind !== 'routine' ? [c.title] : []));
+  const heard = (): string[] => cards().flatMap((c) => (c.notice?.code === 'page.untold' ? [`untold:${c.notice.args?.why}`] : c.notice?.code === 'page.nothing' ? ['nothing'] : c.actor.kind === 'bot' && c.kind !== 'routine' ? [c.title] : []));
   return { bots, queue, rooms, routines, runtime, watch, prompts, settings, turns: () => turns, flush, off, begins, round, live, cards, told, notices, stop, resume, heard };
 }
 type Wmux = Awaited<ReturnType<typeof boot>>;
@@ -280,6 +286,7 @@ describe('a routine that a changed page starts', () => {
     'the owner stops the turn': { during: (r) => (o) => { r().stop(o.botId, false); return new Promise(() => undefined); }, hears: [['untold:stopped']] },
     'the owner stops the bot': { during: (r) => { let first = true; return (o) => { if (!first) return tells(o); first = false; r().stop(o.botId, true); return new Promise(() => undefined); }; }, hears: [['News']], resume: true },
     'the turn ends with text and no card': { during: () => () => [{ type: 'text-delta', text: 'There is news.' } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent], hears: [['There is news.']] },
+    'the bot says that nothing is for the owner': { during: () => (o) => { o.nothing('Only the date changed'); return [{ type: 'text-delta', text: 'Done.' } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent]; }, hears: [['nothing']] },
     'the turn ends with nothing': { during: () => () => undefined, hears: [['untold:silent']] },
   };
   for (const [name, end] of Object.entries(ENDS)) {
@@ -370,6 +377,19 @@ describe('a routine that a changed page starts', () => {
     site.text = 'A\nB\nNews';
     await r.live(2 * HOUR, 30 * MIN);
     expect(may).toEqual(['listed']);
+  });
+
+  it('what the bot found nothing in is over, and the prompt says how to say so', async () => {
+    const site: Site = { text: 'A\nB' };
+    let n = 0;
+    const r = await boot(path.join(dir, 'home'), site, { during: (o) => { n += 1; o.nothing(`Change ${n}\u200b`); } });
+    const { id } = await begin(r);
+    for (const more of ['News', 'Other news']) { site.text += `\n${more}`; await r.live(3 * HOUR, 30 * MIN); }
+    expect([r.turns(), r.heard()]).toEqual([2, ['nothing', 'nothing']]);
+    expect(r.routines.get(id)?.page?.waiting).toBeUndefined();
+    expect(r.cards().filter((c) => c.notice?.code === 'page.nothing').map((c) => c.body)).toEqual(['```\nChange 1\n```', '```\nChange 2\n```']);
+    expect(r.prompts[0]).toContain('nothing: true');
+    expect(r.rooms.summary('ws-1', dmThreadId(r.routines.get(id)!.botId)).unread ?? 0).toBe(0);
   });
 
   it('a silent turn is tried once more, and its prompt says what reaches the owner', async () => {

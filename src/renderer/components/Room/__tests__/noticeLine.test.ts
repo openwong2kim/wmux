@@ -26,7 +26,7 @@ const CASES: [string, Args][] = [
   ['app.declinedKept', { app: 'Gmail' }], ['turn.unsettled', {}],
   ...PAGE_FIRSTS.map((what): [string, Args] => ['page.first', { routine: 'Notices', what, count: 42, word: 'Sold out', cut: 0 }]),
   ['page.unreadable', { routine: 'Notices', why: 'sign_in' }],
-  ['page.busy', { routine: 'Notices' }], ['page.busyAll', { bot: 'Dev' }], ['page.anew', { routine: 'Notices' }], ...PAGE_STUCK.map((why): [string, Args] => ['page.stuck', { routine: 'Notices', why }]), ...PAGE_UNTOLD.map((why): [string, Args] => ['page.untold', { routine: 'Notices', why }]),
+  ['page.busy', { routine: 'Notices' }], ['page.busyAll', { bot: 'Dev' }], ['page.anew', { routine: 'Notices' }], ['page.nothing', { routine: 'Notices' }], ...PAGE_STUCK.map((why): [string, Args] => ['page.stuck', { routine: 'Notices', why }]), ...PAGE_UNTOLD.map((why): [string, Args] => ['page.untold', { routine: 'Notices', why }]),
   ...['routineBotWritten', 'routineOutsideDm', 'routineCleanUnknown', 'routineTainted', 'roomDirtyPaused', 'notOwnerMessage', 'outsideDm', 'notAttended', 'roomUnreadable', 'roomDirty']
     .map((refusal): [string, Args] => ['wake.refused', { refusal }]),
 ];
