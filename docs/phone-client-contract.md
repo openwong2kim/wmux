@@ -1378,10 +1378,12 @@ this holds when it is created:
     call that appears later must be that same call, or
   - for a subagent's dialog (its title ends in `· from the <name> agent`), by
     that subagent's own transcript: the pane's ONLY pending PermissionRequest
-    carries its `agent_id`, and exactly one call with the hook's tool and whole
-    input waits there, BY ITS ID. Until that transcript has the call, only the
-    hook binds it, as above. The lead's own transcript never does, and a call of
-    the lead does not stand in its way. The rows are matched against the
+    carries its `agent_id`, exactly one call with the hook's tool and whole
+    input waits there, BY ITS ID, and no other call waiting in the session, the
+    lead's or another subagent's, fits the rows on screen (the title gives a name
+    or a type, which two may share). A transcript without the call binds nothing;
+    only where that subagent has no transcript at all does the hook bind it, as
+    above. The rows are matched against the
   call's WHOLE command, including where the TUI broke a row inside a word (a
   long path) and the `│` gutter newer Claude Code builds draw left of it; a
   wrapped option label is one option;
@@ -1397,11 +1399,9 @@ this holds when it is created:
   are on screen. The call's input may then hold nothing but `command`,
   `description`, `timeout`, `run_in_background` and `dangerouslyDisableSandbox`;
   the last one makes the record `risk: "critical"`, as the title does when it is
-  on screen. With any other input the record can only be declined. Nothing on
-  such a screen says who asks: a subagent's call (named by the hook's
-  `agent_id`) must be the only one that subagent waits for, found by its id, and
-  no other call waiting in the session, the lead's or another subagent's, may
-  fit the rows. If the option row to press is off screen the dialog is not
+  on screen. With any other input the record can only be declined. A
+  subagent's call, bound by its own transcript as above, must also be the only
+  one that subagent waits for. If the option row to press is off screen the dialog is not
   active and the record is informational.
 
 There is no length limit any more: a command longer than the 200-character
