@@ -464,6 +464,22 @@ describe('who reads what in a room', () => {
     void starting.dispose?.();
   });
 
+  it('a bot\'s search meets a room that the start has loaded', async () => {
+    now = Date.now();
+    write('general', 'plum', member);
+    void mod.dispose?.();
+    mod = createRoomModule({ wmuxDir: () => dir, getMainWindow: () => null }, () => ports);
+    mod.start?.();
+    const fill = vi.spyOn(getRoomWriter()!, 'fillWork');
+    const starting = createHandoffModule({ wmuxDir: () => dir }, () => ({ ...ports, wakes: { enqueue: () => null } }));
+    await starting.start?.();
+    await fill.mock.results[0].value;
+    // Nothing is read from the disk any more.
+    fs.rmSync(path.join(dir, 'factory', 'rooms', 'ws1.jsonl'));
+    expect((handleRoomSearch({ query: 'plum' }, as(member), deps()) as { hits: unknown[] }).hits).toHaveLength(1);
+    void starting.dispose?.();
+  });
+
   it('17 and 18: work from other work is as that work, and work nothing is known of is the room\'s', () => {
     handoff('h-1', member, part, `dm:${member.id}`);
     task('t-1', other, 'handoff:h-1');
