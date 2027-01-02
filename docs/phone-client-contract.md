@@ -1393,7 +1393,9 @@ this holds when it is created:
   same**: the daemon gives Claude a much taller screen for a tenth of a second,
   reads the dialog from it and gives the pane its size back, once for the card
   and again right before the key, which is written only with the size back and
-  the pane showing the very rows that dialog ends with. That is done only while
+  the pane showing the very rows that dialog ends with. At least one row of the
+  command must be among them, and no other call that waits in the session may end
+  in the same rows. That is done only while
   a PermissionRequest is pending, Claude Code holds the pane's foreground, no
   key was typed for 3 s and no output came for half a second. Until then the
   record is informational, and a new one replaces it once the dialog was read. An

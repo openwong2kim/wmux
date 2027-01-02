@@ -105,8 +105,6 @@ export interface ParsedTerminalPrompt {
    * gutter rows when the TUI draws one, else every indented body row.
    */
   commandRows: string[];
-  /** Those rows were drawn behind a `│` gutter. */
-  gutter?: true;
   /** Indented rows under a gutter-drawn command (its description). Untruncated. */
   descriptionRows: string[];
   /** Every command row, joined with ` · `, untruncated. Display. */
@@ -460,7 +458,6 @@ export function parseTerminalPrompt(
     ...(title ? { title } : {}),
     commandLines,
     commandRows: gutterDrawn ? gutterRows : fullCommand,
-    ...(gutterDrawn ? { gutter: true as const } : {}),
     descriptionRows: gutterDrawn ? indentedPlain : [],
     commandText: fullCommand.join(' · '),
     commandFull: normalizePromptText(fullCommand.join(' ')),
@@ -610,8 +607,7 @@ function parseBoxedPrompt(
     titleLikeRows = fromTitleLike(t < 0 ? head : head.slice(0, t));
     head = t >= 0 ? head.slice(t) : [];
   }
-  const boxRows = nonBlank(box.upper + 1, box.lower).map((line) => line.trim());
-  const commandRows = boxRows.map((line) => normalizePromptText(line.replace(GUTTER, '')));
+  const commandRows = nonBlank(box.upper + 1, box.lower).map((line) => normalizePromptText(line.trim().replace(GUTTER, '')));
   // A warning paragraph Claude draws under the box (2.1.296: "This command
   // changes directory before running a version-control command, …") has a
   // gutter of its own: it is reason prose, read without the glyph.
@@ -645,7 +641,6 @@ function parseBoxedPrompt(
     ...(title ? { title } : {}),
     commandLines: commandRows.slice(0, PROMPT_MAX_COMMAND_LINES).map(cap),
     commandRows,
-    ...(boxRows.length > 0 && boxRows.every((line) => GUTTER.test(line)) ? { gutter: true as const } : {}),
     descriptionRows,
     commandText: commandRows.join(' · '),
     commandFull: normalizePromptText(commandRows.join(' ')),
@@ -1281,6 +1276,8 @@ export function mayBeDialogOf(parsed: ParsedTerminalPrompt, name: string, input:
   return texts.some((text) => rows.includes(withoutSpaces(text)));
 }
 
+const COMMAND_QUESTION = 'Do you want to proceed?';
+
 /**
  * How much of this command a dialog with its top off the screen still shows: the
  * end its rows spell, without spaces. Empty when no row of it is seen.
@@ -1297,8 +1294,13 @@ export function shownEnd(shown: ParsedTerminalPrompt, command: string): string {
 
 /** May these rows be the end of this other waiting call's dialog? True unless it is proven not to be (see mayBeDialogOf). */
 export function mayEndIn(shown: ParsedTerminalPrompt, end: string, name: string, input: Record<string, unknown>): boolean {
-  // Only a command is drawn behind a gutter.
-  if (SHOWN_INPUT[name] !== 'command') return shown.gutter !== true;
+  if (SHOWN_INPUT[name] !== 'command') {
+    // Any box may be drawn behind a gutter, so it is the question that tells
+    // these, and the last row, which ends in `)`, these. Of no other tool is known
+    // what it draws.
+    if (/^(?:WebFetch|Edit|Write|NotebookEdit)$/.test(name)) return shown.question !== COMMAND_QUESTION;
+    return !/^(?:Read|WebSearch)$/.test(name) || end.endsWith(')');
+  }
   const { command } = input;
   return typeof command !== 'string' || !drawnAsWritten(command) || withoutSpaces(command).endsWith(end);
 }

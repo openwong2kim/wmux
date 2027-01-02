@@ -25,7 +25,7 @@ function make(name: 'agent-60' | 'lead-60', opts: { canLook?: boolean } = {}) {
   const logs: string[] = [];
   const h = {
     small: fixture.small, tall: fixture.tall as string[] | 'busy' | null,
-    looks: 0, ready: true, readyAsked: 0, tries: 0, writes: [] as string[], now: 1_800_000_000_000,
+    looks: 0, ready: true, never: false, readyAsked: 0, tries: 0, writes: [] as string[], now: 1_800_000_000_000,
     mark: { bytes: 1, keyInputRevision: 3, incarnation: 'inc-1' } as PromptScreenMark,
     /** Runs while the dialog is drawn taller. */
     during: null as (() => void) | null,
@@ -43,7 +43,7 @@ function make(name: 'agent-60' | 'lead-60', opts: { canLook?: boolean } = {}) {
     writeToSession: (_id, data) => { h.writes.push(data); return true; },
     readPromptScreen: async () => ({ rows: h.small, cols: fixture.cols, mark: { ...h.mark } }),
     ...(opts.canLook === false ? {} : {
-      tallPromptReady: () => { h.readyAsked++; return h.ready; },
+      tallPromptState: () => { h.readyAsked++; return h.never ? 'never' as const : h.ready ? 'ready' as const : 'busy' as const; },
       readTallPrompt: async () => {
         h.tries++;
         if (h.tall === 'busy' || !h.ready) return 'busy' as const;
@@ -186,28 +186,48 @@ describe.each(['agent-60', 'lead-60'] as const)('a dialog taller than its pane (
   it('gets no Allow while another waiting call could end in the rows the pane shows', async () => {
     const command = make(name).call.input['command'] as string;
     const tail = command.split('\n').slice(-30).join('\n');
-    for (const [input, allowed] of [
+    for (const [input, allowed, tool = 'Bash'] of [
       [{ command: `rm -rf build\n${tail}` }, false],
       [{ command: tail.replace(/\s+/g, ' ') }, false],
       [{ command: `${command} ` }, false],
       [{ command: `${command}\nls` }, true],
       [{ command: 'ls' }, true],
-      [{ command: `ls \u200b${tail}` }, false],
-    ] as const) {
+      // It may be drawn just like the tail.
+      [{ command: tail.replace('step', 'st\u200bep') }, false],
+      // Told by its question, by its last row, or by nothing that is known.
+      [{ url: 'https://example.com/', prompt: tail }, true, 'WebFetch'],
+      [{ file_path: '/a/notes.txt' }, true, 'Read'],
+      [{ query: tail }, true, 'WebSearch'],
+      [{ text: tail }, false, 'mcp__notes__add'],
+    ] as Array<[Record<string, string>, boolean, string?]>) {
       const t = make(name);
-      const other: PendingToolUse = { id: 'toolu_2', name: 'Bash', input };
+      const other: PendingToolUse = { id: 'toolu_2', name: tool, input };
       t.h.uses = { ...t.h.uses, agents: new Map([...t.h.uses.agents as ReadonlyMap<string, LastCalls>, ['b2', { waiting: [other], done: [] }]]) };
       await t.hook();
-      if (allowed) expect(t.pending().choices, input.command.slice(0, 20)).toHaveLength(2);
+      if (allowed) expect(t.pending().choices, JSON.stringify(input).slice(0, 40)).toHaveLength(2);
       else await t.withoutAllow();
       // And one that comes only before the key.
       const late = make(name);
       await late.hook();
       const record = late.pending();
       late.h.uses = { ...late.h.uses, agents: new Map([...late.h.uses.agents as ReadonlyMap<string, LastCalls>, ['b2', { waiting: [other], done: [] }]]) };
-      expect((await late.press(record)).ok, input.command.slice(0, 20)).toBe(allowed);
+      expect((await late.press(record)).ok, JSON.stringify(input).slice(0, 40)).toBe(allowed);
       expect(late.h.writes).toEqual(allowed ? ['1'] : []);
     }
+  });
+
+  it('gets its Allow once such a call is over, without another look', async () => {
+    const t = make(name);
+    const own = t.h.uses;
+    t.h.uses = { ...own, agents: new Map([...own.agents as ReadonlyMap<string, LastCalls>, ['b2', { waiting: [{ id: 'toolu_2', name: 'mcp__notes__add', input: {} }], done: [] }]]) };
+    await t.hook();
+    // Long after the first seconds.
+    const { waits } = t.h;
+    await vi.waitFor(() => { expect(t.h.waits).toBeGreaterThan(waits + 60); }, { timeout: 3_000 });
+    expect(t.pending()).not.toHaveProperty('choices');
+    t.h.uses = own;
+    await vi.waitFor(() => { expect(t.pending().choices).toHaveLength(2); }, { timeout: 3_000 });
+    expect(t.h.looks).toBe(1);
   });
 
   it('gets no Allow in a pane that shows nothing of the command', async () => {
@@ -283,6 +303,35 @@ it('nothing is drawn taller for a dialog that fits, or with no request pending',
   const edit = make('lead-60');
   await edit.hook({ file_path: 'list.txt', old_string: 'a', new_string: 'b' }, undefined, 'Edit');
   expect(edit.h.looks).toBe(0);
+});
+
+it('a call is told from a command by its question or its last row', async () => {
+  const { mayEndIn } = await import('../terminalPromptParse');
+  const { small } = load('lead-60');
+  const { parseTerminalPrompt } = await import('../terminalPromptParse');
+  const shown = parseTerminalPrompt(small, { cols: 60 })!;
+  expect(mayEndIn(shown, 'echo"(x)', 'Read', { file_path: '/a' })).toBe(true);
+  expect(mayEndIn(shown, 'echox', 'Read', { file_path: '/a' })).toBe(false);
+  expect(mayEndIn({ ...shown, question: 'Do you want to allow Claude to fetch this content?' }, 'x', 'WebFetch', {})).toBe(true);
+});
+
+it('where the program cannot be read whole as it runs, a dialog goes by the part on screen, and by the whole one once it can', async () => {
+  const lead = make('lead-60');
+  lead.h.never = true;
+  await lead.hook();
+  expect(lead.pending().choices).toHaveLength(2);
+  const first = lead.pending();
+  // Its process becomes known: the whole dialog counts from then on.
+  lead.h.never = false;
+  expect(await lead.press(first)).toMatchObject({ ok: false, reason: 'prompt-changed' });
+  expect(await lead.press()).toMatchObject({ ok: true });
+  expect(lead.h.writes).toEqual(['1']);
+  const agent = make('agent-60');
+  agent.h.never = true;
+  await agent.hook();
+  await agent.withoutAllow();
+  expect(lead.h.looks).toBe(2);
+  expect(agent.h.tries).toBe(0);
 });
 
 it('where no dialog can be read whole, the lead\'s own is still offered by the part on screen, an agent\'s is not', async () => {

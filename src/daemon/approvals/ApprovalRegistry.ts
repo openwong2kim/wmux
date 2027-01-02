@@ -809,8 +809,12 @@ export interface ApprovalRegistryDeps {
    * Absent where that cannot be done.
    */
   readTallPrompt?: (sessionId: string) => Promise<{ rows: readonly string[]; cols: number; bytes: number } | 'busy' | null>;
-  /** `terminal_prompt` — would readTallPrompt not be `busy` right now? Cheap: nothing is read. */
-  tallPromptReady?: (sessionId: string) => boolean;
+  /**
+   * `terminal_prompt` — what readTallPrompt would do now, without reading
+   * anything. `never`: it cannot be done with this pane's program as it runs, and
+   * a dialog goes by the part of it on screen. Absent: always `ready`.
+   */
+  tallPromptState?: (sessionId: string) => 'ready' | 'busy' | 'never';
   /**
    * `terminal_prompt` — the latest `tool_use` in the pane's own transcript
    * that has no `tool_result` yet, or null. A record is answerable only when
@@ -1734,12 +1738,17 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const stillStale = (): ApprovalRequest | undefined => this.requests.find(
       (r) => r.id === id && r.state === 'pending' && !r.promptFingerprint && r.pressedAt === undefined,
     );
-    /** Its dialog does not fit the pane, and was not read whole yet: somebody typed, or output was running. */
+    /**
+     * Its dialog does not fit the pane, and was not read whole yet: somebody typed,
+     * or output was running. Or it was, and another call waits that could end in
+     * the same rows: that one may be over soon.
+     */
     const waitsForLook = (): boolean => {
       const known = this.tallReads.get(sessionId);
-      return !!known && !known.whole && known.looks < TALL_LOOKS_MAX;
+      return !!known && this.tallState(sessionId) !== 'never' && (!!known.whole || known.looks < TALL_LOOKS_MAX);
     };
-    const ready = (): boolean => this.deps.tallPromptReady?.(sessionId) !== false;
+    const ready = (): boolean => this.tallState(sessionId) === 'ready';
+    let told = false;
     for (let attempt = 0; attempt < TERMINAL_PROMPT_UPGRADE_READS || waitsForLook(); attempt++) {
       if (attempt < TERMINAL_PROMPT_UPGRADE_READS) await delay(TERMINAL_PROMPT_UPGRADE_GAP_MS);
       else {
@@ -1754,7 +1763,11 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       const read = shown && await this.wholeDialog(sessionId, shown);
       if (!read) continue;
       const fresh = this.buildTerminalPrompt(note, read, this.bindingFor(note.sessionId, note, read, await this.toolUsesFor(note.sessionId, read)));
-      if (!fresh.promptFingerprint) continue;
+      if (!fresh.promptFingerprint) {
+        if (read.shown && !told) await this.logUnanswerable(note, id);
+        told ||= !!read.shown;
+        continue;
+      }
       await this.mutate(() => {
         const stale = stillStale();
         if (!stale) return [];
@@ -1769,7 +1782,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       });
       return;
     }
-    if (stillStale()) await this.logUnanswerable(loop.note, id);
+    if (!told && stillStale()) await this.logUnanswerable(loop.note, id);
   }
 
   /**
@@ -2089,6 +2102,10 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     return shownPlan;
   }
 
+  private tallState(sessionId: string): 'ready' | 'busy' | 'never' {
+    return this.deps.readTallPrompt ? this.deps.tallPromptState?.(sessionId) ?? 'ready' : 'never';
+  }
+
   /**
    * The same dialog read whole. Where its top is scrolled off, the agent draws
    * it on a taller screen for a moment: only for a pending request a dialog can be
@@ -2099,7 +2116,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
   private async wholeDialog(sessionId: string, read: DialogRead, opts: { again?: true } = {}): Promise<DialogRead> {
     const { parsed, mark } = read;
     const asked = this.askedNow(sessionId);
-    if (!this.deps.readTallPrompt || parsed.plan || parsed.topRuleFound
+    if (!this.deps.readTallPrompt || this.tallState(sessionId) === 'never' || parsed.plan || parsed.topRuleFound
       || !(this.permissionEvidence.get(sessionId) ?? []).some((e) => hasKnownDialog(e.name))) return read;
     const of = [parsed.fingerprint, mark.incarnation, read.cols, read.height, asked].join('|');
     let known = this.tallReads.get(sessionId);
@@ -2289,7 +2306,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     // whose every input is known says it instead; another one can be declined.
     const placeKnown = !topCut || Object.keys(binding?.input ?? {}).every((key) => SHOWN_COMMAND_INPUTS.has(key));
     // Where a dialog can be read whole, one that was not gets no key but Esc.
-    const seenWhole = !topCut || !this.deps.readTallPrompt;
+    const seenWhole = !topCut || this.tallState(note.sessionId) === 'never';
     const answer = bound && placeKnown && seenWhole ? terminalPromptAnswerability(parsed) : null;
     const answerable = !!answer?.answerable;
     // The bound call's own input is the source of the summary. A WebSearch
@@ -4562,7 +4579,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       };
     });
     // A read that missed some cells says nothing lasting about the dialog.
-    if (replaced && !fresh.promptFingerprint && (live.parsed.cut || (!live.parsed.topRuleFound && this.deps.readTallPrompt))) {
+    if (replaced && !fresh.promptFingerprint && (live.parsed.cut || (!live.parsed.topRuleFound && this.tallState(record.sessionId) !== 'never'))) {
       this.upgradeTerminalPromptLater(note, fresh.id).catch((err: unknown) => {
         this.deps.log?.('warn', `[approvals] terminal prompt upgrade failed for ${record.sessionId}: ${String(err)}`);
       });

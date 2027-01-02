@@ -1069,7 +1069,7 @@ async function readTallPromptOf(
       const managed = sessionManager.getSession(sessionId);
       return managed && (managed.meta.state === 'attached' || managed.meta.state === 'detached') ? managed : undefined;
     },
-    allowed: (managed) => claudePid?.(sessionId) === pid && mayLookTall(managed),
+    allowed: (managed) => claudePid?.(sessionId) === pid && managed.bridge.outputModes?.altScreen === true && mayLookTall(),
     inFront: async () => (await processHoldsForeground(pid)) === true,
   });
   if (read === 'busy' || read === null) return read;
@@ -1084,7 +1084,7 @@ async function readTallPromptOf(
 /** The panes are on their way to the next daemon (daemon.handOver): each leaves with its own size. */
 let panesLeaving = false;
 
-const mayLookTall = (managed: ManagedSession): boolean => !panesLeaving && !shuttingDown && managed.bridge.outputModes?.altScreen === true;
+const mayLookTall = (): boolean => !panesLeaving && !shuttingDown;
 
 /** A pane's state right now, read synchronously just before a driver's write. */
 function promptScreenMarkOf(sessionManager: DaemonSessionManager, sessionId: string): PromptScreenMark | null {
@@ -1184,9 +1184,11 @@ function createApprovalRegistry(sessionManager: DaemonSessionManager): ApprovalR
     // Not on Windows: ConPTY draws on a resize by itself, which is not measured.
     ...(process.platform === 'win32' ? {} : { 
       readTallPrompt: (sessionId: string) => readTallPromptOf(sessionManager, sessionId),
-      tallPromptReady: (sessionId: string) => {
+      tallPromptState: (sessionId: string) => {
         const managed = sessionManager.getSession(sessionId);
-        return !!managed && claudePid?.(sessionId) !== undefined && paneIsCalm(managed) && mayLookTall(managed);
+        // In the main buffer a resize makes Claude print its whole conversation anew, into the pane's history.
+        if (!managed || claudePid?.(sessionId) === undefined || managed.bridge.outputModes?.altScreen !== true) return 'never' as const;
+        return paneIsCalm(managed) && mayLookTall() ? 'ready' as const : 'busy' as const;
       },
     }),
     // The pane's own Claude transcript (the projector's containment-checked

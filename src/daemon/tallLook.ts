@@ -80,7 +80,11 @@ export async function lookTall<P extends TallLookPane>(deps: TallLookDeps<P>): P
   const ready = (pane: P): boolean => paneIsCalm(pane) && deps.allowed(pane);
   const giveUp = now() + CALM_WAIT_MS;
   let pane = deps.pane();
-  while (pane && !(ready(pane) && await deps.inFront() && deps.pane() === pane && ready(pane))) {
+  while (pane) {
+    if (ready(pane)) {
+      if (!(await deps.inFront())) return 'busy';
+      if (deps.pane() === pane && ready(pane)) break;
+    }
     if (now() >= giveUp) return 'busy';
     await delay(50);
     pane = deps.pane();
