@@ -32,6 +32,7 @@ describe('the key hint while a background agent runs', () => {
     ['agent-danger-down-44x40', '2.1.358', 'Bash', ['1', '2'], true],
     ['agent-danger-down-60x40', '2.1.358', 'Bash', ['1', '2'], true],
     ['agent-search-show-44x40', '2.1.358', 'WebSearch', ['1'], true],
+    ['agent-fetch-show-44x40', '2.1.358', 'WebFetch', ['1', '3'], true],
     ['agent-tall-show-44x40', '2.1.358', undefined, ['1', '2'], false],
     ['agent-tall-show-60x40', '2.1.358', undefined, ['1', '2'], false],
   ] as const)('%s (%s) is active', (name, version, tool, keys, whole) => {
@@ -52,15 +53,19 @@ describe('the key hint while a background agent runs', () => {
     const r = run('agent-short-down-60x40');
     const rows = r.frames[0]!.screen;
     const at = rows.findIndex((row) => row.includes('tab to amend'));
-    const active = (part: string): boolean => {
+    const active = (hint: string): boolean => {
       const copy = [...rows];
-      copy[at] = ` tab to amend · ${part} · esc to cancel`;
+      copy[at] = ` ${hint}`;
       return parseTerminalPrompt(copy, { cols: r.cols })!.active;
     };
-    for (const part of ['ctrl+x ctrl+k twice to stop background agents', 'ctrl+x ctrl+k twice to sto…', 'ctrl+x …', 'c…']) expect(active(part), part).toBe(true);
-    for (const part of ['ctrl+x ctrl+k twice to sto', 'ctrl+x ctrl+k to delete', 'enter to select', 'shift+tab to approve…', 'ctrl+x ctrl+k twice to stop background agents now']) {
-      expect(active(part), part).toBe(false);
+    // The last one is as drawn in a pane of 30 columns.
+    for (const part of ['amend · ctrl+x ctrl+k twice to stop background agents', 'amend · ctrl+x ctrl+k twice to sto…', 'amend · c…', 'amen…']) {
+      expect(active(`tab to ${part} · esc to cancel`), part).toBe(true);
     }
+    for (const part of ['amend · ctrl+x ctrl+k twice to sto', 'amend · ctrl+x ctrl+k to delete', 'amend · enter to select', 'amend · shift+tab…', 'amen', 'switch…', 'amend · ctrl+x ctrl+k twice to stop background agents now']) {
+      expect(active(`tab to ${part} · esc to cancel`), part).toBe(false);
+    }
+    for (const hint of ['tab to amend · ctrl+x ctr…', 'tab to amend · ctrl+x ctr… · esc to cancel · more', '… · esc to cancel']) expect(active(hint), hint).toBe(false);
   });
 
   // Measured: the hint of a question and of a plan stays what it is, as the

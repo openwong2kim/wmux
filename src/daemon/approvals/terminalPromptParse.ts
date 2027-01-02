@@ -202,17 +202,18 @@ const RULE_MIN_CHARS_WITHOUT_COLS = 40;
 const FOOTER_ROW = /^(?:tab to amend · )?Esc to (?:cancel|exit|close|go back|dismiss)\b/i;
 /**
  * While the lead has nothing to do and a background agent runs, that footer has
- * a part in its middle (2.1.339 and 2.1.358): `tab to amend · ctrl+x ctrl+k
- * twice to stop background agents · esc to cancel`. A narrow pane cuts the part,
- * not the row: `tab to amend · ctrl+x ctr… · esc to cancel`.
+ * a part in its middle (2.1.358; 2.1.339 with capitals): `tab to amend · ctrl+x
+ * ctrl+k twice to stop background agents · esc to cancel`. A narrow pane cuts
+ * what is before its last part: `tab to amend · ctrl+x ctr… · esc to cancel` at
+ * 44 columns, `tab to amen… · esc to cancel` at 30.
  */
-const AGENTS_FOOTER_ROW = /^tab to amend · (\S.*) · esc to cancel$/;
-const AGENTS_FOOTER_PART = 'ctrl+x ctrl+k twice to stop background agents';
+const AGENTS_FOOTER_ROW = /^(tab to .*) · esc to cancel$/;
+const AGENTS_FOOTER_FRONT = 'tab to amend · ctrl+x ctrl+k twice to stop background agents';
 
 function isFooterRow(row: string): boolean {
   if (FOOTER_ROW.test(row)) return true;
-  const part = AGENTS_FOOTER_ROW.exec(row)?.[1];
-  return part === AGENTS_FOOTER_PART || (!!part?.endsWith('…') && AGENTS_FOOTER_PART.startsWith(part.slice(0, -1)));
+  const front = AGENTS_FOOTER_ROW.exec(row.toLowerCase())?.[1];
+  return front === AGENTS_FOOTER_FRONT || (!!front?.endsWith('…') && AGENTS_FOOTER_FRONT.startsWith(front.slice(0, -1)));
 }
 /** The Fetch dialog's footer from 2.1.339. Other menus draw the same row, so it counts there only (isActive). */
 const CONFIRM_FOOTER_ROW = /^enter to confirm · esc to cancel$/i;
