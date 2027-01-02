@@ -124,7 +124,7 @@ function routineScheduleLine(line: string, t: T): string | null {
   if (page) {
     const words = page[2] ? String(JSON.parse(page[2])) : '';
     const key = !page[2] ? 'page' : page[1] ? 'pagePart' : page[3] === 'comes on' ? 'pageWord' : 'pageGone';
-    return `${t(`schedules.routines.${key}`, { page: page[4], words })} · ${routineScheduleLine(page[5], t)}${m[2] ? ` · ${t('room.routine.card.quiet', { from: m[2], to: m[3] })}` : ''}`;
+    return `${t(`schedules.routines.${key}`, { words })} · ${page[4]} · ${routineScheduleLine(page[5], t)}${m[2] ? ` · ${t('room.routine.card.quiet', { from: m[2], to: m[3] })}` : ''}`;
   }
   const said = files ? t(files[1] ? 'schedules.routines.filesOf' : 'schedules.routines.files', { folder: files[2], endings: files[1] ?? '' })
     : monthly ? describeMonthly(Number(monthly[1] ?? 31), monthly[2])

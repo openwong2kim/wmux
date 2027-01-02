@@ -69,14 +69,16 @@ function bridge(): RoutineBridge | null {
   return f && typeof f === 'object' ? (f as RoutineBridge) : null;
 }
 
+type PageSchedule = Extract<RoutineSchedule, { kind: 'page' }>;
+const pageAddress = (s: PageSchedule): string => s.url.replace(/^https:\/\/(?:www\.)?/, '').replace(/\/$/, '');
+const pageWhenText = (s: PageSchedule): string => t(`schedules.routines.${s.part !== undefined ? 'pagePart' : s.word === undefined ? 'page' : s.gone ? 'pageGone' : 'pageWord'}`, { words: s.part ?? s.word ?? '' });
+
 /** "Every 15 min", "Every 2 h", "Daily 09:00", "Mon Wed 09:00",
- *  "Monthly on day 1, 09:00", "Once Tomorrow 09:00". */
+ *  "Monthly on day 1, 09:00", "Once Tomorrow 09:00",
+ *  "When the page changes · example.com/notices". */
 export function routineScheduleText(s: RoutineSchedule, now = Date.now()): string {
   if (s.kind === 'once') return t('schedules.routines.once', { when: formatWhen(s.at, now) });
-  if (s.kind === 'page') {
-    const page = s.url.replace(/^https:\/\/(?:www\.)?/, '').replace(/\/$/, '');
-    return t(`schedules.routines.${s.part !== undefined ? 'pagePart' : s.word === undefined ? 'page' : s.gone ? 'pageGone' : 'pageWord'}`, { page, words: s.part ?? s.word ?? '' });
-  }
+  if (s.kind === 'page') return `${pageWhenText(s)} · ${pageAddress(s)}`;
   if (s.kind === 'interval') {
     const min = Math.round(s.everyMs / 60_000);
     return min >= 60 && min % 60 === 0 ? t('schedules.routines.everyHours', { count: min / 60 }) : t('schedules.routines.everyMinutes', { count: min });
@@ -149,9 +151,18 @@ export function useBotRoutines(): { routines: BotRoutine[]; names: Record<string
   return state;
 }
 
-/** "Release helper · Every 2 h · Today 14:20". */
+/** "Release helper · Every 2 h · Today 14:20". The line is cut at its end: what
+ *  needs the owner stands first, and a page's address last. */
 export function routineMeta(r: BotRoutine, names: Record<string, string>): string {
-  return `${names[r.botId] ?? t('room.actor.bot')} · ${routineScheduleText(r.schedule)} · ${routineStateText(r)}`;
+  return routineLine(r, [names[r.botId] ?? t('room.actor.bot')]);
+}
+
+/** The same line for a bot's own page, which needs no name of a bot. */
+export function routineLine(r: BotRoutine, bot: string[] = []): string {
+  const state = routineStateText(r);
+  const needsOwner = r.state === 'paused' || (r.state === 'active' && !!(r.files?.trouble || r.page?.stuck || r.page?.trouble));
+  const [when, ...address] = r.schedule.kind === 'page' ? [pageWhenText(r.schedule), pageAddress(r.schedule)] : [routineScheduleText(r.schedule)];
+  return [...(needsOwner ? [state, ...bot, when] : [...bot, when, state]), ...address].join(' · ');
 }
 
 /** The Schedules list's section of bot routines. Each row selects its routine

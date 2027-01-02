@@ -1882,7 +1882,9 @@ as always.
   `ui-note` line under its row: "Ran in the shared default Chrome profile".
 - **Bot routines:** under the schedules, a muted "Bot routines" heading and
   one row per routine a bot keeps for itself (its title over a muted
-  `bot · schedule · next run` line; a paused one dimmed, with why). One that
+  `bot · schedule · next run` line; a paused one dimmed, with why). The line is
+  cut at its end, so a state that needs the owner (paused, cannot be read)
+  stands first in it, and the address of a web page last. One that
   runs monthly says its day, and for a day not every month has, that the last
   day stands in for it. Routines a newer wmux made are not listed: one muted
   line under the rows says how many are kept. When the file of the monthly ones
