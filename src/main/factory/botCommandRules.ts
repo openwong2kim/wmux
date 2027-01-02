@@ -97,7 +97,10 @@ export class BotCommandRulesStore {
    *  save does not undo a later switch-off. */
   private readonly offs = new Map<string, number>();
 
-  constructor(private readonly file: string) {
+  /** Set while what took something from a bot waits to be saved again. */
+  private again: NodeJS.Timeout | null = null;
+
+  constructor(private readonly file: string, private readonly retryMs = 60_000) {
     this.persister = createFilePersister(file, () => this.next, { durable: true });
     let locked = false;
     try {
@@ -122,7 +125,8 @@ export class BotCommandRulesStore {
    * other. What gives a bot less is in force before this is called; what
    * gives it more comes into force in `saved`, once it is on the disk.
    * `held`: what the owner reads when the save failed though the change is
-   * in force, or null when it is not.
+   * in force, or null when it is not. What is in force is saved again until
+   * it holds.
    */
   private save(change: (rules: Map<string, BotCommandRule[]>, off: Set<string>) => void, saved: () => void, held: () => string | null): Promise<void> {
     return this.chain(async () => {
@@ -135,8 +139,17 @@ export class BotCommandRulesStore {
       } catch (err) {
         const why = err instanceof Error ? err.message : String(err);
         const text = held();
+        if (text && !this.again) {
+          this.again = setTimeout(() => {
+            this.again = null;
+            void this.save(() => undefined, () => undefined, () => text).catch(() => undefined);
+          }, this.retryMs);
+          this.again.unref();
+        }
         throw new CommandRulesNotSaved(text ? `${text} (${why})` : `It could not be saved, so it does not hold: ${why}`);
       }
+      if (this.again) clearTimeout(this.again);
+      this.again = null;
       saved();
     });
   }
@@ -177,8 +190,11 @@ export class BotCommandRulesStore {
   /** A removed bot's rules and switch go (none when the file is locked). */
   async forgetBot(botId: string): Promise<void> {
     if (this.locked) return;
-    const had = this.rules.delete(botId);
-    if (!this.off.delete(botId) && !had) return;
+    const clear = (): boolean => { const had = this.rules.delete(botId); return this.off.delete(botId) || had; };
+    const had = clear();
+    // A change of its still being saved lands first, and goes too.
+    await this.chain(async () => undefined);
+    if (!clear() && !had) return;
     await this.save(() => undefined, () => undefined, () => 'They are gone now, but this could not be saved.');
   }
 
