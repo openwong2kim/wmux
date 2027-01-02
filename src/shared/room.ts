@@ -15,6 +15,7 @@ import type { RoomFile } from './roomFiles';
 import { normalizeRepoKey } from './repoKey';
 import { BOT_ID_RE } from './bot';
 import type { CardReaction } from './botGroupProtocol';
+import type { WorkItemStatus } from './botWorkItem';
 
 export type ThreadId =
   | `pr:${string}#${number}`
@@ -609,10 +610,34 @@ export type RoomSearchAnswerHit = Omit<RoomSearchHit, 'marks' | 'title' | 'snipp
   link?: string;
 };
 
+/** What a bot's search finds besides the chats (main/factory/savedSearch.ts):
+ *  a work item of its own. `title` and `snippet` are absent where `outside`
+ *  leaves the words out, as with a hit. */
+export interface RoomSearchSaved {
+  from: 'work_item';
+  /** The item's number. */
+  n: number;
+  status: WorkItemStatus;
+  /** When it was closed, else last changed. */
+  at: number;
+  title?: string;
+  snippet?: string;
+  /** Opens its question card for the owner. */
+  link?: string;
+  /** In a check-back turn: wmux does not know where its words came from. */
+  outside?: true;
+  /** In any other: they are from before wmux kept track of that. */
+  unverified?: true;
+}
+
 export interface RoomSearchResult {
   ok: true;
   workspaceId: string;
   hits: RoomSearchAnswerHit[];
+  /** To a bot, with the first page alone; absent: none. */
+  saved?: RoomSearchSaved[];
+  /** More of them hold the words. */
+  moreSaved?: true;
   /** Pass back as `before` for older hits. */
   nextBefore: number;
   /** More hits are older than this page. */

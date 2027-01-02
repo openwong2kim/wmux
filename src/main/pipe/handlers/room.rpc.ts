@@ -23,7 +23,8 @@
 //                 started without it (RoomWriter.threadHidden); the operator:
 //                 any room, and may record its read position (markThroughSeq).
 //   room.search   a bot: its own room only (no Coordinator extension), never
-//                 a guest's cards or what room.read leaves out; the operator: any room.
+//                 a guest's cards or what room.read leaves out, and its own
+//                 work items (savedFor); the operator: any room.
 //   room.threads  the operator.
 //   room.resolve  the operator: answers a question card (through its
 //                 decision, which the handoff router turns into the answer)
@@ -44,7 +45,10 @@ import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { onlyAsks, searchWords } from '../../factory/roomSearchWords';
-import { noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut, conversationMarks, maybeSignedInNoted, conversationId } from '../../factory/conversationMarks';
+import { searchItems, type SavedFound } from '../../factory/savedSearch';
+import { getSavedFrom } from '../../factory/savedFrom';
+import { getBotWorkItemStore } from '../../factory/botWorkItems';
+import { noteFoldersShown, noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut, conversationMarks, maybeSignedInNoted, conversationId } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -969,8 +973,9 @@ function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, all: T[]):
 
 /** What a bot reads beside hits without their words, and beside a page that is
  *  not all it asked for; or nothing. */
-function searchNote(left: boolean, signedIn: boolean, reached?: number | null, asksOnly = false, further = 0): { note?: string } {
+function searchNote(left: boolean, signedIn: boolean, reached?: number | null, asksOnly = false, further = 0, saved?: string): { note?: string } {
   const lines = [
+    ...(saved ? [saved] : []),
     ...(asksOnly ? ['These words only ask: search for words that the message itself would hold, a name or a thing.'] : []),
     ...(left ? ['Hits marked outside come without their words: search again with outside: true to get them; this conversation then counts as holding outside text.'] : []),
     ...(signedIn ? ['One of the hits may hold something from a signed-in app, so this conversation now counts as one that does.'] : []),
@@ -1006,10 +1011,14 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
   if (caller.kind !== 'bot') return { ok: true, workspaceId: ws, ...writer.search(ws, terms, { ...from, guests: true, owner: true }) } satisfies RoomSearchResult;
   const { botId } = caller.bot;
   const conversation = conversationId(botId);
+  const words = searchWords(p.query);
+  // The saved ones are looked up as the answer is made, so that they are as
+  // they stand then, and go with the first page alone.
+  const answer = (page: RoomSearchPage) => searchAnswer(botId, conversation, ws, page, from.before === undefined ? savedFor(botId, ws, words, writer, deps) : {}, p.outside === true, onlyAsks(p.query as string));
   const search = (): RoomSearchResult | FactoryRefusal | Promise<RoomSearchResult | FactoryRefusal> => {
-    const scan = writer.searchFor(botId, ws, searchWords(p.query as string), { ...from, turnThread: () => runningWakeThread(deps.ports(), botId) });
+    const scan = writer.searchFor(botId, ws, words, { ...from, turnThread: () => runningWakeThread(deps.ports(), botId) });
     const first = scan.next();
-    if (first.done) return searchAnswer(botId, conversation, ws, first.value, p.outside === true, onlyAsks(p.query as string));
+    if (first.done) return answer(first.value);
     const paused = (async (): Promise<RoomSearchPage> => {
       for (;;) {
         await new Promise<void>((done) => { setImmediate(done); });
@@ -1018,7 +1027,7 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
       }
     })().finally(() => searching.delete(botId));
     searching.set(botId, paused.then(() => undefined, () => undefined));
-    return paused.then((page) => (conversationId(botId) === conversation ? searchAnswer(botId, conversation, ws, page, p.outside === true, onlyAsks(p.query as string)) : SEARCH_ENDED));
+    return paused.then((page) => (conversationId(botId) === conversation ? answer(page) : SEARCH_ENDED));
   };
   // One at a time for each bot.
   if (!searching.has(botId)) return search();
@@ -1033,15 +1042,41 @@ const searching = new Map<string, Promise<void>>();
 /** The answer is for the conversation that asked. */
 const SEARCH_ENDED = refusal('not_now', 'the conversation that asked for this search has ended');
 
+/** What a search finds besides the chats. `folders`: where the words come from
+ *  (savedFrom.ts). `says`: what the bot is told instead. */
+interface SavedPage { found?: SavedFound[]; more?: boolean; folders?: string[] | null; says?: string }
+
+/** The bot's own work items that hold the words. Only in a turn of its own: not
+ *  in one a guest started, not in a look around, not in one that new files or a
+ *  changed page started, and in none that cannot be told. */
+function savedFor(botId: string, ws: string, words: ReturnType<typeof searchWords>, writer: RoomWriter, deps: RoomHandlerDeps): SavedPage {
+  const wake = runningWake(deps.ports(), botId);
+  if (!wake) return {};
+  let guest: GuestProvenance;
+  try { guest = (deps.guestWake ?? guestOfRunningWake)(botId); } catch { guest = 'unknown'; }
+  if (guest !== false || wake.reasonKind === 'look' || filesTurn(botId) || pageTurn(botId)) return { says: 'In this turn only the chats are searched, not your work items.' };
+  const file = getBotWorkItemStore()?.read(botId);
+  if (!file) return { says: 'Your work items cannot be read now.' };
+  const page = searchItems(file.items, words, {
+    now: Date.now(),
+    // As the item tool has it (botWorkItemsModule.ts checkbackWake).
+    checkback: wake.reasonKind === undefined || wake.reasonKind === 'checkback',
+    cardOf: (askId) => { const id = getHandoffRouter()?.questionCard(askId); return id && writer.get(ws, id) ? id : null; },
+  });
+  return { ...page, folders: getSavedFrom(deps.wmuxDir()).of(botId, page.found.flatMap((f) => f.texts)) };
+}
+
 /** A page of hits as the bot gets it, its conversation marked first. */
-function searchAnswer(botId: string, conversation: string | null, ws: string, page: RoomSearchPage, outside: boolean, asksOnly: boolean): RoomSearchResult | Promise<RoomSearchResult | FactoryRefusal> {
+function searchAnswer(botId: string, conversation: string | null, ws: string, page: RoomSearchPage, saved: SavedPage, outside: boolean, asksOnly: boolean): RoomSearchResult | Promise<RoomSearchResult | FactoryRefusal> {
   // A bot gets the words wmux holds to be clean (knownClean) and those from
   // before it kept track; others when it asks for them, or when its
   // conversation holds outside text already.
   const has = outside || conversationMarks(botId)?.tainted === true;
   const told = page.hits.filter((h) => has || !h.outside);
   const left = page.hits.filter((h) => !told.includes(h));
-  const brought = told.some((h) => h.outside);
+  const found = saved.found ?? [];
+  const brought = has && (told.some((h) => h.outside) || found.some((f) => f.hit.outside));
+  if (saved.folders) noteFoldersShown(botId, saved.folders);
   const apps = (): boolean => conversationSignedIn(botId) || maybeSignedInNoted(botId);
   const before = apps();
   markReader(botId, told);
@@ -1056,7 +1091,9 @@ function searchAnswer(botId: string, conversation: string | null, ws: string, pa
     workspaceId: ws,
     ...rest,
     hits: page.hits.map(({ marks: _marks, title, snippet, ...h }) => ({ ...h, link: messageLink(h.cardId), ...(told.some((x) => x.cardId === h.cardId) ? { title, snippet } : {}) })),
-    ...searchNote(left.length > 0, !before && apps(), reached, asksOnly && page.hits.length === 0, further),
+    ...(found.length > 0 ? { saved: found.map(({ hit: { title, snippet, ...h } }) => ({ ...h, ...(has || !h.outside ? { title, snippet } : {}) })) } : {}),
+    ...(saved.more ? { moreSaved: true as const } : {}),
+    ...searchNote(left.length > 0 || (!has && found.some((f) => f.hit.outside)), !before && apps(), reached, asksOnly && page.hits.length === 0 && found.length === 0, further, saved.says),
   };
   const given = brought ? onceMarked(botId, result, 'some of these hits hold text from outside') : onceNoted(botId, result);
   // Another conversation may have begun while the disk was waited for.

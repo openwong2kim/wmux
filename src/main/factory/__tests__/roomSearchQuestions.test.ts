@@ -1,6 +1,7 @@
-// Forty questions to a made-up room of 90 days: which a bot's search answers
-// among its first hits, and which it does not, with the reason. A change of the
-// matcher shows here at once what it wins or costs. All of it is invented.
+// Forty questions to a made-up room of 90 days and the work items of its bot:
+// which a bot's search answers among its first hits, and which it does not, with
+// the reason. A change of the matcher shows here at once what it wins or costs.
+// All of it is invented.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,6 +9,8 @@ import path from 'node:path';
 import { expect, it } from 'vitest';
 import { RoomWriter, type RoomSearchPage } from '../roomWriter';
 import { searchWords } from '../roomSearchWords';
+import { searchItems } from '../savedSearch';
+import type { WorkItem } from '../../../shared/botWorkItem';
 
 const DAY = 86_400_000;
 const BOT = 'bot-0000000a';
@@ -34,9 +37,15 @@ const SAID: Record<string, [number, string]> = {
   hand: [72, 'From next month Tom Ryu is no longer our contact, 배소율 takes over the account.'],
 };
 
+/** Work items, by their id: closed how many days ago, and the words. */
+const ITEMS: Record<string, [number, Pick<WorkItem, 'title' | 'doneMeans' | 'note'>]> = {
+  'item orders': [50, { title: '주문 목록 페이지 속도 개선', doneMeans: '목록이 1초 안에 뜬다' }],
+  'item database': [18, { title: 'Move the pottery-shop database to a new server', note: 'It lives on juniper now. The old one is switched off' }],
+};
+
 const NEWER = 'more than ten newer messages hold both words; they are on a later page';
 const LANGUAGE = 'the message says it in the other language';
-const ELSEWHERE = 'it is in a work item, a note or About you, which a search of the chats does not read';
+const ELSEWHERE = 'it is in a note, About you or People, which a search does not read';
 const WORDS = 'the message says it with other words';
 const OLD = 'older than the 90 days a room keeps';
 
@@ -63,8 +72,10 @@ const QUESTIONS: Array<[query: string, find: string | null, missed?: string]> = 
   ['도예가 누구', 'potter'],
   // other words for it
   ['문가람 전화번호 시간', 'potter', WORDS],
-  // not in a chat
-  ['juniper database', null, ELSEWHERE], ['주문 목록 속도', null, ELSEWHERE], ['진열 초기화', null, ELSEWHERE], ['pnpm', null, ELSEWHERE], ['보고 결론부터', null, ELSEWHERE], ['문가람 통화', null, ELSEWHERE],
+  // in a work item
+  ['juniper database', 'item database'], ['주문 목록 속도', 'item orders'],
+  // in neither
+  ['진열 초기화', null, ELSEWHERE], ['pnpm', null, ELSEWHERE], ['보고 결론부터', null, ELSEWHERE], ['문가람 통화', null, ELSEWHERE],
   ['자두색', null, OLD], ['Dalbit Ceramics', null, OLD],
 ];
 
@@ -96,10 +107,21 @@ it('answers what it answered, and misses what it missed', () => {
       if (!r.done) throw new Error('it paused');
       return r.value.hits.map((h) => h.cardId);
     };
+    // Two hundred items: those, and the everyday ones around them.
+    const items = [
+      ...Object.entries(ITEMS).map(([id, [days, words]]) => ({ id, days, words })),
+      ...talk().slice(0, 198).map(([days, text], i) => ({ id: `everyday-${i}`, days: days / 2, words: { title: text } })),
+    ].map(({ id, days, words }, i): WorkItem & { id: string } => ({
+      id, n: i + 1, ...words, status: 'done', revision: 1, links: [], createdAt: now - 80 * DAY, updatedAt: now - days * DAY, closedAt: now - days * DAY, events: [],
+    }));
+    const saved = (query: string): string[] => searchItems(items, searchWords(query), { now, checkback: false, cardOf: () => null }).found.map((f) => items[f.hit.n - 1].id);
     expect(QUESTIONS).toHaveLength(40);
-    const answered = QUESTIONS.filter(([q, find]) => find !== null && hits(q).includes(find)).map(([q]) => q);
+    const by = (from: (query: string) => string[]) => QUESTIONS.filter(([q, find]) => find !== null && from(q).includes(find)).map(([q]) => q);
+    expect(by(hits)).toHaveLength(28);
+    expect(by(saved)).toHaveLength(2);
+    const answered = by((q) => [...hits(q), ...saved(q)]);
     expect(answered).toEqual(QUESTIONS.filter(([, , missed]) => !missed).map(([q]) => q));
-    expect(answered).toHaveLength(28);
+    expect(answered).toHaveLength(30);
     // Those on a later page are there.
     const all = (query: string): string[] => {
       const out: string[] = [];
