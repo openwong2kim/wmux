@@ -4,7 +4,7 @@
 //   - Every caller in src/main of a bot list (BotDirectoryApi.listEnabled,
 //     listEnabledIncludingGuest / enabledBotsIncludingGuest, a bot store's
 //     list or listRemoved) and of a room read (RoomWriter read, find, get,
-//     threads, summary) is in one of the two tables below, keyed by
+//     threads, summary, search) is in one of the two tables below, keyed by
 //     `file#enclosingFunction`, with why it keeps the island. A new caller,
 //     or a table entry no caller has any more, fails here.
 //   - One test per derived path a chokepoint closes: the gardener's
@@ -17,6 +17,7 @@ import * as path from 'node:path';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotProfile } from '../../../shared/bot';
+import { BOT_POSTABLE_CARD_KINDS } from '../../../shared/room';
 import type { Fact } from '../../../shared/facts';
 import type { RpcContext } from '../../../shared/rpc';
 import { GuestWorkspaceStore, __resetGuestWorkspacesForTesting, setGuestWorkspaceStore } from '../guestWorkspaces';
@@ -167,6 +168,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/ipc/handlers/room.handler.ts#ownerOf': { kind: 'owner', why: 'the owner\'s Bots list search: which conversation a matching thread is, main window only' },
   'src/main/ipc/handlers/room.handler.ts#registerRoomIpcHandlers': { kind: 'owner', why: 'the owner\'s room view' },
   'src/main/ipc/handlers/room.handler.ts#roomPhoto': { kind: 'owner', why: 'the owner\'s room view' },
+  'src/main/ipc/handlers/room.handler.ts#searchConversations': { kind: 'owner', why: 'the owner\'s Bots list search, main window only' },
   'src/main/ipc/handlers/room.handler.ts#run': { kind: 'owner', why: 'the owner\'s room view' },
   'src/main/phone/PhoneFactory.ts#conversationWork': { kind: 'owner', why: 'the owner\'s phone' },
   'src/main/phone/PhoneFactory.ts#handlePhoneRoomCommand': { kind: 'owner', why: 'the owner\'s phone; a guest\'s read goes through handleGuestCards, flag checked' },
@@ -184,6 +186,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/pipe/handlers/room.rpc.ts#handleRoomPost': { kind: 'one-workspace', why: 'the poster\'s own room' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomRead': { kind: 'guest-skip', why: 'readableWorkspace: a Coordinator never reads a guest workspace\'s room' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomResolve': { kind: 'owner', why: 'the operator\'s resolve' },
+  'src/main/pipe/handlers/room.rpc.ts#handleRoomSearch': { kind: 'one-workspace', why: 'a bot searches its own room only, and never gets a guest\'s cards from it' },
   'src/main/pipe/handlers/room.rpc.ts#handleRoomThreads': { kind: 'owner', why: 'operator only' },
   'src/main/pipe/handlers/room.rpc.ts#postTurnText': { kind: 'one-workspace', why: 'the bot\'s own room' },
   'src/main/pipe/handlers/room.rpc.ts#groupRoundRefusal': { kind: 'one-workspace', why: 'the poster\'s own room: its group chat\'s thread' },
@@ -195,7 +198,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
 const ROOT = path.resolve(__dirname, '../../../..');
 const BOT_ALWAYS = new Set(['listEnabled', 'listEnabledIncludingGuest']);
 const BOT_LIST = new Set(['list', 'listRemoved']);
-const ROOM_READS = new Set(['read', 'find', 'get', 'threads', 'summary', 'openCards']);
+const ROOM_READS = new Set(['read', 'find', 'get', 'threads', 'summary', 'openCards', 'search']);
 
 function sources(dir: string, out: string[] = []): string[] {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -224,9 +227,10 @@ function enclosing(n: ts.Node): string {
 function scan(): { bots: Set<string>; rooms: Set<string> } {
   const bots = new Set<string>();
   const rooms = new Set<string>();
+  const reads = new RegExp(`\\.(${[...ROOM_READS].join('|')})\\(`);
   for (const file of sources(path.join(ROOT, 'src/main'))) {
     const text = fs.readFileSync(file, 'utf8');
-    if (!/listEnabled|enabledBotsIncludingGuest|\.list(Removed)?\(|\.(read|find|get|threads|summary)\(/.test(text)) continue;
+    if (!/listEnabled|enabledBotsIncludingGuest|\.list(Removed)?\(/.test(text) && !reads.test(text)) continue;
     const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
     const rel = path.relative(ROOT, file).split(path.sep).join('/');
     const importsBotStore = /botStore'/.test(text);
@@ -371,5 +375,30 @@ describe('reads across threads and workspaces stop at the boundary', () => {
     const own = handleRoomRead({}, as(g), deps) as { cards: Array<{ title: string }> };
     expect(own.cards.map((c) => c.title)).toEqual(['in the island', 'another thread']);
     expect(handleRoomRead({ workspaceId: 'ws-a' }, as(g), deps)).toMatchObject({ ok: false, code: 'cross_workspace' });
+  });
+});
+
+describe('every new card of a bot says whether its conversation was clean (RoomCard.clean)', () => {
+  it('a card written without the answer says no, and only the owner\'s answer to a card from before the stamp goes without one', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-card-stamp-'));
+    try {
+      const writer = new RoomWriter({ dir, log: () => undefined });
+      for (const kind of BOT_POSTABLE_CARD_KINDS) expect(writer.append({ workspaceId: 'ws1', kind, actor: { kind: 'bot', workspaceId: 'ws1', botId: 'bot-0000000a' }, title: kind }), kind).toMatchObject({ clean: false });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    // `clean: null` leaves the field out: a card with it reads as one from before.
+    const callers: string[] = [];
+    for (const file of sources(path.join(ROOT, 'src/main'))) {
+      const text = fs.readFileSync(file, 'utf8');
+      if (!/clean:[^,\n]*\bnull\b/.test(text)) continue;
+      const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+      const visit = (n: ts.Node): void => {
+        if (ts.isPropertyAssignment(n) && n.name.getText(sf) === 'clean' && /(?:\?\?|\?|:)\s*null\b/.test(n.initializer.getText(sf))) callers.push(`${path.relative(ROOT, file).split(path.sep).join('/')}#${enclosing(n)}`);
+        ts.forEachChild(n, visit);
+      };
+      visit(sf);
+    }
+    expect(callers).toEqual(['src/main/pipe/handlers/room.rpc.ts#handleRoomResolve']);
   });
 });

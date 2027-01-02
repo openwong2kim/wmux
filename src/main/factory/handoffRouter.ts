@@ -133,6 +133,7 @@ import {
   wakeOrdinals,
   wakeReplyTo,
   writeFactCards,
+  writesCleanIn,
   type FactoryRoomPorts,
   type RoomWriter,
 } from './roomWriter';
@@ -351,6 +352,7 @@ export function parseHandoff(raw: unknown): Handoff | null {
     ...(h.kind === 'ask_person' && typeof h.turnHop === 'string' && ID_RE.test(h.turnHop) ? { turnHop: h.turnHop } : {}),
     ...(typeof h.guestSourced === 'boolean' ? { guestSourced: h.guestSourced } : {}),
     ...(marks ? { marks } : {}),
+    ...(typeof h.clean === 'boolean' ? { clean: h.clean } : {}),
     ...(h.kind === 'dispatch' ? relayNext(h.next) : {}),
     ...(h.kind === 'dispatch' && h.relay === true ? { relay: true as const } : {}),
     ...(typeof h.relayStopped === 'string' && oneLine(h.relayStopped, 300) ? { relayStopped: oneLine(h.relayStopped, 300) } : {}),
@@ -1693,6 +1695,8 @@ export class HandoffRouter {
     // Read now too: the question may be stored after this wake has ended.
     const askingGuest = this.runningGuest(sender.botId) !== false;
     const marks = cardMarksOf(sender.botId);
+    const cleanIn = (): string | null => writesCleanIn(ports.bots?.get(sender.botId));
+    const cleanFrom = cleanIn();
     const ask = async (): Promise<HandoffResult> => {
       const title = oneLine(params?.title, HANDOFF_STORE_LIMITS.TITLE_MAX);
       if (!title) return invalid('title is required');
@@ -1745,6 +1749,8 @@ export class HandoffRouter {
         guestSourced: askingGuest,
         ...(marks ? { marks } : {}),
         askedAt: asking?.askedAt ?? this.now(),
+        // When it asked and now, in one conversation.
+        clean: cleanFrom !== null && cleanFrom === cleanIn(),
         createdAt: this.now(),
         updatedAt: this.now(),
       };
@@ -1799,6 +1805,8 @@ export class HandoffRouter {
         attribution: { originator: from, chain: [] }, landing: 'room+phone',
         payload: { title, body: capBody(q.body, HANDOFF_STORE_LIMITS.BODY_MAX), refs: { taskId: q.taskId }, options: q.options },
         status: 'queued', clientHandoffId: q.key, guestSourced: q.guest, ...(q.marks ? { marks: q.marks } : {}),
+        // It holds a worker's output.
+        clean: false,
         createdAt: this.now(), updatedAt: this.now(),
       };
       if (!this.put(h)) return null;
@@ -1886,6 +1894,7 @@ export class HandoffRouter {
       ...(h.intro ? { greeting: true as const } : {}),
       ...(h.notice ? { notice: h.notice } : {}),
       marks: h.marks ?? null,
+      clean: h.clean === true,
       ...(this.guestOf(h) ? { origin: 'guest' as const } : {}),
     }, replyTo ? { replyTo } : undefined);
     return { decision };
@@ -2240,6 +2249,7 @@ export class HandoffRouter {
       guestSourced: ask.guestSourced !== false,
       // What is done on a late answer is still about what was asked then.
       ...(ask.askedAt !== undefined ? { askedAt: ask.askedAt } : {}),
+      ...(ask.clean === undefined ? {} : { clean: ask.clean }),
       ...(ask.marks ? { marks: { ...ask.marks, ...(picked >= 0 ? { option: picked + 1 } : {}) } } : {}),
       status: 'queued',
       createdAt: this.now(),
