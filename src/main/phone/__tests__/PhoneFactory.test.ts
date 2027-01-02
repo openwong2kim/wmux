@@ -168,6 +168,37 @@ describe('the phone wire — work cards and approval actions over a real room', 
     expect(clean.conversations.some((c) => 'guestWorkspace' in c)).toBe(false);
   });
 
+  it('a link to a message reaches neither the phone nor a guest: its label stands there as text', async () => {
+    const { writer } = room();
+    const link = 'on [2 Dec](wmux:message/c-1)';
+    writer.append({ workspaceId: 'ws-1', threadId: 'handoff:h-1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws-1', botId: DEV.id }, title: `Same as ${link}`, refs: { taskId: 't1' } });
+    writer.append({ workspaceId: 'ws-1', threadId: 'pr:github.com/acme/app#5', kind: 'opinion', actor: { kind: 'bot', workspaceId: 'ws-1', botId: LEAD.id }, title: `Seen ${link}` });
+    writer.append({ workspaceId: 'ws-1', threadId: DM, kind: 'opinion', actor: { kind: 'bot', workspaceId: 'ws-1', botId: LEAD.id }, title: `Settled ${link}`, body: `Settled ${link}, see [the page](https://example.com/a)` });
+    const p = botsPorts(writer);
+    const cards = { workspaceId: 'ws-1', threadId: DM, limit: 50 };
+    const replies = {
+      cards: handlePhoneRoomCommand('workspaces.roomCards', cards, p, { owner: true }),
+      threads: handlePhoneRoomCommand('workspaces.roomThreads', { workspaceId: 'ws-1' }, p, { owner: true }),
+      guest: handleGuestCards(cards, p, () => true),
+      bots: await handlePhoneBotsCommand('workspaces.bots', () => p),
+    };
+    for (const [name, reply] of Object.entries(replies)) {
+      expect(JSON.stringify(reply), name).not.toContain('wmux:message');
+      expect(JSON.stringify(reply), name).toContain('on 2 Dec');
+    }
+    expect((replies.cards as PhoneRoomCardsReply).cards.at(-1)).toMatchObject({ title: 'Settled on 2 Dec', body: 'Settled on 2 Dec, see [the page](https://example.com/a)' });
+  });
+
+  it('what the owner approves stands on their phone word for word; a guest gets the label there too', () => {
+    const { writer } = room();
+    const body = 'Saves: see [the rule](wmux:message/c-1)';
+    writer.append({ workspaceId: 'ws-1', threadId: DM, kind: 'approval', actor: { kind: 'bot', workspaceId: 'ws-1', botId: LEAD.id }, title: 'Save a note?', body, refs: { approvalId: 'apr-aaaaaaaa2' } });
+    const p = botsPorts(writer);
+    const cards = { workspaceId: 'ws-1', threadId: DM, limit: 50 };
+    expect((handlePhoneRoomCommand('workspaces.roomCards', cards, p, { owner: true }) as PhoneRoomCardsReply).cards.at(-1)).toMatchObject({ body });
+    expect((handleGuestCards(cards, p, () => true) as PhoneRoomCardsReply).cards.at(-1)).toMatchObject({ body: 'Saves: see the rule' });
+  });
+
   it('a guest\'s read is answered only in a guest workspace, refused while that cannot be told', () => {
     const { writer } = room();
     const p = botsPorts(writer);

@@ -27,31 +27,44 @@ const bridge = (): FilesBridge | null => (globalThis as { electronAPI?: { factor
 
 export interface FolderBot { id: string; name: string; folders: ConnectedFolderView[] }
 
-/** The bots with a connected folder, read again on bot events. Empty while
- *  unread, or without the bridge. */
+/** The bots with a connected folder. Empty while unread, or without the bridge. */
 export function useFolderBots(): FolderBot[] {
-  const [bots, setBots] = useState<FolderBot[]>([]);
-  useEffect(() => {
+  return useReadOnBotEvents<FolderBot[]>(() => {
     const b = bridge();
-    if (!b?.listBots || !b.connected || !b.routineSet) return undefined;
+    return !!b?.listBots && !!b.connected && !!b.routineSet;
+  }, async () => {
+    const b = bridge();
+    const rows = (await b?.listBots?.())?.bots ?? [];
+    const all = await Promise.all(rows.map(async ({ bot }) => {
+      const v = await b?.connected?.list(bot.id).catch(() => null);
+      return { id: bot.id, name: bot.name, folders: v?.ok && v.available ? v.folders : [] };
+    }));
+    return all.filter((x) => x.folders.length > 0);
+  }) ?? NONE;
+}
+const NONE: FolderBot[] = [];
+
+/** What `read` gives, read again on bot events; null until it was read, and
+ *  where the window cannot (`can`). */
+export function useReadOnBotEvents<T>(can: () => boolean, read: () => Promise<T>): T | null {
+  const [got, setGot] = useState<T | null>(null);
+  const reader = useRef({ can, read });
+  useEffect(() => {
+    if (!reader.current.can()) return undefined;
     let alive = true;
     let latest = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const load = async () => {
       const mine = ++latest;
       try {
-        const rows = (await b.listBots?.())?.bots ?? [];
-        const all = await Promise.all(rows.map(async ({ bot }) => {
-          const v = await b.connected?.list(bot.id).catch(() => null);
-          return { id: bot.id, name: bot.name, folders: v?.ok && v.available ? v.folders : [] };
-        }));
-        if (alive && mine === latest) setBots(all.filter((x) => x.folders.length > 0));
+        const next = await reader.current.read();
+        if (alive && mine === latest) setGot(next);
       } catch {
         /* What is shown stays; the next event reads again. */
       }
     };
     void load();
-    const off = b.onBotEvent?.(() => {
+    const off = bridge()?.onBotEvent?.(() => {
       timer ??= setTimeout(() => { timer = null; void load(); }, 250);
     });
     return () => {
@@ -60,7 +73,7 @@ export function useFolderBots(): FolderBot[] {
       off?.();
     };
   }, []);
-  return bots;
+  return got;
 }
 
 /** "pdf, .JPG" as ['pdf', 'jpg']; null: something in it is no file ending, "." and "*." too. */

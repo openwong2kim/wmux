@@ -377,6 +377,38 @@ describe('who reads what in a room', () => {
     }
   });
 
+  it('14: what a turn on a handoff that is gone starts is as the handoff\'s own card kept it', () => {
+    const [near, next] = [bot(7, 'ws2'), bot(8, 'ws2')];
+    all.push(near, next);
+    generalGroup('ws1', [member, other]);
+    generalGroup('ws2', [abroad, next]);
+    try {
+      handoff('h-1', member, abroad, undefined, { opensThread: undefined, threadId: 'general' });
+      write('general', 'plum handed on', 'main', { refs: { handoffId: 'h-1' } }, 'ws2');
+      records.handoffs.clear();
+      task('t-1', abroad);
+      Object.assign((records.tasks.get('t-1') as { dispatch: object }).dispatch, { handoffId: 'h-1' });
+      const from = { from: 'general', ws: 'ws1', at: now, bots: [abroad.id] };
+      expect(write('task:t-1', 'plum late', 'main', {}, 'ws2').work).toEqual(from);
+      expect(getRoomWriter()!.originInGeneral({ botId: abroad.id, workspaceId: 'ws2' }, 5, 'h-1')).toEqual(from);
+      // The next one over it too.
+      handoff('h-3', abroad, next, undefined, { opensThread: undefined, threadId: 'general', attribution: { originator: party(member), chain: ['h-1'] } });
+      expect(write('general', 'plum sent on', 'main', { refs: { handoffId: 'h-3' } }, 'ws2').work).toMatchObject({ from: 'general', ws: 'ws1', at: now });
+      // One that came in a thread of its own says nothing of what was started in General on purpose.
+      handoff('h-2', member, abroad, `dm:${member.id}` as ThreadId);
+      write('handoff:h-2', 'plum', 'main', {}, 'ws2');
+      records.handoffs.clear();
+      task('t-2', abroad);
+      Object.assign((records.tasks.get('t-2') as { dispatch: object }).dispatch, { handoffId: 'h-2' });
+      expect(write('task:t-2', 'plum', 'main', {}, 'ws2').work).toMatchObject({ from: 'general', ws: 'ws2', unsure: true });
+      // Not a member of ws1's group chat, so not by this General either.
+      expect(reads(next, 'task:t-1', 'ws2')).toBe(WORK_REASON);
+      expect(reads(abroad, 'task:t-1', 'ws2')).toEqual(['plum late']);
+    } finally {
+      all.splice(-2);
+    }
+  });
+
   it('15 and 16: an answer that names General is of the thread its first hop was said in', () => {
     generalGroup('ws1', [member, other]);
     const chat = group('ws1', [member, other]);
@@ -461,6 +493,22 @@ describe('who reads what in a room', () => {
     await starting.start?.();
     expect(fill).toHaveBeenCalledTimes(1);
     await fill.mock.results[0].value;
+    void starting.dispose?.();
+  });
+
+  it('a bot\'s search meets a room that the start has loaded', async () => {
+    now = Date.now();
+    write('general', 'plum', member);
+    void mod.dispose?.();
+    mod = createRoomModule({ wmuxDir: () => dir, getMainWindow: () => null }, () => ports);
+    mod.start?.();
+    const fill = vi.spyOn(getRoomWriter()!, 'fillWork');
+    const starting = createHandoffModule({ wmuxDir: () => dir }, () => ({ ...ports, wakes: { enqueue: () => null } }));
+    await starting.start?.();
+    await fill.mock.results[0].value;
+    // Nothing is read from the disk any more.
+    fs.rmSync(path.join(dir, 'factory', 'rooms', 'ws1.jsonl'));
+    expect((handleRoomSearch({ query: 'plum' }, as(member), deps()) as { hits: unknown[] }).hits).toHaveLength(1);
     void starting.dispose?.();
   });
 

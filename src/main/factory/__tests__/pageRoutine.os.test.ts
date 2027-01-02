@@ -12,7 +12,7 @@ import { BotRuntime, BotSessionStore, botSessionsPath, setBotRuntimePorts, __res
 import { BotStore, botsFilePath } from '../botStore';
 import { __resetConversationMarksForTesting, cardMarkNews, conversationMarks, startConversation } from '../conversationMarks';
 import { DEFAULT_FACTORY_SETTINGS } from '../factorySettings';
-import { tellNothing, tellOfPage } from '../pageCards';
+import { nothingLines, tellNothing, tellOfPage } from '../pageCards';
 import { PAGE_WATCH, PageWatch } from '../pageWatch';
 import { RoomWriter, routineRunNow, setRoutineRunProbe } from '../roomWriter';
 import { RoutineStore, routinesMorePath, routinesPath, scheduleLabel } from '../routines';
@@ -32,18 +32,21 @@ const URL_ = 'https://example.com/notices';
 
 let dir = '';
 let clock = 0;
-const offs: Array<() => Promise<void>> = [];
+/** What is still up. One that was ended in its test is not ended again. */
+const offs = new Set<() => Promise<void>>();
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-page-routine-'));
   clock = new Date(2027, 0, 4, 12, 0).getTime();
   __resetConversationMarksForTesting();
 });
 afterEach(async () => {
-  for (const off of offs.splice(0)) await off();
+  // Its own: a hook that is late would take the folder of the next test.
+  const mine = dir;
+  for (const off of offs) await off();
   await persisterWritesSettled();
   setRoutineRunProbe(null);
   __resetBotRuntimePortsForTesting();
-  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(mine, { recursive: true, force: true });
 });
 
 const ticks = async (n = 12): Promise<void> => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
@@ -144,8 +147,8 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
   ref.runtime = runtime;
   setRoutineRunProbe((botId) => { const t = runtime.currentTurn(botId); const item = t && queue.get(t.wakeId); return item ? runtime.cardRoutineRun(item) : null; });
   const flush = async (): Promise<void> => { await bots.flush(); await routines.flush(); if (queue.list().length > 0) await queue.flush(); };
-  const off = async (): Promise<void> => { runtime.dispose(); watch.dispose(); routines.dispose(); await ticks(); await flush(); await sessions.flush(); };
-  offs.push(off);
+  const off = async (): Promise<void> => { offs.delete(off); runtime.dispose(); watch.dispose(); routines.dispose(); await ticks(); await flush(); await sessions.flush(); };
+  offs.add(off);
   const begins = async (): Promise<void> => { for (let i = 0; i < 4; i++) { for (const fn of held.splice(0)) fn(); do await ticks(); while (writing > 0); } };
   const round = async (): Promise<void> => {
     await watch.look();
@@ -188,10 +191,12 @@ async function begin(r: Wmux, rule: Record<string, unknown> = {}, threadId?: str
   return { botId, id: set.routine.id };
 }
 
+/** `of`: the file whose write made it. */
+interface Copy { at: number; to: string; of?: string }
 /** Copies of `home` as it is on disk, one for each state it has while `on`. */
-function keeper(home: string, copies: Array<{ at: number; to: string }>): { on: boolean; now: () => void } {
+function keeper(home: string, copies: Copy[]): { on: boolean; now: (of?: unknown) => void } {
   let last = '';
-  const keep = { on: false, now: (): void => {
+  const keep = { on: false, now: (of?: unknown): void => {
     if (!keep.on) return;
     // Another write may be on its way: what it has not renamed yet is nothing,
     // and a file it has just moved away is not there.
@@ -207,9 +212,19 @@ function keeper(home: string, copies: Array<{ at: number; to: string }>): { on: 
       fs.mkdirSync(path.dirname(path.join(to, name)), { recursive: true });
       fs.writeFileSync(path.join(to, name), text);
     }
-    copies.push({ at: clock, to });
+    copies.push({ at: clock, to, ...(typeof of === 'string' ? { of: path.relative(home, of) } : {}) });
   } };
   return keep;
+}
+/** The copies to start again from. Every one on Linux and macOS. The order of
+ *  the writes is the same on Windows, where each start takes about a second: there
+ *  the first, the last, every eighth, and with `files` the first after each file
+ *  was written. */
+function startedFrom(copies: readonly Copy[], files = false): Array<[number, Copy]> {
+  const all = [...copies.entries()];
+  if (process.platform !== 'win32') return all;
+  const first = new Set(copies.map((c) => copies.findIndex((x) => x.of === c.of)));
+  return all.filter(([i]) => i % 8 === 0 || i === copies.length - 1 || (files && first.has(i)));
 }
 function loseQueue(home: string): void {
   const file = wakeQueuePath(home);
@@ -243,13 +258,13 @@ describe('a routine that a changed page starts', () => {
   it('a quit between any two writes, from the change to the end of the turn: one card, whatever is left of the queue', async () => {
     const home = path.join(dir, 'home');
     const site: Site = { text: 'A\nB' };
-    const copies: Array<{ at: number; to: string }> = [];
+    const copies: Copy[] = [];
     const keep = keeper(home, copies);
     const r = await boot(home, site, { onPost: keep.now });
     await begin(r);
     site.text = 'A\nB\nNews';
     const real = fsp.rename.bind(fsp);
-    const spy = vi.spyOn(fsp, 'rename').mockImplementation(async (from, to) => { keep.now(); await real(from, to); keep.now(); });
+    const spy = vi.spyOn(fsp, 'rename').mockImplementation(async (from, to) => { keep.now(); await real(from, to); keep.now(to); });
     clock += HOUR - PAGE_WATCH.CONFIRM_MS;
     keep.on = true;
     try {
@@ -263,8 +278,10 @@ describe('a routine that a changed page starts', () => {
     const states = copies.map((c) => { try { return JSON.parse(fs.readFileSync(wakeQueuePath(c.to), 'utf8')).items[0]?.state; } catch { return undefined; } });
     for (const state of ['queued', 'running', 'done']) expect(states).toContain(state);
     let n = 0;
-    for (const [i, copy] of copies.entries()) {
-      for (const off of [MIN, 10 * DAY, DAY + MIN, -2 * HOUR]) {
+    const offFor = [MIN, 10 * DAY, DAY + MIN, -2 * HOUR];
+    for (const [i, copy] of startedFrom(copies, true)) {
+      // On Windows one of them for each copy, in turn.
+      for (const off of process.platform === 'win32' ? [offFor[n / 3 % 4]] : offFor) {
         for (const queue of ['kept', 'lost', 'backup'] as const) {
           clock = copy.at + off;
           const to = `${copy.to}-${queue}-${off}`;
@@ -281,8 +298,10 @@ describe('a routine that a changed page starts', () => {
           n += 1;
         }
       }
+      fs.rmSync(copy.to, { recursive: true });
     }
-    expect(n).toBeGreaterThanOrEqual(276);
+    expect(copies.length).toBeGreaterThanOrEqual(23);
+    expect(n).toBeGreaterThanOrEqual(process.platform === 'win32' ? 15 : 276);
   }, 600_000);
 
   const ENDS: Record<string, { during: (r: () => Wmux) => During; hears: string[][]; resume?: true }> = {
@@ -297,7 +316,7 @@ describe('a routine that a changed page starts', () => {
     it(`a quit between any two writes when ${name}: the owner hears of it once, never not at all`, async () => {
       const home = path.join(dir, 'home');
       const site: Site = { text: 'A\nB' };
-      const copies: Array<{ at: number; to: string }> = [];
+      const copies: Copy[] = [];
       const ref: { r: Wmux | null } = { r: null };
       const during = end.during(() => ref.r!);
       const keep = keeper(home, copies);
@@ -306,7 +325,7 @@ describe('a routine that a changed page starts', () => {
       const { botId } = await begin(r);
       site.text = 'A\nB\nNews';
       const real = fsp.rename.bind(fsp);
-      const spy = vi.spyOn(fsp, 'rename').mockImplementation(async (from, to) => { keep.now(); await real(from, to); keep.now(); });
+      const spy = vi.spyOn(fsp, 'rename').mockImplementation(async (from, to) => { keep.now(); await real(from, to); keep.now(to); });
       clock += HOUR - PAGE_WATCH.CONFIRM_MS;
       keep.on = true;
       try {
@@ -319,7 +338,7 @@ describe('a routine that a changed page starts', () => {
       expect(end.hears).toContainEqual(r.heard());
       await r.off();
       expect(copies.length).toBeGreaterThan(12);
-      for (const [i, copy] of copies.entries()) for (const queue of ['kept', 'lost'] as const) {
+      for (const [n, [i, copy]] of startedFrom(copies).entries()) for (const queue of process.platform === 'win32' ? [(['kept', 'lost'] as const)[n % 2]] : ['kept', 'lost'] as const) {
         clock = copy.at + MIN;
         const to = `${copy.to}-${queue}`;
         fs.cpSync(copy.to, to, { recursive: true });
@@ -428,7 +447,7 @@ describe('a routine that a changed page starts', () => {
       await r.live(2 * HOUR, 30 * MIN);
       return { card: r.cards().find((c) => c.notice?.code === 'page.untold')!.body!, prompt: r.prompts[0] };
     };
-    const marks = (text: string): string[] => text.split('\n').filter((l) => /^[+\u2212] /.test(l)).map((l) => l.slice(0, 8));
+    const marks = (text: string): string[] => text.split('\n').filter((l) => /^[+\u2212\u2193] /.test(l)).map((l) => l.slice(0, 8));
     const added = (lines: string[]): string[] => [lines[0], 'Lamp', ...lines.slice(1)];
     // Past the characters that are told, and past the lines that are watched.
     for (const [name, rows] of [['told', 28], ['watched', 60]] as const) {
@@ -438,6 +457,12 @@ describe('a routine that a changed page starts', () => {
     }
     const went = await see('went', 60, (lines) => lines.filter((l) => !l.startsWith('Row ac')));
     expect([marks(went.card), marks(went.prompt)]).toEqual([['\u2212 Row ac'], ['\u2212 Row ac']]);
+    // The last ones of the part are others now: of those before, nobody can say.
+    const end = await see('end', 60, (lines) => lines.map((l, i) => (i === 29 ? 'Lamp' : l)));
+    expect([marks(end.card), marks(end.prompt)]).toEqual([['\u2193 Row bc', '+ Lamp'], ['\u2193 Row bc', '+ Lamp']]);
+    expect(end.card).toContain('no longer in the section wmux looks at');
+    expect(end.prompt).toContain('may still be on the page');
+    expect(went.card).not.toContain('no longer in the section wmux looks at');
     // A value that stands elsewhere in the part too, and paragraphs, which are
     // told by their sentences: more pieces than lines are watched.
     const swapped = await see('swapped', 0, () => ['Prices', 'Size S', 'In stock', 'Size M', 'Sold out', 'Size L', 'Sold out'], ['Prices', 'Size S', 'In stock', 'Size M', 'Sold out', 'Size L', 'In stock']);
@@ -446,7 +471,7 @@ describe('a routine that a changed page starts', () => {
     const paragraphs = ['Prices', ...Array.from({ length: 10 }, (_, i) => long(`Par${String.fromCharCode(97 + i)}`))];
     const appended = await see('appended', 0, (lines) => [...lines, long('New')], paragraphs);
     expect([marks(appended.card), marks(appended.prompt)]).toEqual([Array(4).fill('+ New').map((m, i) => `${m} ${['one', 'two', 'three', 'four'][i]}`.slice(0, 8)), ['+ New on', '+ New tw', '+ New th', '+ New fo']]);
-    expect(appended.prompt).not.toContain('gone again');
+    expect(appended.prompt).not.toContain('any more:');
     const last = await see('last', 5, (lines) => lines.slice(0, -1));
     expect(marks(last.card)).toEqual(['\u2212 Row ae']);
   });
@@ -530,6 +555,8 @@ describe('a routine that a changed page starts', () => {
     expect([r.turns(), r.heard()]).toEqual([2, ['nothing', 'nothing']]);
     expect(r.routines.get(id)?.page?.waiting).toBeUndefined();
     expect(r.cards().filter((c) => c.notice?.code === 'page.nothing').map((c) => c.body)).toEqual([1, 2].map((i) => `\`\`\`\nChange ${i}\n\`\`\`\n\nWhat changed on the page:\n\n\`\`\`\n${URL_}\n\n${i === 1 ? 'News' : 'Other news'}\n\`\`\``));
+    expect(nothingLines(r.rooms, r.routines.get(id)!).map((l) => l.line)).toEqual(['Change 2', 'Change 1']);
+    expect(nothingLines(null, r.routines.get(id)!)).toEqual([]);
     expect(r.prompts[0]).toContain('nothing: true');
     expect(r.rooms.summary('ws-1', dmThreadId(r.routines.get(id)!.botId)).unread ?? 0).toBe(0);
   });

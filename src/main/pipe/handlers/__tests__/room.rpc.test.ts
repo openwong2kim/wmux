@@ -166,6 +166,23 @@ describe('room.post', () => {
     expect(await handleRoomPost({ kind: 'status', title: 'g', threadId: 'general' }, asBot(lead), s.deps)).toMatchObject({ card: { threadId: 'general' } });
   });
 
+  it.each([['repaired', { repaired: true }], ['whose bots were deleted', {}]])('while the group chat has no bots (%s), the owner\'s message in a pull request\'s or an issue\'s thread goes to the room\'s, and one in a thread of its work to none', async (_name, kind) => {
+    const [a, b] = [bot('ws1', 'lead'), bot('ws1', 'verifier')];
+    const s = setup([a, b]);
+    let members: string[] = [];
+    s.ports.groups = { byThread: (_ws, t) => (t === 'general' ? { id: 'grp-0000cafe', workspaceId: 'ws1', name: 'Launch', threadId: 'general', createdAt: 1, updatedAt: 1, memberIds: members, ...(members.length > 0 ? {} : kind) } as never : null), roomGroupUntil: () => null };
+    const say = async (threadId: string) => {
+      s.wakes.length = 0;
+      expect(await handleRoomPost({ workspaceId: 'ws1', kind: 'human', title: `What about this one? ${members.length}`, threadId: threadId as ThreadId }, OPERATOR, s.deps)).toMatchObject({ ok: true });
+      return s.wakes.map((w) => w.botId);
+    };
+    const threads = ['pr:github.com/acme/app#5', 'issue:github.com/acme/app#7', 'handoff:h-1', 'task:a'];
+    const woken = async () => { const out = []; for (const t of threads) out.push(await say(t)); return out; };
+    expect(await woken()).toEqual([[a.id, b.id], [a.id, b.id], [], []]);
+    members = [b.id];
+    expect(await woken()).toEqual([[b.id], [b.id], [b.id], [b.id]]);
+  });
+
   it('naming a bot in a card wakes nobody', async () => {
     const lead = bot('ws1', 'lead');
     const verifier = bot('ws1', 'verifier');
@@ -1130,10 +1147,13 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       change = { url: 'https://example.com/', some: ['x'], word: 'Sold out' };
       expect(await handleRoomPost(nothing, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('"Sold out"') });
       expect(s.writer.ownerCards('ws1', () => true).cards).toEqual([]);
-      change = { url: 'https://example.com/', some: ['Car park closed', 'for a day'], more: 2 };
+      change = { url: 'https://example.com/', some: ['x'], more: 2, unseen: true };
+      expect(await handleRoomPost(nothing, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('there is more') });
+      expect(s.writer.ownerCards('ws1', () => true).cards).toEqual([]);
+      change = { url: 'https://example.com/', some: ['Car park closed', 'for a day'] };
       const first = await handleRoomPost({ ...nothing, title: 'Only the\n\ndate changed' }, asBot(mine), clean) as { card: RoomCard };
-      expect(first).toMatchObject({ ok: true, card: { threadId: dm, kind: 'status', actor: { kind: 'system' }, title: 'Nothing for you: Notices', notice: { code: 'page.nothing', args: { routine: 'Notices', more: 2 } }, refs: { routineId: 'r-1', botId: mine.id } } });
-      expect(first.card.body).toBe('```\nOnly the date changed\n```\n\nWhat changed on the page, with 2 more lines not shown:\n\n```\nhttps://example.com/\n\nCar park closed\nfor a day\n```');
+      expect(first).toMatchObject({ ok: true, card: { threadId: dm, kind: 'status', actor: { kind: 'system' }, title: 'Nothing for you: Notices', notice: { code: 'page.nothing', args: { routine: 'Notices', more: 0 } }, refs: { routineId: 'r-1', botId: mine.id } } });
+      expect(first.card.body).toBe('```\nOnly the date changed\n```\n\nWhat changed on the page:\n\n```\nhttps://example.com/\n\nCar park closed\nfor a day\n```');
       change = null;
       expect(s.writer.ownerCards('ws1', () => true).cards[0].routineRun).toMatchObject({ routineId: 'r-1', dueAt: 7 });
       expect(await handleRoomPost({ ...nothing, title: 'Again' }, asBot(mine), clean)).toMatchObject({ ok: true, duplicate: true, card: { id: first.card.id } });
@@ -2167,6 +2187,97 @@ describe('room.search', () => {
     fs.mkdirSync(file);
     s.writer.unload();
     expect(find()).toMatchObject({ hits: [], incomplete: {} });
+  });
+
+  it('a long search lets others run: it is for the conversation that asked, and holds what the bot may have when it ends; one at a time', async () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const clean = { tainted: false, signedIn: false };
+    let group = true;
+    s.ports.groups = { byThread: (_ws, t) => (t === 'group:grp-0000cafe' ? { memberIds: group ? [a.id] : ['bot-0000beef'] } as never : null), roomGroupUntil: () => null };
+    for (let i = 0; i < 90; i += 1) s.writer.append({ workspaceId: 'ws1', threadId: (i === 89 ? 'group:grp-0000cafe' : 'general') as ThreadId, kind: 'human', actor: { kind: 'human' }, title: i === 5 ? 'plum early' : i === 89 ? 'plum in the group' : `message ${i}` });
+    let t = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => (t += 3));
+    const find = (more: object = {}) => handleRoomSearch({ query: 'plum', ...more }, asBot(a), s.deps) as Promise<{ hits: Array<{ title: string }>; note?: string }>;
+    const names = (r: { hits: Array<{ title: string }> }) => r.hits.map((h) => h.title);
+    try {
+      startConversation(a.id, clean, { fresh: true });
+      const plain = find();
+      expect(plain).toBeInstanceOf(Promise);
+      expect(names(await plain)).toEqual(['plum in the group', 'plum early']);
+      // Taken out of the group while it ran.
+      const left = find();
+      group = false;
+      expect(names(await left)).toEqual(['plum early']);
+      // A new conversation has begun.
+      const old = find();
+      startConversation(a.id, clean, { fresh: true });
+      expect(await old).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('has ended') });
+      // The second waits for the first.
+      const scans = vi.spyOn(s.writer, 'searchFor');
+      const both = [find(), find({ query: 'early' })];
+      expect(scans).toHaveBeenCalledTimes(1);
+      expect((await Promise.all(both)).map(names)).toEqual([['plum early'], ['plum early']]);
+      expect(scans).toHaveBeenCalledTimes(2);
+      // Out of time: how far it got, and how to go on.
+      now.mockImplementation(() => (t += 30));
+      const short = await find();
+      expect(short).toMatchObject({ hits: [], hasMore: true });
+      expect(short.note).toMatch(/Searched back to \d{4}-\d\d-\d\d .*nextBefore/);
+      expect(short).not.toHaveProperty('reached');
+    } finally {
+      now.mockRestore();
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('the words wait for the mark on disk: when a new conversation began meanwhile, they go to none', async () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const clean = { tainted: false, signedIn: false };
+    s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: 'bot-0000cafe' }, title: 'plum from a page', clean: false });
+    const find = () => handleRoomSearch({ query: 'plum', outside: true }, asBot(a), s.deps);
+    try {
+      startConversation(a.id, clean, { fresh: true });
+      setConversationMarkSaver(async () => undefined);
+      expect(await find()).toMatchObject({ ok: true, hits: [{ title: 'plum from a page' }] });
+      startConversation(a.id, clean, { fresh: true });
+      setConversationMarkSaver(async () => { startConversation(a.id, clean, { fresh: true }); });
+      const got = await find();
+      expect(got).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('has ended') });
+      expect(JSON.stringify(got)).not.toContain('from a page');
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('says how many older cards with the words as typed stand at the end of a page', () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const say = (title: string) => s.writer.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title });
+    const find = (query: string) => handleRoomSearch({ query, limit: 2 }, asBot(a), s.deps) as { hits: Array<{ title: string }>; note?: string };
+    say('오가은 대리');
+    for (let i = 0; i < 4; i += 1) say(`오가윤 대리 ${i}`);
+    expect(find('오가은')).toMatchObject({ hits: [{}, {}, { title: '오가은 대리' }], note: expect.stringContaining('The last hit is an older one that holds your words exactly as typed: it comes again in its own place') });
+    say('오가은 과장');
+    for (let i = 0; i < 4; i += 1) say(`오가윤 과장 ${i}`);
+    const two = find('오가은');
+    expect(two).toMatchObject({ hits: [{}, {}, { title: '오가은 과장' }, { title: '오가은 대리' }], note: expect.stringContaining('The last 2 hits are older ones that hold your words exactly as typed: they come again in their own place') });
+    expect(two).not.toHaveProperty('further');
+    expect(find('오가윤')).not.toHaveProperty('note');
+  });
+
+  it('a question of words that only ask finds the cards that hold them, or is told why it finds none', () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const find = (query: string) => handleRoomSearch({ query }, asBot(a), s.deps) as { hits: Array<{ title: string }>; note?: string };
+    expect(find('누가 언제?')).toMatchObject({ hits: [], note: expect.stringContaining('These words only ask') });
+    expect(find('who')).toMatchObject({ hits: [], note: expect.stringContaining('These words only ask') });
+    expect(find('plum')).not.toHaveProperty('note');
+    s.writer.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: '누가 언제 오는지 정리해 줘' });
+    const got = find('누가 언제?');
+    expect([got.hits.map((h) => h.title), got.note]).toEqual([['누가 언제 오는지 정리해 줘'], undefined]);
   });
 
   it('a room past the cards it keeps is not said to be incomplete', () => {
