@@ -19,7 +19,7 @@
 import type { RoomCard } from '../../shared/room';
 import type { WakeItem } from '../../shared/wake';
 import { conversationId } from './conversationMarks';
-import { sameSite, webAddress } from './webPage';
+import { webAddress } from './webPage';
 
 /** The owner's addresses as kept with a routine (BotRoutine.web). */
 export interface OwnerAddresses { hosts: string[]; urls: string[]; /** Of `urls`, those in the owner's own words (ownAddresses): of a page's routine. */ own?: string[] }
@@ -30,7 +30,7 @@ export const WEB_ADDRESS_LIMITS = { SEEN: 2_000, OWNER: 200, ROUTINE: 20, CUT: 3
 
 /** `own`: of `urls`, those in the owner's own words. `near`: same-site links on
  *  a page whose path the bot composed. */
-interface Book { hosts: Set<string>; urls: Set<string>; own: Set<string>; seen: Set<string>; near: Set<string>; cut: Set<string>; /** The page a changed page's run is about. */ watched?: string; /** Such a run has read a chat. */ chat?: true }
+interface Book { hosts: Set<string>; urls: Set<string>; own: Set<string>; seen: Set<string>; near: Set<string>; cut: Set<string>; /** The page a changed page's run is about. */ watched?: string; /** Such a run has read a chat. */ chat?: true; /** What it opened by its own pick: pages of the watched site, and others. */ picked?: { site: Set<string>; found: Set<string> } }
 const books = new Map<string, Book>();
 
 const bare = (host: string): string => host.replace(/^www\./, '');
@@ -207,13 +207,34 @@ export function noteChatRead(botId: string): void {
   const b = book(botId);
   if (b) b.chat = true;
 }
-/** Whether such a turn may open an address it knows. Which of a page's links it
- *  picks can tell that page what the bot has read: once that is a chat, only
- *  addresses that no page, and nobody whose mail the owner pasted, chose are
- *  left. */
-export function pageMayOpen(botId: string, url: string): boolean {
+/** The site of the watched page: its name and the names below it. Not the name
+ *  above, where others may have pages too. */
+const onSite = (url: string, watched: string): boolean => hostOf(url) === hostOf(watched) || hostOf(url).endsWith(`.${hostOf(watched)}`);
+
+/** Of its own pick such a turn opens this many pages. Which ones it picks tells
+ *  whoever wrote them something of what its prompt says: about 20 bits a turn for
+ *  the watched page's own author, which is known and accepted. */
+export const PAGE_TURN_PICKS = { SITE: 3, FOUND: 2 } as const;
+
+/** Why such a turn may not open an address it knows, or null. Once it has read a
+ *  chat, only addresses that no page, and nobody whose mail the owner pasted,
+ *  chose are left. */
+export function pageBars(botId: string, url: string): 'chat' | keyof typeof PAGE_TURN_PICKS | null {
   const b = book(botId);
-  return !!b && (!b.chat || url === b.watched || b.own.has(url));
+  if (!b) return 'chat';
+  if (url === b.watched || b.own.has(url)) return null;
+  if (b.chat) return 'chat';
+  const [of, kind] = picksOf(b, url);
+  return of.has(url) || of.size < PAGE_TURN_PICKS[kind] ? null : kind;
+}
+/** It opens this address now. */
+export function notePagePick(botId: string, url: string): void {
+  const b = book(botId);
+  if (b && url !== b.watched && !b.own.has(url)) picksOf(b, url)[0].add(url);
+}
+function picksOf(b: Book, url: string): [Set<string>, keyof typeof PAGE_TURN_PICKS] {
+  const picked = b.picked ??= { site: new Set(), found: new Set() };
+  return b.watched !== undefined && onSite(url, b.watched) ? [picked.site, 'SITE'] : [picked.found, 'FOUND'];
 }
 
 /** A page main fetched for the bot, opened as `how`: its address and links. In
@@ -222,7 +243,7 @@ export function pageMayOpen(botId: string, url: string): boolean {
 export function notePageAddresses(botId: string, how: 'listed' | 'site', page: { url: string; links: readonly { url: string }[] }): void {
   const b = book(botId);
   const about = b?.watched;
-  const all = [page.url, ...page.links.map((l) => l.url).filter((l) => { const url = about === undefined ? null : webAddress(l); return about === undefined || (url !== null && sameSite(url, about)); })];
+  const all = [page.url, ...page.links.map((l) => l.url).filter((l) => { const url = about === undefined ? null : webAddress(l); return about === undefined || (url !== null && onSite(url, about)); })];
   if (how === 'listed') { noteSeenAddresses(botId, all); return; }
   if (b) add(b.near, all.flatMap((r) => webAddress(r) ?? []).filter((u) => hostOf(u) === hostOf(page.url)), WEB_ADDRESS_LIMITS.SEEN);
 }
@@ -259,7 +280,7 @@ export function mayOpen(botId: string, url: string): 'listed' | 'site' | null {
  *  could lead through that site to somebody else's. */
 export function mayFollow(botId: string, how: 'listed' | 'site', start: string, next: string): boolean {
   const b = book(botId);
-  if (b?.watched !== undefined && start !== b.watched && !b.own.has(start) && sameSite(start, b.watched)) return sameSite(next, b.watched);
+  if (b?.watched !== undefined && start !== b.watched && !b.own.has(start) && onSite(start, b.watched)) return onSite(next, b.watched);
   return how === 'listed' || hostOf(start) === hostOf(next) || mayOpen(botId, next) !== null;
 }
 

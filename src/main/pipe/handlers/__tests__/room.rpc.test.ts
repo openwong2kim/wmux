@@ -1147,10 +1147,13 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       change = { url: 'https://example.com/', some: ['x'], word: 'Sold out' };
       expect(await handleRoomPost(nothing, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('"Sold out"') });
       expect(s.writer.ownerCards('ws1', () => true).cards).toEqual([]);
-      change = { url: 'https://example.com/', some: ['Car park closed', 'for a day'], more: 2 };
+      change = { url: 'https://example.com/', some: ['x'], more: 2, unseen: true };
+      expect(await handleRoomPost(nothing, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('there is more') });
+      expect(s.writer.ownerCards('ws1', () => true).cards).toEqual([]);
+      change = { url: 'https://example.com/', some: ['Car park closed', 'for a day'] };
       const first = await handleRoomPost({ ...nothing, title: 'Only the\n\ndate changed' }, asBot(mine), clean) as { card: RoomCard };
-      expect(first).toMatchObject({ ok: true, card: { threadId: dm, kind: 'status', actor: { kind: 'system' }, title: 'Nothing for you: Notices', notice: { code: 'page.nothing', args: { routine: 'Notices', more: 2 } }, refs: { routineId: 'r-1', botId: mine.id } } });
-      expect(first.card.body).toBe('```\nOnly the date changed\n```\n\nWhat changed on the page, with 2 more lines not shown:\n\n```\nhttps://example.com/\n\nCar park closed\nfor a day\n```');
+      expect(first).toMatchObject({ ok: true, card: { threadId: dm, kind: 'status', actor: { kind: 'system' }, title: 'Nothing for you: Notices', notice: { code: 'page.nothing', args: { routine: 'Notices', more: 0 } }, refs: { routineId: 'r-1', botId: mine.id } } });
+      expect(first.card.body).toBe('```\nOnly the date changed\n```\n\nWhat changed on the page:\n\n```\nhttps://example.com/\n\nCar park closed\nfor a day\n```');
       change = null;
       expect(s.writer.ownerCards('ws1', () => true).cards[0].routineRun).toMatchObject({ routineId: 'r-1', dueAt: 7 });
       expect(await handleRoomPost({ ...nothing, title: 'Again' }, asBot(mine), clean)).toMatchObject({ ok: true, duplicate: true, card: { id: first.card.id } });

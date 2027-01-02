@@ -257,7 +257,7 @@ export const FILES_TURN_SURFACE_REFUSAL = 'new files started this turn: it reads
  *  changes nothing, nor asks for it. A tool that is not here is refused, and
  *  RpcRouter.botGate.test.ts fails until it is. `chat`: allowed, and it reads what
  *  was said to the bot, its skills or the other bots, which the choice of the
- *  next link could carry to a hostile page: after it web_read opens hardly anything (pageMayOpen). */
+ *  next link could carry to a hostile page: after it web_read opens hardly anything (pageBars). */
 export const PAGE_TURN_TOOLS: Readonly<Partial<Record<BotToolName, boolean | 'chat'>>> = {
   room_post: true, room_read: 'chat', room_search: 'chat', bot_list: 'chat',
   handoff_send: false, ask_person: false, question_close: false,

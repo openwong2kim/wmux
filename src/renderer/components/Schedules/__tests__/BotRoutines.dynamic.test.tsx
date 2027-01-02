@@ -8,9 +8,10 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotRoutine } from '../../../../shared/botRoutine';
+import { ko } from '../../../i18n/locales/ko';
 import { useStore } from '../../../stores';
 import SchedulesView from '../SchedulesView';
-import { routineScheduleText, routineStateText, useBotRoutines } from '../BotRoutines';
+import { routineLine, routineMeta, routineScheduleText, routineStateText, useBotRoutines } from '../BotRoutines';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -40,6 +41,23 @@ describe('routine text', () => {
     expect(routineStateText(routine('r-4', { schedule: { kind: 'once', at: nine }, nextDueAt: nine }), NOW)).toBe('Active');
     expect(routineStateText(routine('r-5', { schedule: { kind: 'once', at: nine }, state: 'done', done: { reason: 'fired', at: nine } }))).toBe('Done');
     expect(routineStateText(routine('r-6', { schedule: { kind: 'once', at: nine }, state: 'done', done: { reason: 'missed', at: nine } }))).toBe('Missed (not run)');
+  });
+
+  it('the line is cut at its end: what needs the owner stands first, and the address of a page last', () => {
+    const schedule = { kind: 'page' as const, url: 'https://example.com/notices?category=all', everyMs: 60 * 60_000 };
+    const names = { 'bot-0000000a': 'Dev' };
+    const watched = (page: object, over: Partial<BotRoutine> = {}) => routine('r-page0001', { schedule, page: { next: 1, ...page } as BotRoutine['page'], ...over });
+    const signIn = routineStateText(watched({ trouble: 'sign_in' }));
+    expect(routineMeta(watched({ trouble: 'sign_in' }), names)).toBe(`${signIn} · Dev · When the page changes · example.com/notices?category=all`);
+    expect(routineMeta(watched({}, { state: 'paused', paused: { reason: 'stop', at: 1 } }), names)).toBe('Paused (stopped) · Dev · When the page changes · example.com/notices?category=all');
+    expect(routineMeta(watched({ waiting: true }), names)).toBe('Dev · When the page changes · Something new waits for the bot · example.com/notices?category=all');
+    expect(routineLine(watched({ trouble: 'sign_in' }))).toBe(`${signIn} · When the page changes · example.com/notices?category=all`);
+    expect(routineMeta(routine('r-7', { state: 'paused', paused: { reason: 'stop', at: 1 } }), names)).toBe('Paused (stopped) · Dev · Every 1 h');
+  });
+
+  it('in Korean no particle has to fit a name, an address or the words of a page', () => {
+    const open = Object.entries(ko).filter(([key]) => /^(?:schedules\.(?:newPage\.|routines\.page)|room\.notice\.page\.)/.test(key)).filter(([, text]) => /\((?:이|가|은|는|을|를|으|와|과)\)/.test(text));
+    expect(open).toEqual([]);
   });
 });
 
