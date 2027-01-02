@@ -1669,6 +1669,9 @@ const electronAPI = {
     /** The Bots list's search: conversations whose messages match, with a snippet each. */
     searchConversations: (query: string) =>
       ipcRenderer.invoke(IPC.ROOM_SEARCH_CONVERSATIONS, { query }) as Promise<import('../main/ipc/handlers/room.handler').ConversationSearchResult>,
+    /** The message a link names (shared/messageLink.ts), with those around it. */
+    message: (workspaceId: string, cardId: string) =>
+      ipcRenderer.invoke(IPC.ROOM_MESSAGE, { workspaceId, cardId }) as Promise<import('../main/ipc/handlers/room.handler').LinkedMessageResult>,
     // `attachmentPaths`: photos the owner picked, pasted or dropped (main
     // copies them into the room's store before it posts).
     post: (params: { workspaceId: string; threadId?: import('../shared/room').ThreadId; title: string; body?: string; mentions?: string[]; to?: import('../shared/bot').BotRole; replyTo?: string; learn?: true; clientPostId?: string; attachmentPaths?: string[] }) =>

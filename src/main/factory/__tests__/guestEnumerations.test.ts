@@ -169,9 +169,10 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/ipc/handlers/room.handler.ts#registerRoomIpcHandlers': { kind: 'owner', why: 'the owner\'s room view' },
   'src/main/ipc/handlers/room.handler.ts#roomPhoto': { kind: 'owner', why: 'the owner\'s room view' },
   'src/main/ipc/handlers/room.handler.ts#searchConversations': { kind: 'owner', why: 'the owner\'s Bots list search, main window only' },
+  'src/main/ipc/handlers/room.handler.ts#linkedMessage': { kind: 'owner', why: 'the message a link in the owner\'s chat names, main window only' },
   'src/main/ipc/handlers/room.handler.ts#run': { kind: 'owner', why: 'the owner\'s room view' },
   'src/main/phone/PhoneFactory.ts#conversationWork': { kind: 'owner', why: 'the owner\'s phone' },
-  'src/main/phone/PhoneFactory.ts#handlePhoneRoomCommand': { kind: 'owner', why: 'the owner\'s phone; a guest\'s read goes through handleGuestCards, flag checked' },
+  'src/main/phone/PhoneFactory.ts#roomCommandReply': { kind: 'owner', why: 'the owner\'s phone; a guest\'s read goes through handleGuestCards, flag checked' },
   'src/main/phone/PhoneFactory.ts#newestMessage': { kind: 'owner', why: 'the owner\'s phone' },
   'src/main/phone/PhoneFactory.ts#openQuestionsIn': { kind: 'owner', why: 'the owner\'s phone' },
   'src/main/phone/BotPromptPushFeed.ts#openBotPromptRows': { kind: 'closed', why: 'the owner\'s phone push; listEnabled leaves guest workspaces out' },
@@ -198,7 +199,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
 const ROOT = path.resolve(__dirname, '../../../..');
 const BOT_ALWAYS = new Set(['listEnabled', 'listEnabledIncludingGuest']);
 const BOT_LIST = new Set(['list', 'listRemoved']);
-const ROOM_READS = new Set(['read', 'find', 'get', 'threads', 'summary', 'openCards', 'search', 'searchFor']);
+const ROOM_READS = new Set(['read', 'find', 'get', 'threads', 'summary', 'openCards', 'search', 'searchFor', 'around']);
 
 function sources(dir: string, out: string[] = []): string[] {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -262,6 +263,24 @@ describe('every bot list and room read in main keeps the island', () => {
   it('every room-read caller is in the table with its reason, and no entry is stale', () => {
     expect([...found.rooms].filter((k) => !(k in ROOM_READ_CALLERS)), 'add these to ROOM_READ_CALLERS').toEqual([]);
     expect(Object.keys(ROOM_READ_CALLERS).filter((k) => !found.rooms.has(k)), 'no caller any more').toEqual([]);
+  });
+  it('the message a link names is read for the owner\'s window alone: no bot, guest or phone has a way to it', () => {
+    const callers = sources(path.join(ROOT, 'src')).flatMap((file) => {
+      const text = fs.readFileSync(file, 'utf8');
+      const rel = path.relative(ROOT, file).split(path.sep).join('/');
+      return [
+        ...(/\.around\(/.test(text) ? [`${rel} reads`] : []),
+        ...(/\blinkedMessage\(/.test(text) ? [`${rel} answers`] : []),
+        ...(/\bROOM_MESSAGE\b|'room:message'/.test(text) ? [`${rel} names the channel`] : []),
+      ];
+    });
+    expect(callers.sort()).toEqual([
+      'src/main/ipc/handlers/room.handler.ts answers',
+      'src/main/ipc/handlers/room.handler.ts names the channel',
+      'src/main/ipc/handlers/room.handler.ts reads',
+      'src/preload/preload.ts names the channel',
+      'src/shared/constants.ts names the channel',
+    ]);
   });
   it('each entry says why', () => {
     for (const [k, w] of [...Object.entries(BOT_LIST_CALLERS), ...Object.entries(ROOM_READ_CALLERS)]) {

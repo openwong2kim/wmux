@@ -881,6 +881,11 @@ function cardId(): string {
   return `c-${Date.now().toString(36)}${randomBytes(5).toString('hex')}`;
 }
 
+/** When a card with such an id was made; NaN where the id does not tell. */
+function cardMadeAt(id: string): number {
+  return /^c-[0-9a-z]{8}[0-9a-f]{10}$/.test(id) ? parseInt(id.slice(2, 10), 36) : NaN;
+}
+
 const STATUS_RANK: Readonly<Record<ThreadSummary['status'], number>> = { open: 0, quiet: 1, closed: 2 };
 
 function factCardKey(c: Pick<RoomCard, 'refs' | 'threadId' | 'kind'>): string {
@@ -1365,6 +1370,25 @@ export class RoomWriter {
       if (match(cards[i]) && !hidden(cards[i])) return cards[i];
     }
     return null;
+  }
+
+  /** For the owner's window: a kept card with up to `each` before and after it
+   *  in its thread, as `read` gives them, and whether there are more. null: it
+   *  is not kept; 'unreadable': the file, or part of it, could not be read, so
+   *  that is not known. */
+  around(workspaceId: string, id: string, each: number): { cards: RoomCard[]; earlier: boolean; later: boolean } | 'unreadable' | null {
+    const state = this.room(workspaceId);
+    const card = state?.byId.get(id);
+    if (!state) return 'unreadable';
+    if (!card) {
+      const lost = this.searchLost(state).incomplete;
+      // One made after the damage was not in it.
+      return !lost || (lost.upTo !== undefined && cardMadeAt(id) > lost.upTo) ? null : 'unreadable';
+    }
+    const thread = state.cards.filter((c) => c.threadId === card.threadId);
+    const at = thread.findIndex((c) => c.id === id);
+    if (at < 0) return null;
+    return { cards: redactStoredSecretsDeep(thread.slice(Math.max(0, at - each), at + each + 1)), earlier: at > each, later: at + each + 1 < thread.length };
   }
 
   /** Why a bot does not read a thread, or null when it does. `turnThread`:
