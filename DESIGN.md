@@ -602,9 +602,9 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   that are off pause too; Resume all while bots rest because of it) and `+`
   (Add bot, Add team, New group chat, New folder). Search opens a filter field
   under the header (Escape closes and clears it) that also matches message
-  text; a row matched by its messages previews the match, and a click on it
-  leads to that message as a link to it does (Side panel), or opens the chat
-  where it cannot be opened. A row is a 40px
+  text; a row matched by its messages previews the match and shows that message's
+  time, and a click on it leads to that message as a link to it does (Side
+  panel), or opens the chat where it cannot be opened. A row is a 40px
   avatar, the 15px / 600 name with the newest message's time in 12px, and one
   13px muted preview line (the owner's own as "You: …", a group's prefixed
   with who spoke, "In <group>: …" for a bot whose newest post is in a group);

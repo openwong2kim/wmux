@@ -139,8 +139,11 @@ export function isStillStarting(c: Conversation | undefined): boolean {
 /** After this long a new bot's chat opens even without its greeting. */
 const STARTING_MAX_MS = 120_000;
 
-function ConversationRow({ c, title, preview, selected, t, onSelect, now, unread = 0, toggleRoom = false, picked = false }: {
-  c: Conversation; title: string; preview: string; selected: boolean; t: T; onSelect: (e: React.MouseEvent) => void; now?: number;
+function ConversationRow({ c, title, preview, at, selected, t, onSelect, now, unread = 0, toggleRoom = false, picked = false }: {
+  c: Conversation; title: string; preview: string;
+  /** When the message shown was written; null for none. */
+  at: number | null;
+  selected: boolean; t: T; onSelect: (e: React.MouseEvent) => void; now?: number;
   /** In a multi-selection with the open bot: the same highlight, though not the open row. */
   picked?: boolean;
   /** The workers' fold toggle sits at the end of the preview line. */
@@ -151,7 +154,6 @@ function ConversationRow({ c, title, preview, selected, t, onSelect, now, unread
   const needsText = c.needsYou > 0 ? t('sidebar.fleetNeedsYou', { count: c.needsYou }) : '';
   const unreadText = c.needsYou <= 0 && unread > 0 ? t('botsPage.chat.unread', { count: unread }) : '';
   const name = [title, needsText, unreadText, preview].filter(Boolean).join(', ');
-  const shownAt = previewCard(c)?.at ?? null;
   // A deleted bot's 1:1: read-only, its name muted, no presence.
   const removed = c.kind === 'bot' && c.removed === true;
   // Only a bot that takes no work wears a dot: working and resting are words.
@@ -177,7 +179,7 @@ function ConversationRow({ c, title, preview, selected, t, onSelect, now, unread
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-1.5">
           <span className={`wmux-bots-row-name ${removed ? 'is-removed' : ''}`}>{title}</span>
-          {shownAt !== null && <span className="wmux-bots-row-time">{formatCardTime(shownAt, now)}</span>}
+          {at !== null && <span className="wmux-bots-row-time">{formatCardTime(at, now)}</span>}
         </span>
         <span className={`flex items-center gap-1.5 ${toggleRoom ? 'pr-[34px]' : ''}`}>
           <span className={`wmux-bots-row-line ${unread > 0 ? 'is-unread' : ''}`}>{preview}</span>
@@ -734,12 +736,13 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
       c,
       title: c.kind === 'bot' && c.removed ? t('room.actor.removed', { name: c.row.bot.name }) : conversationTitle(c, nameOf),
       preview: conversationPreview(c, t, bots, actors, titleOf),
+      at: previewCard(c)?.at ?? null,
       unread: unreadCount(own, since),
     };
   }), [model.conversations, nameOf, t, locale, bots, actors, seenAt, everyCard, cardsByWs, roomThreads]);
   const q = query.trim().toLowerCase();
   // Message text matches too (main's room search, debounced): a matching
-  // row previews the match while the query stands.
+  // row shows the match and its time while the query stands.
   const chatSearch = useBotsChatSearch(q, api);
   // A bot at work says what it does now in place of a message already read;
   // a search shows the messages.
@@ -1171,6 +1174,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
               c={r.c}
               title={r.title}
               preview={r.preview}
+              at={r.at}
               selected={isSelected}
               t={t}
               now={now}
