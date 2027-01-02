@@ -42,7 +42,7 @@ import {
 import { setBotRuntime, type BotRuntime } from '../BotRuntime';
 import { RoomAttachmentStore } from '../roomAttachments';
 import { setWorkerResumePorts } from '../workerReclaim';
-import { createFactLog, type FactLog } from '../factLog';
+import { createFactLog, setFactLog, type FactLog } from '../factLog';
 import { WAKE_RECORD_RETAIN_MS, WakeQueue, latestOwnerWakeThread, setWakeQueue, wakeQueuePath } from '../wakeQueue';
 import { TriggerEngine } from '../triggerEngine';
 import { humanRunId, postHumanMessage } from '../humanMessage';
@@ -579,10 +579,22 @@ describe('lookups the runtime and rooms read', () => {
     // A wake about one task names it (a question asked in it is about it).
     const task = queue.enqueue({ botId: 'bot-4', workspaceId: 'ws-1', reason: { kind: 'facts', factIds: ['task.input_required:wtask-7@2'], trigger: { kind: 'task.input_required' } }, priority: 1 });
     queue.start(task?.id ?? '');
-    expect(runningWakeOf('bot-4')).toEqual({ wakeId: task?.id, askedAt: task?.enqueuedAt, attempt: 1, reasonKind: 'facts', taskId: 'wtask-7' });
+    expect(runningWakeOf('bot-4')).toEqual({ wakeId: task?.id, askedAt: task?.enqueuedAt, attempt: 1, reasonKind: 'facts', taskId: 'wtask-7', taskIds: ['wtask-7'] });
     const two = queue.enqueue({ botId: 'bot-5', workspaceId: 'ws-1', reason: { kind: 'facts', factIds: ['task.done:wtask-1@2', 'task.done:wtask-2@2'], trigger: { kind: 'task.done' } }, priority: 1 });
     queue.start(two?.id ?? '');
     expect(runningWakeOf('bot-5')?.taskId).toBeUndefined();
+    expect(runningWakeOf('bot-5')?.taskIds).toEqual(['wtask-1', 'wtask-2']);
+    // A fact of the log names its task in itself (a report on a task that had ended).
+    setFactLog(log);
+    try {
+      const told = log.append(taskDone('wtask-3'))!;
+      const late = queue.enqueue({ botId: 'bot-late', workspaceId: 'ws-1', reason: { kind: 'facts', factIds: [told.id], trigger: { kind: 'bot.notice' } }, priority: 1 });
+      queue.start(late?.id ?? '');
+      expect(runningWakeOf('bot-late')).toMatchObject({ taskIds: ['wtask-3'] });
+      expect(runningWakeOf('bot-late')).not.toHaveProperty('taskId');
+    } finally {
+      setFactLog(null);
+    }
     // A held fan-out's wake leads back to the handoff its asking wake delivered, and to when it was asked.
     const held = queue.enqueue({ botId: 'bot-6', workspaceId: 'ws-1', reason: { kind: 'held_fanout', heldId: 'held-1', heldAt: 9, askedAt: 1, titles: ['x'], tainted: false, handoffId: 'h-6' }, priority: 1 });
     queue.start(held?.id ?? '');

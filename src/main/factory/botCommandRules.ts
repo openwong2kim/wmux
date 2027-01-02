@@ -183,13 +183,16 @@ export class BotCommandRulesStore {
     };
     const put = (to: Map<string, BotCommandRule[]>, list: BotCommandRule[]) => { if (list.length === 0) to.delete(botId); else to.set(botId, list); };
     // What it takes away is gone at once.
-    put(this.rules, allowedByBoth(this.rulesFor(botId), wanted()));
-    let list: BotCommandRule[] = [];
-    await this.save(
-      (to) => { list = wanted(); put(to, list); },
-      () => put(this.rules, wanted()),
-      () => (JSON.stringify(this.rulesFor(botId)) === JSON.stringify(list) ? 'The rule no longer holds, but this could not be saved: after a restart it would hold again.' : null),
-    );
+    const [before, want] = [this.rulesFor(botId), wanted()];
+    const both = allowedByBoth(before, want);
+    put(this.rules, both);
+    // Told from the change itself: another one may have been made by the time
+    // its save fails.
+    const beyond = (list: readonly BotCommandRule[]): boolean => list.some((r) => !both.some((b) => covers(b, r)));
+    const failed = !beyond(want) ? 'The rule no longer holds, but this could not be saved: after a restart it would hold again.'
+      : beyond(before) ? 'What was taken away no longer holds, and what was added does not hold, for this could not be saved: after a restart the rules from before would hold again.'
+      : null;
+    await this.save((to) => put(to, wanted()), () => put(this.rules, wanted()), () => failed);
   }
 
   /** A removed bot's rules and switch go (none when the file is locked). */

@@ -249,7 +249,11 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     const h = await harness([moa, lead]);
     const d = h.router.send(binding(moa), { kind: 'dispatch', toWorkspaceId: 'ws1', title: 'plan item', body: '', threadId: 'plan:p1' });
     if (!d.ok) throw new Error('dispatch failed');
+    // Work goes on, by the thread it is in and by its own, until the result.
+    const open = () => ['plan:p1', `handoff:${d.handoffId}`, 'plan:p2'].map((t) => h.router.workOpen(t as ThreadId));
+    expect(open()).toEqual([true, true, false]);
     const res = h.router.send(binding(lead), { kind: 'result', replyTo: d.handoffId, title: 'merged', body: 'all green' });
+    expect(open()).toEqual([false, false, false]);
     expect(res).toMatchObject({ ok: true, to: { botId: moa.id }, threadId: 'plan:p1' });
     if (!res.ok) return;
     expect(h.router.get(res.handoffId)).toMatchObject({ depth: 1, hopsInRun: 2, runId: h.router.get(d.handoffId)!.runId, attribution: { chain: [d.handoffId] } });
