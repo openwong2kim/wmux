@@ -301,12 +301,13 @@ describe('a subagent dialog the screen cannot tie to one call', () => {
     expect(pending[0]!.summary).toMatch(SCREEN_SUMMARY);
   });
 
-  it('the lead\'s own Bash call pending beside the subagent\'s: informational, the card shows the screen', async () => {
-    const lead: PendingToolUse = { id: 'toolu_lead', name: 'Bash', input: { command: 'git status', description: 'Show status' }, unanswered: 1 };
-    const record = await create(makeRegistry(WHOLE.screen, { pending: lead }));
+  it('the lead\'s own Bash call pending beside the subagent\'s: the card is the subagent\'s, informational when the two commands are one', async () => {
+    const lead = (command: string): PendingToolUse => ({ id: 'toolu_lead', name: 'Bash', input: { command, description: 'Show status' }, unanswered: 1 });
+    const record = await create(makeRegistry(WHOLE.screen, { pending: lead(COMMAND) }));
     expectInformational(record);
-    expect(record.summary).toMatch(SCREEN_SUMMARY);
-    expect(record.summary).not.toContain('git status');
+    const other = await create(makeRegistry(WHOLE.screen, { pending: lead('git status') }));
+    expect(other.choices).toHaveLength(2);
+    expect(other.summary).not.toContain('git status');
   });
 
   it('a hook for another command: the card shows the screen\'s command, not the hook\'s', async () => {

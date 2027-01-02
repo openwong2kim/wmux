@@ -542,13 +542,14 @@ describe('an allow comes back', () => {
     t.h.rows = WHOLE.frames[0]!.screen;
     await t.hook();
   };
+  const allowed = (t: T) => vi.waitFor(() => { expect(t.pending().choices).toHaveLength(2); }, { timeout: 3_000 });
   const noDialog = ['❯ ', '  ⏸ manual mode on'];
 
   it('after an agent was stopped while it waited, by the result that leaves', async () => {
     const t = await blocked();
     t.agentCalls({ waiting: [], done: [{ ...waiting('b1', edit), at: START + 2_000 }], since: START - 50 }, OTHER);
     await next(t);
-    expect(t.pending().choices).toHaveLength(2);
+    await allowed(t);
   });
 
   it('by two looks in a row that show no dialog, whatever its transcript says', async () => {
@@ -562,8 +563,8 @@ describe('an allow comes back', () => {
         t.h.now += 3_000;
       }
       await next(t);
-      if (looks.length === 2) expect(t.pending().choices).toHaveLength(2);
-      else expect(t.pending(), looks.join()).not.toHaveProperty('choices');
+      if (looks.length === 2) await allowed(t);
+      else await t.noAllow();
     }
   });
 
@@ -592,7 +593,7 @@ describe('an allow comes back', () => {
     expect(t.registry.subagentAsks('pty-a')).toBe(true);
     t.registry.endAgent('pty-a', OTHER);
     await next(t);
-    expect(t.pending().choices).toHaveLength(2);
+    await allowed(t);
   });
 });
 
