@@ -1924,6 +1924,7 @@ describe('room.search', () => {
       });
       // All of it is on disk.
       s.writer.unload();
+      startConversation(a.id, clean, { fresh: true });
       expect(outside()['plum as the issue asks, in many words']).toBe(true);
       expect(JSON.stringify(handleRoomRead({ threadId: `dm:${a.id}` }, asBot(a), s.deps))).not.toMatch(/"clean"|"drafted"/);
     } finally {
