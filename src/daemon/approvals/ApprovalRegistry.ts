@@ -1738,13 +1738,17 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const stillStale = (): ApprovalRequest | undefined => this.requests.find(
       (r) => r.id === id && r.state === 'pending' && !r.promptFingerprint && r.pressedAt === undefined,
     );
-    /** Its dialog does not fit the pane, and was not read whole yet: somebody typed, or output was running. */
-    /** Or it was, and something else waits that could end in the same rows: a tool that runs, for a moment. */
+    /**
+     * Its dialog does not fit the pane, and was not read whole yet: somebody typed,
+     * or output was running. Or it was, and another call waits that could end in
+     * the same rows: that one may be over soon.
+     */
     const waitsForLook = (): boolean => {
       const known = this.tallReads.get(sessionId);
       return !!known && this.tallState(sessionId) !== 'never' && (!!known.whole || known.looks < TALL_LOOKS_MAX);
     };
     const ready = (): boolean => this.tallState(sessionId) === 'ready';
+    let told = false;
     for (let attempt = 0; attempt < TERMINAL_PROMPT_UPGRADE_READS || waitsForLook(); attempt++) {
       if (attempt < TERMINAL_PROMPT_UPGRADE_READS) await delay(TERMINAL_PROMPT_UPGRADE_GAP_MS);
       else {
@@ -1759,7 +1763,11 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       const read = shown && await this.wholeDialog(sessionId, shown);
       if (!read) continue;
       const fresh = this.buildTerminalPrompt(note, read, this.bindingFor(note.sessionId, note, read, await this.toolUsesFor(note.sessionId, read)));
-      if (!fresh.promptFingerprint) continue;
+      if (!fresh.promptFingerprint) {
+        if (read.shown && !told) await this.logUnanswerable(note, id);
+        told ||= !!read.shown;
+        continue;
+      }
       await this.mutate(() => {
         const stale = stillStale();
         if (!stale) return [];
@@ -1774,7 +1782,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       });
       return;
     }
-    if (stillStale()) await this.logUnanswerable(loop.note, id);
+    if (!told && stillStale()) await this.logUnanswerable(loop.note, id);
   }
 
   /**
