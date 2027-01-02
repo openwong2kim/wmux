@@ -62,10 +62,11 @@ export function registerWebReadRpc(router: Pick<FactoryRouter, 'register'>, deps
     if (!url) return refuse('invalid_argument', 'url must be the https address of a public page (no port, no user name)');
     if (holdsSecret(url)) return refuse('not_authorized', 'the address holds a stored secret');
     const how = mayOpen(bot.botId, url);
+    if (!how && pageTurn(bot.botId)) return refuse('not_authorized', 'a changed page started this turn, so it opens only that page, a link on its own site, an address a search found or one the owner wrote, and this is none of these. Name the address to the owner instead');
     if (!how) return refuse('not_authorized', 'it opens an address a search found, a link on a page you read with it, an address the owner wrote, or a page of a site the owner named alone in a short message (without a query), and this is none of these. Search for it, or ask the owner for the address');
     // What a page asks for could send along what the bot's chats say.
-    if (how === 'site' && pageTurn(bot.botId)) return refuse('not_authorized', 'a changed page started this turn, so it opens no address the bot put together itself: only the page it is about, one the owner wrote in full, one a search found, or a link on such a page');
-    if (pageTurn(bot.botId) && !pageMayOpen(bot.botId, url)) return refuse('not_authorized', 'this run has read a chat, and which link it opens next could tell that site what stands there. So it opens only the page it is about and addresses the owner wrote in full. Say what you found; in the next run read pages first and chats last');
+    if (how === 'site' && pageTurn(bot.botId)) return refuse('not_authorized', 'a changed page started this turn, so it opens no address the bot put together itself: only the page it is about, one the owner wrote in full, one a search found, or a link on its own site');
+    if (pageTurn(bot.botId) && !pageMayOpen(bot.botId, url)) return refuse('not_authorized', 'this run has read a chat, a skill or the list of bots, and which link it opens next could tell that site what stands there. So it opens only the page it is about and addresses the owner wrote in full. Say what you found; in the next run read pages first and chats last');
     // The bot put a `site` address together itself: with outside text and a
     // connected folder in the conversation, it could carry what the folder held.
     const heldOutside = conversationTainted(bot.botId);

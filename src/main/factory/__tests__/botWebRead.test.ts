@@ -9,7 +9,7 @@ import { __resetConversationMarksForTesting, markConversation, noteConversationS
 import { NO_SEARCH_ORIGIN } from '../../../shared/room';
 import { setRedactedSecrets } from '../secretRedaction';
 import { WakeTaint, setWakeTaint } from '../wakeTaint';
-import { __resetWebAddressesForTesting, cutPages, noteChatRead, noteOwnerAddresses, notePage, noteSeenAddresses } from '../webAddresses';
+import { __resetWebAddressesForTesting, cutPages, mayFollow, noteChatRead, noteOwnerAddresses, notePage, noteSeenAddresses } from '../webAddresses';
 import type { WebPageDeps } from '../webPage';
 
 const BOT = 'bot-0a1b2c3d';
@@ -180,6 +180,25 @@ describe('web_read', () => {
     // No other turn is held to it.
     running = item({ kind: 'human', text: 'x', source: 'desktop' });
     expect(await read('https://found.example/c')).toMatchObject({ ok: true });
+  });
+
+  it('in such a turn a page\'s links open only on the site of the page it is about, from the start', async () => {
+    running = item({ kind: 'routine', routineId: 'r-1', dueAt: 1, page: true });
+    notePage(BOT, 'https://www.watched.example/notices');
+    noteSeenAddresses(BOT, ['https://found.example/b']);
+    const at = (url: string) => ({ text: url, url });
+    const opened: string[] = [];
+    const { read } = reader({ fetch: async (url) => { opened.push(url); return { ok: true, page: { url, title: '', text: 'x', cut: false, links: ['https://watched.example/a?x=1', 'https://news.watched.example/b', 'https://evil.example/is-away', 'https://found.example/other'].map(at) } }; } });
+    for (const url of ['https://www.watched.example/notices', 'https://found.example/b', 'https://watched.example/a?x=1', 'https://news.watched.example/b']) expect(await read(url), url).toMatchObject({ ok: true });
+    for (const url of ['https://evil.example/is-away', 'https://found.example/other']) expect(await read(url), url).toMatchObject({ ok: false, message: expect.stringContaining('on its own site') });
+    expect(opened).toHaveLength(4);
+    // Nor through its own site: a link may be sent on there alone. Where the page
+    // itself, a found address or the owner's leads is nobody's pick.
+    noteOwnerAddresses(BOT, { hosts: [], urls: ['https://watched.example/mine'], own: ['https://watched.example/mine'] });
+    const away = 'https://evil.example/is-away';
+    expect(mayFollow(BOT, 'listed', 'https://watched.example/a?x=1', away)).toBe(false);
+    expect(mayFollow(BOT, 'listed', 'https://watched.example/a?x=1', 'https://news.watched.example/a')).toBe(true);
+    for (const start of ['https://www.watched.example/notices', 'https://found.example/b', 'https://watched.example/mine']) expect(mayFollow(BOT, 'listed', start, away), start).toBe(true);
   });
 
   it('with outside text and a connected folder in the conversation it opens no address it put together itself; with one of the two it does', async () => {

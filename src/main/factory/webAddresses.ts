@@ -19,7 +19,7 @@
 import type { RoomCard } from '../../shared/room';
 import type { WakeItem } from '../../shared/wake';
 import { conversationId } from './conversationMarks';
-import { webAddress } from './webPage';
+import { sameSite, webAddress } from './webPage';
 
 /** The owner's addresses as kept with a routine (BotRoutine.web). */
 export interface OwnerAddresses { hosts: string[]; urls: string[]; /** Of `urls`, those in the owner's own words (ownAddresses): of a page's routine. */ own?: string[] }
@@ -202,7 +202,7 @@ export function notePage(botId: string, url: string): void {
   b.watched = url;
   add(b.seen, [url], WEB_ADDRESS_LIMITS.SEEN);
 }
-/** Such a turn reads a chat now (PAGE_TURN_TOOLS `chat`). */
+/** Such a turn reads a chat, or the like, now (PAGE_TURN_TOOLS `chat`). */
 export function noteChatRead(botId: string): void {
   const b = book(botId);
   if (b) b.chat = true;
@@ -216,11 +216,14 @@ export function pageMayOpen(botId: string, url: string): boolean {
   return !!b && (!b.chat || url === b.watched || b.own.has(url));
 }
 
-/** A page main fetched for the bot, opened as `how`: its address and links. */
+/** A page main fetched for the bot, opened as `how`: its address and links. In
+ *  a changed page's run only links to that page's own site: which one the bot
+ *  takes would tell another site what its prompt says of the owner. */
 export function notePageAddresses(botId: string, how: 'listed' | 'site', page: { url: string; links: readonly { url: string }[] }): void {
-  const all = [page.url, ...page.links.map((l) => l.url)];
-  if (how === 'listed') { noteSeenAddresses(botId, all); return; }
   const b = book(botId);
+  const about = b?.watched;
+  const all = [page.url, ...page.links.map((l) => l.url).filter((l) => { const url = about === undefined ? null : webAddress(l); return about === undefined || (url !== null && sameSite(url, about)); })];
+  if (how === 'listed') { noteSeenAddresses(botId, all); return; }
   if (b) add(b.near, all.flatMap((r) => webAddress(r) ?? []).filter((u) => hostOf(u) === hostOf(page.url)), WEB_ADDRESS_LIMITS.SEEN);
 }
 
@@ -251,8 +254,12 @@ export function mayOpen(botId: string, url: string): 'listed' | 'site' | null {
 /** Whether a redirect from an address opened as `how` may be followed. A
  *  listed address was no wording of the bot's, so where its site sends a
  *  visitor holds nothing of the bot's either. A path the bot composed stays on
- *  its site, or goes to an address it could open itself. */
+ *  its site, or goes to an address it could open itself. In a changed page's
+ *  run a link of that page's site stays on it too: it was the bot's pick, and
+ *  could lead through that site to somebody else's. */
 export function mayFollow(botId: string, how: 'listed' | 'site', start: string, next: string): boolean {
+  const b = book(botId);
+  if (b?.watched !== undefined && start !== b.watched && !b.own.has(start) && sameSite(start, b.watched)) return sameSite(next, b.watched);
   return how === 'listed' || hostOf(start) === hostOf(next) || mayOpen(botId, next) !== null;
 }
 

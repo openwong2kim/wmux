@@ -476,9 +476,14 @@ export function noticeText(card: Pick<RoomCard, 'actor' | 'body' | 'notice'> & P
   if (notice.code === 'page.stuck' && (PAGE_STUCK as readonly string[]).includes(String(args.why))) {
     return { title: t('room.notice.page.stuck', vars), body: t(`room.notice.page.stuck.${args.why}`) };
   }
+  // The bot's line, then what changed; an older one has the line alone.
+  if (notice.code === 'page.nothing' && typeof args.more === 'number') {
+    const [line, , ...lines] = (card.body ?? '').split('\n\n');
+    return { title: t('room.notice.page.nothing', vars), body: [line, pageChangedLine(args.more, t), ...lines].join('\n\n') };
+  }
   if (notice.code === 'page.untold' && (PAGE_UNTOLD as readonly string[]).includes(String(args.why))) {
     const lines = (card.body ?? '').indexOf('\n\n');
-    return { title: t('room.notice.page.untold', vars), body: `${t(`room.notice.page.untold.${args.why}`)} ${Number(args.more) > 0 ? t('room.notice.page.untold.changedMore', { count: Number(args.more) }) : t('room.notice.page.untold.changed')}${lines < 0 ? '' : (card.body ?? '').slice(lines)}` };
+    return { title: t('room.notice.page.untold', vars), body: `${t(`room.notice.page.untold.${args.why}`)} ${pageChangedLine(Number(args.more), t)}${lines < 0 ? '' : (card.body ?? '').slice(lines)}` };
   }
   if (notice.code === 'page.first' && (PAGE_FIRSTS as readonly string[]).includes(String(args.what))) {
     const lines = (card.body ?? '').indexOf('\n\n');
@@ -537,6 +542,11 @@ const NOTICE_LINES: ReadonlyMap<string, readonly string[]> = new Map([
   ['wake.refused.routineTainted', []], ['wake.refused.roomDirtyPaused', []], ['wake.refused.notOwnerMessage', []],
   ['wake.refused.outsideDm', []], ['wake.refused.notAttended', []], ['wake.refused.roomUnreadable', []], ['wake.refused.roomDirty', []],
 ]);
+
+/** Above the lines that changed on a page. */
+function pageChangedLine(more: number, t: T): string {
+  return more > 0 ? t('room.notice.page.untold.changedMore', { count: more }) : t('room.notice.page.untold.changed');
+}
 
 /** Which line of NOTICE_LINES a notice takes: most are its own code. */
 function noticeLineKey(code: string, args: Readonly<Record<string, string | number>>): string {

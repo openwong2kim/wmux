@@ -50,7 +50,7 @@ import { inQuietHours } from './routines';
 import type { WakeSinkApi } from './triggerEngine';
 import type { WakeQueue } from './wakeQueue';
 import type { WakeItem } from '../../shared/wake';
-import { WEB_PAGE_LIMITS, fetchWebPage, webAddress } from './webPage';
+import { WEB_PAGE_LIMITS, fetchWebPage, sameSite, webAddress } from './webPage';
 
 const DAY_MS = 24 * 3_600_000;
 
@@ -416,16 +416,30 @@ function partDiffers({ before = [], now = [], beforeFull, nowFull }: PageChange)
   return [...went.filter((l) => !has.has(l)).map((l) => `\u2212 ${l}`), ...came.filter((l) => !had.has(l)).map((l) => `+ ${l}`)];
 }
 
+/** What came to a part and was gone again before it was told. */
+function passedOf({ fresh, before, now }: PageChange): string[] {
+  return now && before ? fresh.filter((l) => !now.some((n) => shown(n) === l)) : [];
+}
+
 /** A change as lines for the owner: what is new, of a part what differs, or the
  *  word that came or went. */
 function changed(c: PageChange, rule: PageRule): string[] {
   if (c.now) {
     const differs = partDiffers(c);
     // As before again: what came meanwhile.
-    return differs.length > 0 ? differs : c.fresh.length > 0 ? c.fresh : c.now;
+    return differs.length > 0 ? [...differs, ...passedOf(c).flatMap((l) => [`+ ${l}`, `\u2212 ${l}`])] : c.fresh.length > 0 ? c.fresh : c.now;
   }
   return c.fresh.length > 0 || rule.word === undefined ? c.fresh : [`${rule.gone ? '\u2212' : '+'} ${rule.word}`];
 }
+/** Those a card holds, and how many more there are. */
+function linesOfChange(c: PageChange, rule: PageRule): { some: string[]; more?: number } {
+  const all = changed(c, rule);
+  const some = fitting(all);
+  const more = (c.now ? 0 : c.more ?? 0) + all.length - some.length;
+  return { some, ...(more > 0 ? { more } : {}) };
+}
+/** A change for the quiet notice of a bot that found nothing in it for the owner. */
+export interface PageChangeShown { url: string; some: string[]; more?: number; /** The owner waits for this word alone. */ word?: string }
 
 interface PageState {
   rule: PageRule;
@@ -558,11 +572,6 @@ export interface PageWatchDeps {
 }
 
 const bare = (url: string): string => new URL(url).hostname.replace(/^www\./, '');
-/** The same site: the same name, or one below the other. */
-function sameSite(a: string, b: string): boolean {
-  const [x, y] = [bare(a), bare(b)];
-  return x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`);
-}
 const SIGN_IN = /(?:^|[/_.-])(?:log[-_]?in|sign[-_]?in|logon|sso|auth)(?:[-_]?(?:form|page))?(?:[/_.-]|$)/i;
 const silent = (why: PageTrouble): boolean => why === 'unreachable' || why === 'timeout';
 const signsIn = (url: string): boolean => SIGN_IN.test(new URL(url).pathname);
@@ -708,11 +717,19 @@ export class PageWatch {
       // On disk soon, so that a wmux closed right after the turn repeats none.
       this.changed();
     }
-    const { fresh, more, before, now } = s.change;
+    const { fresh, more, now } = s.change;
     const differs = now ? partDiffers(s.change) : [];
-    const passed = now && before ? fresh.filter((l) => !now.some((n) => shown(n) === l)) : [];
+    const passed = passedOf(s.change);
     const [told, stands] = [fitting(differs), fitting(now ?? [])];
     return { ok: true, url: s.rule.url, fresh: [...fresh], ...(more ? { more } : {}), ...(now ? { differs: told, ...(differs.length > told.length ? { differsMore: differs.length - told.length } : {}), now: stands, ...(now.length > stands.length ? { nowMore: now.length - stands.length } : {}), ...(passed.length > 0 ? { passed } : {}) } : {}), ...(s.rule.word !== undefined ? { word: s.rule.word } : {}), ...(s.rule.gone ? { gone: true as const } : {}), ...(s.rule.word !== undefined && s.base?.word === (s.rule.gone === true) ? { back: true as const } : {}) };
+  }
+
+  /** The change the wake `dueAt` was handed, in lines for the owner. Null: it is
+   *  not kept any more. */
+  shown(routineId: string, dueAt: number): PageChangeShown | null {
+    const s = this.states.get(routineId);
+    if (!s?.change || !(s.change.dueAt === dueAt || s.change.handed?.includes(dueAt))) return null;
+    return { url: s.rule.url, ...linesOfChange(s.change, s.rule), ...(s.rule.word !== undefined ? { word: s.rule.word } : {}) };
   }
 
   /** The turn of the wake `dueAt` did not run, whatever an earlier try of it was
@@ -1127,10 +1144,7 @@ export class PageWatch {
     const silent = change.given === true && wake?.state === 'done';
     if (!change.stopped && !silent) return;
     if (change.stopped || change.silent) {
-      const all = changed(change, s.rule);
-      const some = fitting(all);
-      const more = (change.now ? 0 : change.more ?? 0) + all.length - some.length;
-      this.toSay(r.id, s, { kind: 'untold', at: change.dueAt, why: change.stopped ? 'stopped' : 'silent', some, ...(more > 0 ? { more } : {}) });
+      this.toSay(r.id, s, { kind: 'untold', at: change.dueAt, why: change.stopped ? 'stopped' : 'silent', ...linesOfChange(change, s.rule) });
       this.drop(r.id, s);
     } else {
       change.silent = true;
@@ -1323,6 +1337,10 @@ export class PageWatch {
 let current: PageWatch | null = null;
 export function setPageWatch(watch: PageWatch | null): void {
   current = watch;
+}
+/** What changed for the run of a page (PageWatch.shown), or null. */
+export function pageChangeShown(routineId: string, dueAt: number): PageChangeShown | null {
+  return current?.shown(routineId, dueAt) ?? null;
 }
 /** A restored wake may start: the change it is for is read. */
 export function pageWatchReady(): boolean {
