@@ -271,6 +271,21 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     expect(again.get(d.handoffId)?.askedAt).toBe(1_234);
   });
 
+  it('main\'s question about a stopped task holds a worker\'s words: its card is outside, and so is its answer', async () => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    try {
+      startConversation(lead.id, { tainted: false, signedIn: false }, { fresh: true });
+      const id = await h.router.askAboutStop(binding(lead), { key: 'stop-1', taskId: 't-stop', title: 'The plum check failed twice', body: 'Its last lines:\nplum output nobody checked', options: ['Go on', 'Stop'], notice: { code: 'task.stopped' } as never, guest: false });
+      expect(id).toBeTruthy();
+      expect(await h.router.answer(id!, 'Go on')).toBeTruthy();
+      const found = h.rooms.search('ws1', ['plum'], { dmReader: lead.id }).hits;
+      expect(found.map((x) => [x.kind, x.outside === true, x.unverified === true])).toEqual([[expect.any(String), true, false], ['question', true, false]]);
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
   it('a question\'s card is stamped clean as the bot\'s conversation was when it asked', async () => {
     const lead = bot('ws1', 'lead');
     const h = await harness([lead]);
