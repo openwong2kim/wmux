@@ -482,6 +482,12 @@ export function conversationTainted(botId: string): boolean {
   return heldForWake.has(botId) || marks.get(botId)?.tainted !== false;
 }
 
+/** Whether wmux holds the bot's live conversation to be clean, by the same rule
+ *  as for what it saves and sends (RoomCard.clean says what that means). */
+export function conversationClean(botId: string): boolean {
+  return savesHeldBy(botId) === null;
+}
+
 /** Why the bot's conversation saves nothing for a later one (or for a worker)
  *  without the owner's yes, or null: it took in outside text, or it may hold
  *  something from a signed-in app, which a later one would not know of. Every

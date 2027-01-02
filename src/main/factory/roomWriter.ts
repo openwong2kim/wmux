@@ -29,7 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { atomicReadJSONSync, atomicWriteJSONSync, atomicWriteTextSync } from '../../daemon/util/atomicWrite';
-import { BOT_ID_RE, normalizeBotJob, type BotProfile } from '../../shared/bot';
+import { BOT_ID_RE, botTemplate, botWebSeen, normalizeBotJob, type BotProfile } from '../../shared/bot';
 import { isBotSecretName } from '../../shared/botSecret';
 import type { Fact, FactDraft, FactRef } from '../../shared/facts';
 import type { Handoff, Party } from '../../shared/handoff';
@@ -67,7 +67,7 @@ import { normalizeRepoKey } from './repoWatch';
 import { isGitlabRepoKey } from '../github/hostLane';
 import { formatLaneRefusal } from './laneRefusalText';
 import type { LedgerEntry } from '../../shared/ledger';
-import { fitOrigins, cardMarksOf } from './conversationMarks';
+import { fitOrigins, cardMarkNews, cardMarksOf, conversationClean, conversationId, signedInStaysOut } from './conversationMarks';
 import { redactStoredSecrets, redactStoredSecretsDeep } from './secretRedaction';
 import type { BotDirectoryApi, FactLogApi, WakeSinkApi } from './triggerEngine';
 import type { BotGroup } from '../../shared/botGroup';
@@ -645,6 +645,8 @@ export function parseCardLine(raw: unknown, workspaceId: string): RoomCard | nul
     ...(typeof c.changedSeq === 'number' && Number.isSafeInteger(c.changedSeq) && c.changedSeq > c.seq ? { changedSeq: c.changedSeq } : {}),
     ...(c.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
     ...(marks ? { marks } : {}),
+    ...(typeof c.clean === 'boolean' ? { clean: c.clean } : {}),
+    ...(c.drafted === true && actor.kind === 'human' ? { drafted: true as const } : {}),
     ...(work ? { work } : {}),
     ...(routineRun ? { routineRun } : {}),
   };
@@ -725,6 +727,13 @@ export interface RoomCardInput {
   /** RoomCard.marks of the bot's words this card repeats, or null when they
    *  had none. Absent on a bot's card: its live conversation's. */
   marks?: CardMarks | null;
+  /** RoomCard.clean: the caller decided it. Only for a bot's own words, and the
+   *  owner's answer to a card or a question. Absent: false; null: an answer to
+   *  a card from before the stamp, which is as old as that (handleRoomResolve
+   *  alone). */
+  clean?: boolean | null;
+  /** RoomCard.drafted. */
+  drafted?: boolean;
   /** RoomCard.routineRun as it was when the post began, or null when there
    *  was none. Absent on a bot's card: its running turn's. */
   routineRun?: CardRoutineRun | null;
@@ -764,6 +773,8 @@ interface RoomState {
   /** Cards of up to then may be missing: dropped past the cap, or a line
    *  that could not be read. Kept in the seq mark's line. */
   lostUpTo: number;
+  /** The same for lines that could not be read alone. */
+  tornUpTo: number;
 }
 
 export interface RoomWriterOptions {
@@ -796,6 +807,33 @@ const WORK_THREAD_RE = /^(?:task|handoff|plan|report):/;
 
 export function isWorkThread(threadId: ThreadId): boolean {
   return WORK_THREAD_RE.test(threadId);
+}
+
+/** The conversation a bot writes in now when its words count as clean
+ *  (RoomCard.clean), else null. A Researcher's never do, as with what it hands on
+ *  (wakeTaint.ts), nor those of a bot nobody knows, or of one whose engine goes
+ *  to the web without wmux seeing it. */
+export function writesCleanIn(bot: BotProfile | null | undefined): string | null {
+  return bot && botTemplate(bot) !== 'researcher' && botWebSeen(bot) && conversationClean(bot.id) ? conversationId(bot.id) : null;
+}
+
+/** Whether wmux holds a card to have no outside text: the owner's own message, a
+ *  card stamped so (RoomCard.clean), or a line of wmux's with nobody's words in
+ *  it. A card that carries a mark is never one, whatever its stamp says. */
+export function knownClean(c: Pick<RoomCard, 'kind' | 'actor' | 'notice' | 'body' | 'clean' | 'drafted' | 'origin' | 'marks'>): boolean {
+  if (isGuestSourcedCard(c) || c.drafted || c.marks?.tainted || c.marks?.signedIn || c.marks?.maybeSignedIn) return false;
+  if (c.clean) return true;
+  if (c.actor.kind === 'system') return WORDLESS_NOTICES.has(c.notice?.code ?? '') && !(ENGINE_NOTICES.has(c.notice?.code ?? '') && c.body);
+  return c.actor.kind === 'human' && c.kind === 'human' && !c.marks;
+}
+
+/** Whether a card is from before wmux stamped them, and nothing on it says more:
+ *  a bot's words, or the owner's answer to them, which main writes down where it
+ *  was to a question. Every one written since has a stamp, true or false. */
+export function fromBeforeStamp(c: Pick<RoomCard, 'kind' | 'actor' | 'notice' | 'clean' | 'drafted' | 'origin' | 'marks'>): boolean {
+  if (c.clean !== undefined || isGuestSourcedCard(c) || c.drafted || c.marks?.tainted || c.marks?.signedIn || c.marks?.maybeSignedIn) return false;
+  if (c.actor.kind === 'system') return c.notice?.code === 'handoff.sent' && c.notice.args?.hop === 'answer';
+  return c.actor.kind === 'bot' || (c.actor.kind === 'human' && c.kind !== 'human');
 }
 
 function cardId(): string {
@@ -833,6 +871,8 @@ function cardInvolves(c: Pick<RoomCard, 'actor' | 'refs' | 'kind'>, botId: strin
 
 /** Main's notices that hold nobody's words: a bot's name, a number, a time. */
 const WORDLESS_NOTICES: ReadonlySet<string> = new Set(['bot.signedOut', 'bot.usageLimit', 'budget.exhausted', 'budget.held', 'workers.full', 'workers.off']);
+/** Those whose body is the engine's own error text. */
+const ENGINE_NOTICES: ReadonlySet<string> = new Set(['bot.signedOut', 'bot.usageLimit']);
 
 /** The work a card is of, by its thread: that thread's, or the handoff a card
  *  of main's tells of in General. Null: none. */
@@ -923,6 +963,7 @@ export class RoomWriter {
     }
     let highWater = 0;
     let lostUpTo = 0;
+    let tornUpTo = 0;
     let torn = false;
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
@@ -939,6 +980,8 @@ export class RoomWriter {
         highWater = Math.max(highWater, mark);
         const lost = (raw as { lostUpTo?: unknown }).lostUpTo;
         if (typeof lost === 'number' && Number.isFinite(lost)) lostUpTo = Math.max(lostUpTo, lost);
+        const gone = (raw as { tornUpTo?: unknown }).tornUpTo;
+        if (typeof gone === 'number' && Number.isFinite(gone)) tornUpTo = Math.max(tornUpTo, gone);
         continue;
       }
       const card = parseCardLine(raw, workspaceId);
@@ -946,7 +989,7 @@ export class RoomWriter {
       else torn = true;
     }
     // Of when is not known: the next line may be an old card's newer version.
-    if (torn) lostUpTo = this.now();
+    if (torn) lostUpTo = tornUpTo = this.now();
     const cutoff = this.now() - ROOM_LIMITS.RETAIN_DAYS * DAY_MS;
     let cards = [...byId.values()].filter((c) => c.at >= cutoff || c.state === 'open');
     cards.sort((a, b) => a.seq - b.seq);
@@ -964,6 +1007,7 @@ export class RoomWriter {
       byClientId: new Map(cards.filter((c) => c.clientPostId).map((c) => [c.clientPostId as string, c.id])),
       readThrough: this.loadReadThrough(workspaceId),
       lostUpTo,
+      tornUpTo,
       ...(unreadable ? { unreadable: true as const } : {}),
     };
     // Once for a damaged line, too: read again, it would count as of then.
@@ -978,7 +1022,7 @@ export class RoomWriter {
       fs.mkdirSync(this.opts.dir, { recursive: true });
       // The seq high-water mark goes first, so a room emptied by retention
       // never hands out a seq a reader already passed.
-      const lines = [JSON.stringify({ version: 1, seqMark: state.nextSeq - 1, ...(state.lostUpTo > 0 ? { lostUpTo: state.lostUpTo } : {}) }), ...state.cards.map((c) => JSON.stringify(c))];
+      const lines = [JSON.stringify({ version: 1, seqMark: state.nextSeq - 1, ...(state.lostUpTo > 0 ? { lostUpTo: state.lostUpTo } : {}), ...(state.tornUpTo > 0 ? { tornUpTo: state.tornUpTo } : {}) }), ...state.cards.map((c) => JSON.stringify(c))];
       atomicWriteTextSync(this.file(workspaceId), `${lines.join('\n')}\n`);
       state.lines = lines.length;
     } catch (err) {
@@ -1078,6 +1122,8 @@ export class RoomWriter {
       ...(fromGuestTurn ? { origin: 'guest' as const } : {}),
       ...(input.groupTurn === true && actor.kind === 'bot' ? { groupTurn: true as const } : {}),
       ...(marks ? { marks } : {}),
+      ...(typeof input.clean === 'boolean' ? { clean: input.clean } : input.clean !== null && (actor.kind === 'bot' || (actor.kind === 'human' && input.kind !== 'human')) ? { clean: false } : {}),
+      ...(input.drafted === true && actor.kind === 'human' ? { drafted: true as const } : {}),
       ...(work ? { work } : {}),
       ...(routineRun ? { routineRun } : {}),
       ...(extra?.replyTo ? { replyTo: extra.replyTo } : {}),
@@ -1553,13 +1599,16 @@ export class RoomWriter {
    *  first, at most `limit` (≤ SEARCH_MAX), only those with seq < `before`
    *  when given. Matched on the redacted text, so a stored bot secret is
    *  never found by its value. Guest cards are left out unless `guests` is
-   *  set, as in `read`, and so are the cards `dmReader` does not read there. */
-  search(workspaceId: string, terms: readonly string[], opts: { before?: number; limit?: number; guests?: boolean; dmReader?: string; turnThread?: ThreadId | null; owner?: boolean } = {}): { hits: RoomSearchHit[]; nextBefore: number; hasMore: boolean } {
+   *  set, as in `read`, and so are the cards `dmReader` does not read there,
+   *  or is kept from (signedInStaysOut): neither a hit nor the paging tells of
+   *  those. */
+  search(workspaceId: string, terms: readonly string[], opts: { before?: number; limit?: number; guests?: boolean; dmReader?: string; turnThread?: ThreadId | null; owner?: boolean } = {}): { hits: RoomSearchHit[]; nextBefore: number; hasMore: boolean; incomplete?: { upTo?: number } } {
     const state = this.room(workspaceId);
     const before = typeof opts.before === 'number' && Number.isFinite(opts.before) ? opts.before : Infinity;
     if (!state || terms.length === 0) return { hits: [], nextBefore: 0, hasMore: false };
     const limit = Math.max(1, Math.min(ROOM_LIMITS.SEARCH_MAX, Math.floor(opts.limit ?? ROOM_LIMITS.SEARCH_DEFAULT)));
     const hidden = this.hiddenFrom(workspaceId, opts.dmReader, opts.turnThread);
+    const kept = opts.dmReader && signedInStaysOut(opts.dmReader) ? opts.dmReader : null;
     const hits: RoomSearchHit[] = [];
     let hasMore = false;
     for (let i = state.cards.length - 1; i >= 0; i -= 1) {
@@ -1568,6 +1617,7 @@ export class RoomWriter {
       if (isGuestSourcedCard(c) && opts.guests !== true) continue;
       if (hidden(c)) continue;
       if (ownerOnlyHidden(c, opts.owner)) continue;
+      if (kept && cardMarkNews(kept, c.marks) === 'signedIn') continue;
       const title = redactStoredSecrets(c.title);
       const text = c.body ? `${title}\n${redactStoredSecrets(c.body)}` : title;
       const snippet = matchSnippet(text, terms);
@@ -1576,9 +1626,11 @@ export class RoomWriter {
         hasMore = true;
         break;
       }
-      hits.push({ seq: c.seq, cardId: c.id, threadId: c.threadId, kind: c.kind, at: c.at, actor: c.actor, title, snippet, ...(c.marks ? { marks: c.marks } : {}) });
+      hits.push({ seq: c.seq, cardId: c.id, threadId: c.threadId, kind: c.kind, at: c.at, actor: c.actor, title, snippet, ...(c.marks ? { marks: c.marks } : {}), ...(!opts.dmReader || knownClean(c) ? {} : fromBeforeStamp(c) ? { unverified: true as const } : { outside: true as const }) });
     }
-    return { hits, nextBefore: hits[hits.length - 1]?.seq ?? 0, hasMore };
+    // Not for the cards a full room dropped: those are not kept.
+    const lost = state.unreadable ? { incomplete: {} } : state.tornUpTo > this.now() - ROOM_LIMITS.RETAIN_DAYS * DAY_MS ? { incomplete: { upTo: state.tornUpTo } } : {};
+    return { hits, nextBefore: hits[hits.length - 1]?.seq ?? 0, hasMore, ...lost };
   }
 
   summary(workspaceId: string, threadId: ThreadId): ThreadSummary {
@@ -2079,7 +2131,7 @@ function taskWordMarks(fact: Fact, taskOf: ((taskId: string) => Pick<LedgerEntry
   return read && botId ? { botId, conversation: `task:${taskId}`, connectedRead: read } : undefined;
 }
 
-export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi, handoffOf?: (handoffId: string) => Pick<Handoff, 'marks' | 'payload'> | null | undefined, taskOf?: (taskId: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined): RoomCard[] {
+export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirectoryApi, handoffOf?: (handoffId: string) => Pick<Handoff, 'marks' | 'payload' | 'kind' | 'clean'> | null | undefined, taskOf?: (taskId: string) => Pick<LedgerEntry, 'dispatch'> | null | undefined): RoomCard[] {
   // A handoff's title is its bot's words: the card keeps their marks, and the
   // words of a signed-in one, which its fact does not carry.
   const handoff = HANDOFF_CARD_FACTS.has(fact.kind) && fact.ref?.handoffId ? handoffOf?.(fact.ref.handoffId) : undefined;
@@ -2109,6 +2161,7 @@ export function writeFactCards(writer: RoomWriter, fact: Fact, bots?: BotDirecto
       ...(spec.notice ? { notice: spec.notice } : {}),
       ...(guest ? { origin: 'guest' as const } : {}),
       ...(marks ? { marks } : {}),
+      ...(spec.notice?.code === 'handoff.sent' && spec.notice.args?.hop === 'answer' ? { clean: handoff?.kind === 'answer' && handoff.clean === true } : {}),
       at: fact.at,
     });
     if (card) out.push(card);

@@ -516,6 +516,11 @@ describe('plan.propose', () => {
     expect(card.threadId).toMatch(/^plan:p-/);
     expect(card.body).toContain('1. **Fix the flaky test** — workspace `ws-b`, size S.');
     expect(card.body).toContain('Two items.');
+    // Its card says to main alone that its conversation was clean.
+    startConversation(MOA.id, { tainted: false, signedIn: false }, { fresh: true });
+    expect(await handlePlanPropose({ title: 'A clean plan', items: [ITEM] }, ctxOf(MOA), { ...d, postKey: () => 'another' })).toMatchObject({ ok: true, card: expect.not.objectContaining({ clean: true }) });
+    __resetConversationMarksForTesting();
+    expect(['Plan for Monday', 'A clean plan'].map((t) => d.rooms()!.find('ws-hq', (c) => c.title === t)?.clean)).toEqual([false, true]);
     // Same wake key: the same card, not a second one.
     expect(await handlePlanPropose({ title: 'Plan for Monday', items: [ITEM] }, ctxOf(MOA), d)).toMatchObject({ duplicate: true });
   });

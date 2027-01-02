@@ -346,6 +346,7 @@ export function postHumanMessage(writer: RoomWriter, ports: Partial<FactoryRoomP
     ...(input.clientPostId ? { clientPostId: input.clientPostId } : {}),
     ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     ...(routed ? { routed } : {}),
+    drafted: messageFromSuggestion([input.title, input.body, input.wakeText].filter(Boolean).join('\n'), botIds),
   });
   if (!r.ok) return r;
   const card = r.card;
