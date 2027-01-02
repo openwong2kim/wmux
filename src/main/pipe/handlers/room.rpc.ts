@@ -31,7 +31,7 @@
 // Any other caller — no bot binding and not the operator — is refused.
 
 import fs from 'node:fs';
-import { hasHiddenText } from '../../../shared/botTextScan';
+import { hasHiddenText, withoutHiddenText } from '../../../shared/botTextScan';
 import { getAppAsks } from '../../factory/appAsks';
 import { tellAdded, tellNothing } from '../../factory/pageCards';
 import { pageChangeShown } from '../../factory/pageWatch';
@@ -521,7 +521,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     const asked = cardMarksOf(bot.botId);
     const routineRun = routineRunNow(bot.botId) ?? null;
     if (p.nothing === true) {
-      if (p.body || (Array.isArray(filePaths) && filePaths.length > 0) || (mentions?.length ?? 0) > 0) return refusal('invalid', 'with nothing: true you give one line in title, and no body, files or mentions');
+      if (!withoutHiddenText(p.title).trim() || p.body || (Array.isArray(filePaths) && filePaths.length > 0) || (mentions?.length ?? 0) > 0) return refusal('invalid', 'with nothing: true you give one line in title, and no body, files or mentions');
       if (by !== 'a changed page' || routineRun?.dueAt === undefined) return refusal('not_now', 'nothing: true is only for a run that a changed page started; post what you have to say without it');
       const said = writer.find(bot.workspaceId, (c) => isNothingNotice(c) && c.routineRun?.wakeId === routineRun.wakeId, { guests: true });
       if (said) return { ok: true, card: cardForBot(said), duplicate: true };

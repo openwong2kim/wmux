@@ -410,7 +410,7 @@ describe('a routine that a changed page starts', () => {
     await r.live(3 * HOUR, 30 * MIN);
     expect(isCoordinatorBot(r.bots.get(botId))).toBe(true);
     expect(r.prompts).toHaveLength(1);
-    expect(r.prompts[0]).not.toMatch(/Zelda|takeover/);
+    expect(r.prompts[0]).not.toMatch(/Zelda|takeover|has a repository|handoff_send to a bot/);
     expect(r.prompts[0]).not.toContain('nothing: true');
     expect(r.prompts[0]).toContain('always post that report');
   });

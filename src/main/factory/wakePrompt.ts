@@ -521,7 +521,8 @@ export function buildWakePrompt(input: WakePromptInput): string {
   const skills = input.skills ?? [];
   if (skills.length > 0) {
     lines.push(
-      'Your skills (approved by the owner; read one with skill_read before work it covers — Claude Code workers you start in a worktree get copies too, research workers do not):',
+      input.routinePage ? 'Your skills (approved by the owner). In this turn read one with skill_read only after the page\'s links you need, as web_read opens none after it:'
+        : 'Your skills (approved by the owner; read one with skill_read before work it covers — Claude Code workers you start in a worktree get copies too, research workers do not):',
       fenceData(skillIndexText(skills), 'skills'),
     );
     const own = skills.filter((s) => s.notForWorkers).map((s) => s.name);
@@ -833,7 +834,8 @@ export function buildWakePrompt(input: WakePromptInput): string {
   // A coordinator with no repository of its own: who in the workspace has
   // one (every bot of it, the group's or not), so repository work goes to
   // a bot that can do it instead of being refused.
-  if (isCoordinatorBot(profile) && !botRepo(profile)) {
+  // Not in a changed page's run, which hands nothing over.
+  if (isCoordinatorBot(profile) && !botRepo(profile) && !input.routinePage) {
     const holders = (input.roster ?? []).filter((b) => b.repo);
     if (holders.length > 0) {
       // pr_read and the other reads resolve to one bot's repository

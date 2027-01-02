@@ -26,7 +26,7 @@
 // (botsWork.ts).
 //
 // Pure; times are local.
-import { isNothingNotice, isOwnerOnlyCard, isQuietNotice, type RoomCard, type ThreadId } from '../../../shared/room';
+import { isAddedNotice, isNothingNotice, isOwnerOnlyCard, isQuietNotice, type RoomCard, type ThreadId } from '../../../shared/room';
 import { isAppReply } from '../../../shared/connectApp';
 import type { RoomEntry } from './botsModel';
 import type { TaskReport } from './botsReport';
@@ -162,7 +162,8 @@ export function buildTimeline(entries: readonly RoomEntry[], opts: {
     // or a folder change, which holds the owner's answers.
     if (card.actor.kind === 'system' && card.kind !== 'guest' && !isOwnerOnlyCard(card)) {
       const thread = opts.threads?.get(card.id);
-      if (prev?.kind === 'system' && prev.cards[0].threadId === card.threadId && prev.cards[0].workspaceId === card.workspaceId) {
+      // What the bot added may be the news: it stands alone, never behind another.
+      if (prev?.kind === 'system' && !isAddedNotice(card) && !isAddedNotice(prev.cards[0]) && prev.cards[0].threadId === card.threadId && prev.cards[0].workspaceId === card.workspaceId) {
         prev.cards.push(...quiet.get(card.id) ?? [card]);
         prev.key = `system:${prev.cards[0].id}`;
         if (thread) prev.thread = thread;
@@ -187,15 +188,15 @@ export function buildTimeline(entries: readonly RoomEntry[], opts: {
 
 /** Changes of a page with nothing for the owner that follow each other in a
  *  thread, hours and days apart: the newest carries them all, the others none.
- *  What the bot added to one ends them, as its line is shown. Pure. */
+ *  Pure. */
 function foldNothing(cards: readonly RoomCard[]): Map<string, RoomCard[]> {
   const out = new Map<string, RoomCard[]>();
   let run: RoomCard[] = [];
   cards.forEach((c, i) => {
-    if (!isNothingNotice(c) && !(run.length > 0 && isQuietNotice(c))) return;
+    if (!isNothingNotice(c)) return;
     run.push(c);
     const next = cards[i + 1];
-    const goesOn = isNothingNotice(c) && next !== undefined && isQuietNotice(next) && next.threadId === c.threadId && next.workspaceId === c.workspaceId;
+    const goesOn = next !== undefined && isNothingNotice(next) && next.threadId === c.threadId && next.workspaceId === c.workspaceId;
     out.set(c.id, goesOn ? [] : run);
     if (!goesOn) run = [];
   });
@@ -239,7 +240,7 @@ export function fullTime(at: number, locale: string = getLocale()): string {
 }
 
 const ON_OWNER: ReadonlySet<string> = new Set(['task.inputRequired', 'worker.waiting', 'page.unreadable', 'page.stuck', 'page.untold']);
-const EVENT_WEIGHT = (c: RoomCard): number => (c.kind === 'refusal' ? 3 : ON_OWNER.has(c.notice?.code ?? '') ? 2 : c.kind === 'budget' ? 1 : isNothingNotice(c) ? -2 : isQuietNotice(c) ? -1 : 0);
+const EVENT_WEIGHT = (c: RoomCard): number => (c.kind === 'refusal' ? 3 : ON_OWNER.has(c.notice?.code ?? '') ? 2 : c.kind === 'budget' ? 1 : isQuietNotice(c) ? -1 : 0);
 
 /** Of a folded run of wmux's events, the one its line says whole: a refusal,
  *  what waits on the owner, a spent limit, else the newest. Pure. */

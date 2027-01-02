@@ -410,8 +410,12 @@ export function nothingWords(card: Pick<RoomCard, 'body'>): string {
   return (card.body ?? '').split('\n\n', 1)[0];
 }
 /** Either of them. Pure. */
+/** Words the bot added to a run of a page: quiet, and always a line of its own. */
+export function isAddedNotice(card: Pick<RoomCard, 'actor' | 'notice'>): boolean {
+  return card.actor.kind === 'system' && card.notice?.code === PAGE_ADDED;
+}
 export function isQuietNotice(card: Pick<RoomCard, 'actor' | 'notice'>): boolean {
-  return isNothingNotice(card) || (card.actor.kind === 'system' && card.notice?.code === PAGE_ADDED);
+  return isNothingNotice(card) || isAddedNotice(card);
 }
 
 /** A card as a bot's tool returns it: without main's marks. Pure. */

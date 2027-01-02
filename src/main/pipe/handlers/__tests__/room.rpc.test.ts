@@ -1124,6 +1124,7 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
     setRoutineRunProbe(() => ({ routineId: 'r-1', wakeId: 'w-page', title: 'Notices', dueAt: 7 }));
     try {
       expect(await handleRoomPost({ ...nothing, body: 'more' }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'invalid' });
+      expect(await handleRoomPost({ ...nothing, title: '\u200b' }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'invalid' });
       expect(await handleRoomPost({ ...nothing, nothing: 'yes' as never }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'invalid' });
       expect(await handleRoomPost(nothing, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('one report') });
       change = { url: 'https://example.com/', some: ['x'], word: 'Sold out' };

@@ -419,6 +419,21 @@ describe('PageWatch', () => {
     expect(r.w.view(ID)?.busy).toBeUndefined();
   });
 
+  it('what came to a part and was gone before its turn is among the lines for the owner', async () => {
+    const r = rig({ ...whole, part: 'Prices' });
+    r.state.page = page('Prices\nLamp');
+    await r.w.look();
+    r.state.fires = false;
+    await r.turn('Prices\nLamp\nCloses on Friday');
+    await r.turn('Prices\nTable');
+    r.state.fires = true;
+    await r.after(PAGE_WATCH.AGAIN_MS);
+    await r.after(PAGE_WATCH.AGAIN_MS);
+    const { dueAt } = r.wakes[0].reason as { dueAt: number };
+    expect(r.w.shown(ID, dueAt)).toEqual({ url: whole.url, some: ['\u2212 Lamp', '+ Table', '+ Closes on Friday', '\u2212 Closes on Friday'] });
+    expect(r.w.shown(ID, dueAt + 1)).toBeNull();
+  });
+
   it('new at most looks and quiet at some: no more than 6 wakes a day, also after a quit; the rest is told with the next one', async () => {
     const r = rig();
     await r.w.look();

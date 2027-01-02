@@ -129,10 +129,10 @@ describe('what a bot found nothing in', () => {
     const added = (at: number) => card({ at, kind: 'status', threadId: 'dm:b1', actor: { kind: 'system' }, notice: { code: 'page.added', args: { routine: 'Notices', line: 'Done.' } }, refs: { routineId: 'r-Notices', botId: 'b1' } });
     const [a, a2, b, b2] = [nothing(T0), added(T0 + 1), nothing(T0 + 3 * SEPARATOR_GAP_MS), added(T0 + 3 * SEPARATOR_GAP_MS + 1)];
     const groups = (cards: RoomCard[]) => buildTimeline(entries(cards), { waits: never }).flatMap((i) => (i.kind === 'system' ? [i.cards] : []));
-    expect(groups([a, a2, b, b2])).toEqual([[a, a2], [b, b2]]);
-    expect([nothingLine([a, a2], t), mainEvent([a, a2])]).toEqual([null, a2]);
-    // Also when the two stand in one run with a later one.
-    expect([nothingLine([a, a2, b], t), mainEvent([a, a2, b])]).toEqual([null, a2]);
+    expect(groups([a, a2, b, b2])).toEqual([[a], [a2], [b], [b2]]);
+    // Also minutes apart, and beside another notice.
+    const [near, after, busy] = [nothing(T0 + 2), added(T0 + 3), notice(T0 + 4)];
+    expect(groups([a, a2, near, after, busy])).toEqual([[a], [a2], [near], [after], [busy]]);
     expect(nothingLine([a], t)).toBe('botsPage.notice.page.nothing(Notices)');
     const report = card({ at: T0 - 5, threadId: 'dm:b1', kind: 'report' });
     expect(groups([report, a2, b])).toEqual([[a2], [b]]);
