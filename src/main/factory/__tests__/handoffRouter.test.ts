@@ -23,7 +23,8 @@ import {
 } from '../handoffRouter';
 import { conversationHoldsBoth, expectWakeTaint } from '../wakeTaint';
 import { runFactoryMigrations } from '../migrate';
-import { knownClean, RoomWriter, writeFactCards, type FactoryRoomPorts } from '../roomWriter';
+import { knownClean, RoomWriter, writeFactCards, type FactoryRoomPorts, type RoomSearchPage } from '../roomWriter';
+import { searchWords } from '../roomSearchWords';
 import { TriggerEngine, botSeesFact } from '../triggerEngine';
 import { botReadsEveryRoom, handleRoomPost, readsGroupChat, workRecord } from '../../pipe/handlers/room.rpc';
 import type { RpcContext } from '../../../shared/rpc';
@@ -279,7 +280,7 @@ describe('handoff.send — addressee, attribution, delivery', () => {
       const id = await h.router.askAboutStop(binding(lead), { key: 'stop-1', taskId: 't-stop', title: 'The plum check failed twice', body: 'Its last lines:\nplum output nobody checked', options: ['Go on', 'Stop'], notice: { code: 'task.stopped' } as never, guest: false });
       expect(id).toBeTruthy();
       expect(await h.router.answer(id!, 'Go on')).toBeTruthy();
-      const found = h.rooms.search('ws1', ['plum'], { dmReader: lead.id }).hits;
+      const found = (h.rooms.searchFor(lead.id, 'ws1', searchWords('plum')).next().value as RoomSearchPage).hits;
       expect(found.map((x) => [x.kind, x.outside === true, x.unverified === true])).toEqual([[expect.any(String), true, false], ['question', true, false]]);
     } finally {
       __resetConversationMarksForTesting();

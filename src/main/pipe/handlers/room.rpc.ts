@@ -42,7 +42,8 @@ import { decideConnectedRead, within, type ConnectedDecision } from '../../facto
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
-import { noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut, conversationMarks, maybeSignedInNoted } from '../../factory/conversationMarks';
+import { onlyAsks, searchWords } from '../../factory/roomSearchWords';
+import { noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut, conversationMarks, maybeSignedInNoted, conversationId } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -115,6 +116,7 @@ import {
   knownClean,
   writesCleanIn,
   type HiddenThread,
+  type RoomSearchPage,
   wakeOrdinals,
   emitHumanCorrection,
   type FactoryRoomPorts,
@@ -956,11 +958,15 @@ function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, all: T[]):
   return cards;
 }
 
-/** What a bot reads beside hits without their words, or nothing. */
-function searchNote(left: boolean, signedIn: boolean): { note?: string } {
+/** What a bot reads beside hits without their words, and beside a page that is
+ *  not all it asked for; or nothing. */
+function searchNote(left: boolean, signedIn: boolean, reached?: number | null, asksOnly = false, further = 0): { note?: string } {
   const lines = [
+    ...(asksOnly ? ['These words only ask: search for words that the message itself would hold, a name or a thing.'] : []),
     ...(left ? ['Hits marked outside come without their words: search again with outside: true to get them; this conversation then counts as holding outside text.'] : []),
     ...(signedIn ? ['One of the hits may hold something from a signed-in app, so this conversation now counts as one that does.'] : []),
+    ...(further > 0 ? [`${further === 1 ? 'The last hit is an older one that holds your words exactly as typed: it comes again in its own place' : `The last ${further} hits are older ones that hold your words exactly as typed: they come again in their own place`} on a later page.`] : []),
+    ...(reached !== undefined ? [`${reached === null ? 'The time a search has is over' : `Searched back to ${new Date(reached).toISOString().slice(0, 10)} in the time a search has`}: pass nextBefore back as before for older cards.`] : []),
   ];
   return lines.length > 0 ? { note: lines.join(' ') } : {};
 }
@@ -986,20 +992,44 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
   if (terms.length > ROOM_LIMITS.SEARCH_TERMS_MAX) {
     return refusal('invalid', `query has more than ${ROOM_LIMITS.SEARCH_TERMS_MAX} distinct words`);
   }
-  const page = writer.search(ws, terms, {
-    ...(typeof p.before === 'number' ? { before: p.before } : {}),
-    ...(typeof p.limit === 'number' ? { limit: p.limit } : {}),
-    // An external guest's cards: the owner's views only (see handleRoomRead).
-    guests: caller.kind === 'operator',
-    owner: caller.kind === 'operator',
-    ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId, turnThread: runningWakeThread(deps.ports(), caller.bot.botId) } : {}),
-  });
-  if (caller.kind !== 'bot') return { ok: true, workspaceId: ws, ...page } satisfies RoomSearchResult;
+  const from = { ...(typeof p.before === 'number' ? { before: p.before } : {}), ...(typeof p.limit === 'number' ? { limit: p.limit } : {}) };
+  // An external guest's cards: the owner's views only (see handleRoomRead).
+  if (caller.kind !== 'bot') return { ok: true, workspaceId: ws, ...writer.search(ws, terms, { ...from, guests: true, owner: true }) } satisfies RoomSearchResult;
   const { botId } = caller.bot;
+  const conversation = conversationId(botId);
+  const search = (): RoomSearchResult | FactoryRefusal | Promise<RoomSearchResult | FactoryRefusal> => {
+    const scan = writer.searchFor(botId, ws, searchWords(p.query as string), { ...from, turnThread: () => runningWakeThread(deps.ports(), botId) });
+    const first = scan.next();
+    if (first.done) return searchAnswer(botId, conversation, ws, first.value, p.outside === true, onlyAsks(p.query as string));
+    const paused = (async (): Promise<RoomSearchPage> => {
+      for (;;) {
+        await new Promise<void>((done) => { setImmediate(done); });
+        const next = scan.next();
+        if (next.done) return next.value;
+      }
+    })().finally(() => searching.delete(botId));
+    searching.set(botId, paused.then(() => undefined, () => undefined));
+    return paused.then((page) => (conversationId(botId) === conversation ? searchAnswer(botId, conversation, ws, page, p.outside === true, onlyAsks(p.query as string)) : SEARCH_ENDED));
+  };
+  // One at a time for each bot.
+  if (!searching.has(botId)) return search();
+  return (async () => {
+    while (searching.has(botId)) await searching.get(botId);
+    return conversationId(botId) === conversation ? search() : SEARCH_ENDED;
+  })();
+}
+
+/** The search of each bot that let others run and is not done yet. */
+const searching = new Map<string, Promise<void>>();
+/** The answer is for the conversation that asked. */
+const SEARCH_ENDED = refusal('not_now', 'the conversation that asked for this search has ended');
+
+/** A page of hits as the bot gets it, its conversation marked first. */
+function searchAnswer(botId: string, conversation: string | null, ws: string, page: RoomSearchPage, outside: boolean, asksOnly: boolean): RoomSearchResult | Promise<RoomSearchResult | FactoryRefusal> {
   // A bot gets the words wmux holds to be clean (knownClean) and those from
   // before it kept track; others when it asks for them, or when its
   // conversation holds outside text already.
-  const has = p.outside === true || conversationMarks(botId)?.tainted === true;
+  const has = outside || conversationMarks(botId)?.tainted === true;
   const told = page.hits.filter((h) => has || !h.outside);
   const left = page.hits.filter((h) => !told.includes(h));
   const brought = told.some((h) => h.outside);
@@ -1011,14 +1041,17 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
   // connected folders are noted.
   for (const h of left) noteWordsShown(botId, h.marks);
   markReader(botId, left.filter((h) => h.marks?.signedIn || h.marks?.maybeSignedIn));
+  const { reached, further, ...rest } = page;
   const result: RoomSearchResult = {
     ok: true,
     workspaceId: ws,
-    ...page,
+    ...rest,
     hits: page.hits.map(({ marks: _marks, title, snippet, ...h }) => ({ ...h, ...(told.some((x) => x.cardId === h.cardId) ? { title, snippet } : {}) })),
-    ...searchNote(left.length > 0, !before && apps()),
+    ...searchNote(left.length > 0, !before && apps(), reached, asksOnly && page.hits.length === 0, further),
   };
-  return brought ? onceMarked(botId, result, 'some of these hits hold text from outside') : onceNoted(botId, result);
+  const given = brought ? onceMarked(botId, result, 'some of these hits hold text from outside') : onceNoted(botId, result);
+  // Another conversation may have begun while the disk was waited for.
+  return given instanceof Promise ? given.then((r) => (conversationId(botId) === conversation ? r : SEARCH_ENDED)) : given;
 }
 
 export function handleRoomThreads(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
