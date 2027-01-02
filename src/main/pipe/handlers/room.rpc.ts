@@ -674,9 +674,9 @@ export async function postTurnText(
     // "Done": under a card of the run they are a quiet line, unless that says
     // them already. With none they are the report.
     const plain = (t: string): string => t.replace(/\s+/g, ' ');
-    const of = (also: (c: RoomCard) => boolean) => writer.find(profile.workspaceId, (c) => c.threadId === threadId && c.routineRun?.wakeId === item.id && (isNothingNotice(c) || byBot(c)) && also(c), { guests: true });
-    if (of((c) => plain(`${c.title}\n${c.body ?? ''}`).includes(plain(trimmed)))) return null;
-    if (of(() => true)) return tellAdded(writer, { workspaceId: profile.workspaceId, botId: profile.id }, routineRunNow(profile.id), trimmed, { marks: cardMarksOf(profile.id) ?? null, origin: isGuestSourcedTurn(profile.id) ? 'guest' : 'clean' });
+    const ofRun = (c: RoomCard): boolean => c.threadId === threadId && c.routineRun?.wakeId === item.id && (isNothingNotice(c) || byBot(c));
+    if (writer.find(profile.workspaceId, (c) => ofRun(c) && plain(`${c.title}\n${c.body ?? ''}`).includes(plain(trimmed)), { guests: true })) return null;
+    if (writer.find(profile.workspaceId, ofRun, { guests: true })) return tellAdded(writer, { workspaceId: profile.workspaceId, botId: profile.id }, routineRunNow(profile.id), trimmed, { marks: cardMarksOf(profile.id) ?? null, origin: isGuestSourcedTurn(profile.id) ? 'guest' : 'clean' });
   } else if (writer.find(profile.workspaceId, (c) => c.threadId === threadId && byBot(c) && !isReadBack(c) && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true), { guests: true })) return null;
   const nl = trimmed.indexOf('\n');
   const first = nl < 0 ? trimmed : trimmed.slice(0, nl);
