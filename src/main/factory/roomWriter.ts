@@ -1357,15 +1357,19 @@ export class RoomWriter {
     return filled;
   }
 
-  /** What a card of this work kept of it. */
+  /** What a card of this work kept of it: an unsure origin only where no card
+   *  has another. */
   private keptWork(threadId: ThreadId): WorkRecord | undefined {
+    let unsure: WorkRecord | undefined;
     for (const state of this.rooms.values()) {
       for (let i = state.cards.length - 1; i >= 0; i -= 1) {
         const c = state.cards[i];
-        if (c.work && !c.work.unsure && workIdOf(c) === threadId) return c.work;
+        if (!c.work || workIdOf(c) !== threadId) continue;
+        if (!c.work.unsure) return c.work;
+        unsure ??= c.work;
       }
     }
-    return undefined;
+    return unsure;
   }
 
   /** Whether there is such work: a card of it in this room, or a record. */
