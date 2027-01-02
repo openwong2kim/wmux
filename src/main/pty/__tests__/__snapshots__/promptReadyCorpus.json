@@ -4478,6 +4478,38 @@
    "reads": 2
   }
  },
+ "claude-dialogs/2.1.339/claude-agent-short-down-44x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
  "claude-dialogs/2.1.339/claude-ask-multi-other-44x50.json": {
   "lines": {
    "aider": [],
@@ -4678,6 +4710,358 @@
    "reads": 2
   }
  },
+ "claude-dialogs/2.1.358/claude-agent-danger-down-120x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-danger-down-44x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-danger-down-60x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-fetch-show-44x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-search-show-44x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-short-down-120x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-short-down-44x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-short-down-60x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-tall-show-120x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-tall-show-44x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-tall-show-60x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
  "claude-dialogs/2.1.358/claude-ask-header-all-44x40.json": {
   "lines": {
    "aider": [],
@@ -4731,6 +5115,32 @@
   }
  },
  "claude-dialogs/2.1.358/claude-ask-korean-digit-60x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-ask-lead-ask-digit-60x40.json": {
   "lines": {
    "aider": [],
    "codex": [],
@@ -5414,6 +5824,64 @@
      "message": "Approval requested"
     }
    ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-lead-bash-show-60x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [
+    {
+     "agent": "Claude Code",
+     "status": "awaiting_input",
+     "message": "Approval requested"
+    }
+   ],
+   "qwen": []
+  },
+  "deliver": {
+   "claudeEmpty": false,
+   "claudeUnseen": false,
+   "claudeVisible": false,
+   "claudeRows": null,
+   "codexVisible": false,
+   "codexEmpty": false,
+   "closingRules": []
+  },
+  "trustWatch": {
+   "outcome": {
+    "status": "clear"
+   },
+   "reads": 2
+  }
+ },
+ "claude-dialogs/2.1.358/claude-lead-plan-show-60x40.json": {
+  "lines": {
+   "aider": [],
+   "codex": [],
+   "gemini": [],
+   "opencode": [],
+   "copilot": [],
+   "claude": [],
    "qwen": []
   },
   "deliver": {

@@ -200,6 +200,22 @@ const RULE_ROW = /^[╭╰┌└]?[─━═╌╍┄┅]+[╮╯┐┘]?$/;
 const RULE_MIN_CHARS_WITHOUT_COLS = 40;
 /** The footer: `Esc to cancel · Tab to amend`, from 2.1.339 `tab to amend · esc to cancel`. */
 const FOOTER_ROW = /^(?:tab to amend · )?Esc to (?:cancel|exit|close|go back|dismiss)\b/i;
+/**
+ * While the lead has nothing to do and a background agent runs, that footer has
+ * a part in its middle (2.1.358; 2.1.339 with capitals): `tab to amend · ctrl+x
+ * ctrl+k twice to stop background agents · esc to cancel`. A narrow pane cuts
+ * what is before its last part: `tab to amend · ctrl+x ctr… · esc to cancel` at
+ * 44 columns, `tab to amen… · esc to cancel` at 30. Its first part is not drawn
+ * while the cursor is on a Yes that does more.
+ */
+const AGENTS_FOOTER_ROW = /^((?:tab to |ctrl\+x ).*) · esc to cancel$/;
+const AGENTS_FOOTER_FRONTS = ['tab to amend · ctrl+x ctrl+k twice to stop background agents', 'ctrl+x ctrl+k twice to stop background agents'];
+
+function isFooterRow(row: string): boolean {
+  if (FOOTER_ROW.test(row)) return true;
+  const front = AGENTS_FOOTER_ROW.exec(row.toLowerCase())?.[1];
+  return front !== undefined && AGENTS_FOOTER_FRONTS.some((whole) => front === whole || (front.endsWith('…') && whole.startsWith(front.slice(0, -1))));
+}
 /** The Fetch dialog's footer from 2.1.339. Other menus draw the same row, so it counts there only (isActive). */
 const CONFIRM_FOOTER_ROW = /^enter to confirm · esc to cancel$/i;
 /**
@@ -362,7 +378,7 @@ export function parseTerminalPrompt(
   if (f < lines.length && !lines[f]!.trim()) f++;
   const scrolled = f < lines.length && SCROLLED_ROW.test(lines[f]!.trim());
   if (scrolled) f++;
-  const footerBelow = f < lines.length && FOOTER_ROW.test(lines[f]!.trim());
+  const footerBelow = f < lines.length && isFooterRow(lines[f]!.trim());
   const blankAfterFooter = withoutSessionName(lines).slice(f + 1).every((line) => !line.trim());
   const activity: Activity = {
     withFooter: selectedCount === 1 && footerBelow && blankAfterFooter,
@@ -381,7 +397,7 @@ export function parseTerminalPrompt(
   // above is then the box's LOWER edge, not the dialog's top.
   const boxed = top >= 0 ? boxedCommand(lines, top - 1, questionStart, isTopRule, scrolled) : null;
   if (boxed) return parseBoxedPrompt(grid, boxed, questionStart, fullQuestion, fullOptions, activity, unseenFrom(opts, boxed.top));
-  const drawn = lines.slice(topRuleFound ? top : 0, questionStart).filter((line) => line.trim().length > 0);
+  const drawn = withTitleInOneRow(lines.slice(topRuleFound ? top : 0, questionStart).filter((line) => line.trim().length > 0));
   const autoDeny = trailingAutoDeny(grid, topRuleFound ? top : 0, questionStart, indentOf(lines[questionStart]!));
   const body = autoDeny ? drawn.slice(0, drawn.length - autoDeny.rows) : drawn;
   const bodyCut = body.some((line) => CUT_ROW.test(line)) || unseenFrom(opts, topRuleFound ? top - 1 : 0);
@@ -547,7 +563,7 @@ function boxedCommand(
     if (!isTopRule(line)) continue;
     if (DASHED_RULE.test(line.trim())) return null;
     if (allGutter) return { top: i, upper, lower };
-    const title = lines.slice(i + 1, upper).find((l) => l.trim().length > 0);
+    const title = withTitleInOneRow(lines.slice(i + 1, upper).filter((l) => l.trim().length > 0))[0];
     return gutter === 0 && title !== undefined && titleBoxesCommand(normalizePromptText(title))
       ? { top: i, upper, lower }
       : null;
@@ -557,7 +573,7 @@ function boxedCommand(
   // paragraph under the box makes the dialog taller): a "<Tool> command"
   // title still on screen above the box says it holds a command.
   // The dialog then starts at the screen's top, so that title is its first row.
-  const first = lines.slice(0, upper).find((l) => l.trim().length > 0);
+  const first = withTitleInOneRow(lines.slice(0, upper).filter((l) => l.trim().length > 0))[0];
   // In a `scrolled` dialog the title is off too: the box then has to hold the
   // call's whole command (dialogMatchesToolCall), which an Edit's diff never is.
   return gutter === 0 && (scrolled || (first !== undefined && toolFromDialogTitle(normalizePromptText(first)) !== undefined))
@@ -584,7 +600,7 @@ function parseBoxedPrompt(
   // With the top cut off, rows above the box may be anything the screen still
   // shows: only a "<Tool> command" row there reads as the title, and only the
   // rows after it as the description.
-  let head = box.upper < 0 ? [] : nonBlank(box.top + 1, box.upper);
+  let head = box.upper < 0 ? [] : withTitleInOneRow(nonBlank(box.top + 1, box.upper));
   let titleLikeRows: string[] = [];
   if (!topRuleFound) {
     const t = head.findIndex((line) => toolFromDialogTitle(normalizePromptText(line)) !== undefined);
@@ -1045,6 +1061,39 @@ export function titleFromSubagent(title: string | undefined): boolean {
   return !!title && SUBAGENT_SUFFIX.test(title);
 }
 
+/** Rows a subagent's title may take in two columns. */
+const TITLE_MAX_ROWS = 4;
+
+/**
+ * A pane too narrow for a subagent's title draws it in two columns, each
+ * wrapped on its own (2.1.358, 44 columns):
+ *
+ *    Bash        · from the general-purpose
+ *    command     agent
+ *
+ * Those rows as the one row they are in a wider pane, where together they are a
+ * title wmux knows; every other row as it is.
+ */
+function withTitleInOneRow(rows: string[]): string[] {
+  for (let i = 0; i < rows.length; i++) {
+    const at = rows[i]!.indexOf(' · from') + 1;
+    if (at < 1 || SUBAGENT_SUFFIX.test(normalizePromptText(rows[i]!))) continue;
+    const left: string[] = [];
+    const right: string[] = [];
+    for (let k = i; k < rows.length && k < i + TITLE_MAX_ROWS; k++) {
+      // The gap between the columns runs through every row of the title.
+      if (k > i && rows[k]!.length >= at && rows[k]![at - 1] !== ' ') break;
+      left.push(rows[k]!.slice(0, at));
+      right.push(rows[k]!.slice(at));
+      const title = normalizePromptText(`${left.join(' ')} ${right.join(' ')}`);
+      if (k > i && SUBAGENT_SUFFIX.test(title) && titleBoxesCommand(title)) {
+        return [...rows.slice(0, i), `${' '.repeat(indentOf(rows[i]!))}${title}`, ...rows.slice(k + 1)];
+      }
+    }
+  }
+  return rows;
+}
+
 /** "Bash command" → "Bash", "Fetch" → "WebFetch": the tool a permission dialog's title names. */
 export function toolFromDialogTitle(title: string | undefined): string | undefined {
   if (!title) return undefined;
@@ -1195,6 +1244,33 @@ function descriptionRowsSpell(rows: readonly string[], description: string): boo
     if (rowsMatchAt(rows.slice(k), description, false) === 0) return true;
   }
   return false;
+}
+
+/** Drawn as it is written: no control, format or ignorable characters, no marks, no spaces but the plain ones. */
+const drawnAsWritten = (text: string): boolean => !/[^\P{C}\n\t]|[\p{M}\p{Default_Ignorable_Code_Point}]|[^\P{Z} ]/u.test(text);
+
+/** What a whole dialog of these tools always shows of its call. */
+const SHOWN_INPUT: Readonly<Record<string, string>> = { Bash: 'command', PowerShell: 'command', WebFetch: 'url', WebSearch: 'query', Read: 'file_path' };
+
+/**
+ * May this dialog be the one for ANOTHER waiting call? True unless it is proven
+ * not to be: an Allow goes to whatever dialog is up, so the doubt counts here
+ * the other way round than in dialogMatchesToolCall. Proof is a title under the
+ * dialog's own top rule (a row further down may be anybody's text) that names
+ * another tool, or a whole dialog that does not show what the call would.
+ */
+export function mayBeDialogOf(parsed: ParsedTerminalPrompt, name: string, input: Record<string, unknown>): boolean {
+  if (!parsed.topRuleFound) return true;
+  if (toolOfDialog(parsed) !== name) return false;
+  const shown = input[SHOWN_INPUT[name] ?? ''];
+  if (typeof shown !== 'string' || !drawnAsWritten(shown)) return true;
+  let texts = [shown];
+  if (name === 'WebFetch') {
+    try { texts = [shown, new URL(shown.trim()).href]; } catch { return true; }
+  }
+  const withoutSpaces = (text: string): string => text.replace(/\s+/g, '');
+  const rows = withoutSpaces(parsed.commandRows.join(''));
+  return texts.some((text) => rows.includes(withoutSpaces(text)));
 }
 
 /**

@@ -2033,6 +2033,19 @@
    "gemini": []
   }
  },
+ "claude-dialogs/2.1.339/claude-agent-short-down-44x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
  "claude-dialogs/2.1.339/claude-ask-multi-other-44x50.json": {
   "gate": {
    "claudeRunning": false,
@@ -2124,6 +2137,149 @@
    "gemini": []
   }
  },
+ "claude-dialogs/2.1.358/claude-agent-danger-down-120x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-danger-down-44x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-danger-down-60x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-fetch-show-44x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-search-show-44x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-short-down-120x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-short-down-44x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-short-down-60x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-tall-show-120x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-tall-show-44x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-agent-tall-show-60x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
  "claude-dialogs/2.1.358/claude-ask-header-all-44x40.json": {
   "gate": {
    "claudeRunning": false,
@@ -2151,6 +2307,19 @@
   }
  },
  "claude-dialogs/2.1.358/claude-ask-korean-digit-60x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-ask-lead-ask-digit-60x40.json": {
   "gate": {
    "claudeRunning": false,
    "codexRunning": false,
@@ -2459,6 +2628,38 @@
   "lines": {
    "qwen": [],
    "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-lead-bash-show-60x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [],
+   "gemini": []
+  }
+ },
+ "claude-dialogs/2.1.358/claude-lead-plan-show-60x40.json": {
+  "gate": {
+   "claudeRunning": false,
+   "codexRunning": false,
+   "claudeEnding": false
+  },
+  "waitEnders": [],
+  "lines": {
+   "qwen": [],
+   "agy": [
+    {
+     "agent": "Antigravity CLI",
+     "status": "running",
+     "message": "Working"
+    }
+   ],
    "gemini": []
   }
  },

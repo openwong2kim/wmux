@@ -1,0 +1,64 @@
+{
+ "version": "Claude Code 2.1.358",
+ "cols": 44,
+ "rows": 40,
+ "case": "agent-fetch",
+ "run": "show",
+ "agent": [
+  {
+   "tool": "WebFetch",
+   "input": {
+    "url": "https://example.com/a/page",
+    "prompt": "Read the page and say what it is about"
+   }
+  }
+ ],
+ "calls": [],
+ "buffer": "alternate",
+ "frames": [
+  {
+   "screen": [
+    "",
+    " ▐▛███▛█   Claude Code v2.1.358",
+    "▝▜██████▀  Opus 5.6 · API Usage Billing",
+    " ▝▝   ▝▝   ~/proj",
+    "",
+    "",
+    "❯ case agent-fetch                          ",
+    "",
+    "● One moment.",
+    "",
+    "● Agent(Look after the made up work)",
+    "  ⎿  Backgrounded agent (↓ to manage ·…",
+    "",
+    "● Done.",
+    "",
+    "✻ Waiting for 1 background agent to finish",
+    "",
+    "",
+    "",
+    "",
+    "────────────────────────────────────────────",
+    " Fetch · from the general-purpose agent",
+    " Claude wants to fetch content from ",
+    " example.com",
+    "",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " url: https://example.com/a/page",
+    " prompt: Read the page and say what it is",
+    " about",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "",
+    " Do you want to allow Claude to fetch this",
+    " content?",
+    " ❯ 1. Yes",
+    "   2. Yes, and don't ask again for",
+    "      example.com",
+    "   3. No, and tell Claude what to do",
+    "      differently",
+    "  ",
+    " enter to confirm · esc to cancel"
+   ]
+  }
+ ]
+}

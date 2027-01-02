@@ -30,7 +30,8 @@ function questionProblem(run, i, readers) {
 /** The same for a plan or a permission dialog. */
 function dialogProblem(run, i, readers) {
   const { screen } = run.frames[i];
-  const { tool, input } = run.calls.at(-1);
+  const asker = run.agent?.at(-1); // a background agent's own call
+  const { tool, input } = asker ?? run.calls.at(-1);
   if (tool === 'ExitPlanMode') {
     const plan = readers.parsePlanPrompt(screen, { cols: run.cols });
     return plan?.active && plan.plan.approve && plan.plan.feedback ? null : 'the plan';
@@ -41,6 +42,7 @@ function dialogProblem(run, i, readers) {
   if (tool === 'Edit' || tool === 'Write') return null;
   const call = { name: tool, command: input.command ?? input.url ?? input.query ?? input.file_path, description: input.prompt ?? input.description };
   if (!readers.dialogMatchesToolCall(parsed, call, { topCut: !parsed.topRuleFound })) return 'does not match its own call';
+  if (asker && parsed.topRuleFound && !readers.titleFromSubagent(parsed.title)) return 'does not say that an agent asks';
   if (!readers.terminalPromptAnswerability(parsed).answerable) return 'no plain Yes';
   if (screen.some((row) => row.includes('Claude Code will automatically')) && parsed.autoDenyRemainingMs === undefined) return 'the countdown';
   return null;
