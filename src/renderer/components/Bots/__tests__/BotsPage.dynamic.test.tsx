@@ -1390,12 +1390,16 @@ describe('Bots page', () => {
       await click('c-old');
     };
 
-    it('does not open again by itself once the chat comes back from elsewhere', async () => {
-      await older();
+    it('does not open again by itself once the chat comes back from the bot\'s settings', async () => {
+      await openGroup('On [2 Dec](wmux:message/c-old)');
+      message.mockResolvedValue({ ok: true, conversation: { kind: 'bot', id: LEAD }, threadId: `dm:${LEAD}`, cardId: 'c-old', cards: [old('c-old', `dm:${LEAD}`)], earlier: false, later: false });
+      await click('c-old');
+      expect(q('[data-bots-message-panel]')).not.toBeNull();
       act(() => q('[data-bots-message-close]')!.click());
-      act(() => q(`[data-bots-row="bot:${LEAD}"]`)!.click());
-      act(() => q(GROUP_ROW)!.click());
-      expect(q('[data-bots-message-panel]')).toBeNull();
+      await act(async () => { q('[data-bots-settings]')!.click(); });
+      expect(q('[data-bot-settings]')).not.toBeNull();
+      await act(async () => { q('[data-bot-settings-back]')!.click(); });
+      expect([openRowId(), !!q('[data-bots-messages]'), !!q('[data-bots-message-panel]')]).toEqual([`bot:${LEAD}`, true, false]);
     });
 
     it('an answer still to come moves nobody once another link was shown here', async () => {
