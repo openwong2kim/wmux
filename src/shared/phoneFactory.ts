@@ -12,6 +12,7 @@
 //
 // No store state here: inputs in, snapshot out.
 
+import { withoutMessageLinks } from './messageLink';
 import type { Handoff } from './handoff';
 import {
   PHONE_MOA_DELEGATION_RECENT_MS,
@@ -107,7 +108,7 @@ export function delegationsFromHandoffs(
       taskId: h.id,
       workspaceId: target.workspaceId,
       agentName: clampSidebarString(info?.name, PHONE_SIDEBAR_LIMITS.moaDelegationAgentName) ?? 'Bot',
-      title: clampSidebarString(h.payload.title, PHONE_SIDEBAR_LIMITS.moaDelegationTitle) ?? 'Untitled task',
+      title: clampSidebarString(withoutMessageLinks(h.payload.title), PHONE_SIDEBAR_LIMITS.moaDelegationTitle) ?? 'Untitled task',
       state,
       since: h.updatedAt,
     });

@@ -122,7 +122,9 @@ export class GroupStore {
     this.now = opts.now ?? Date.now;
     this.newId = opts.newId ?? (() => `grp-${randomBytes(4).toString('hex')}`);
     this.log = opts.log ?? ((m) => console.warn(`[factory] groups: ${m}`));
-    this.persister = createFilePersister(file, () => ({ version: GROUPS_FILE_VERSION, groups: [...this.groups, ...this.lost], migrated: this.migratedFlag, ...(this.sharedClosedUntil === null ? {} : { sharedClosedUntil: this.sharedClosedUntil }) }));
+    // Durable: a file cut short by a power loss is read from its backup, the
+    // list from before the last change.
+    this.persister = createFilePersister(file, () => ({ version: GROUPS_FILE_VERSION, groups: [...this.groups, ...this.lost], migrated: this.migratedFlag, ...(this.sharedClosedUntil === null ? {} : { sharedClosedUntil: this.sharedClosedUntil }) }), { durable: true });
   }
 
   load(): void {
