@@ -14,6 +14,8 @@ import { ROUTINE_LIMITS } from '../../../shared/botRoutine';
 import { ROOM_LIMITS, dmThreadId, type RoomCard } from '../../../shared/room';
 import type { RpcContext } from '../../../shared/rpc';
 import type { WakeItem } from '../../../shared/wake';
+import type { RoutineSchedule } from '../../../shared/botRoutine';
+import { FILES_MAY, PAGE_MAY } from '../routines';
 import { ApprovalService, ownerAskedLines, routineCardLines } from '../approvals';
 import { readMemoryView, updateMemory } from '../botMemory';
 import { TAINTED_CONVERSATION_SAVES_NOTHING, __resetConversationMarksForTesting, conversationMarks, conversationSignedIn, conversationTainted, markConversation, noteWordsShown, startConversation, takeMarkRefusals } from '../conversationMarks';
@@ -294,7 +296,7 @@ describe('a routine the owner asked for in a tainted conversation', () => {
     const res = await r.setRoutine({ ...DAILY, apps: ['gmail', 'google-calendar'] });
     const card = r.approvalCards()[0];
     expect(card.body).toContain('Reads: Gmail, Google Calendar');
-    expect(card.body).toMatch(/wmux looks the prompt below up in the apps/);
+    expect(card.body).toMatch(/wmux looks the prompt up in the apps/);
     expect(card.body).not.toMatch(/Each run wakes/);
     const again = r.restarted();
     expect(again.decide({ requestId: res.approvalId as string, decision: 'approve' }, 'desktop')).toMatchObject({ ok: true });
@@ -410,6 +412,21 @@ describe('a routine the owner asked for in a tainted conversation', () => {
     );
     expect(lines).toEqual(expect.arrayContaining([expect.stringMatching(/^Runs in: your 1:1 with n/), expect.stringContaining('new files wait until they end'), expect.stringContaining('without your approval')]));
     expect(['Dev asks: Set up this routine you asked for.', ...ownerAskedLines('o'.repeat(OWNER_EXCERPT_MAX)), ...lines].join('\n').length).toBeLessThan(ROOM_LIMITS.CARD_BODY_MAX);
+  });
+
+  it('every kind reads in one order: what it does and when, the prompt, the title, then wmux\'s own short sentences', () => {
+    const o = { botId: A, botName: 'Dev', now: NOW, timeZone: 'Asia/Seoul' };
+    const page = { kind: 'page' as const, url: 'https://example.com/a', everyMs: 7_200_000 };
+    const own = (schedule: RoutineSchedule, more: object = {}) => routineCardLines({ title: 'T', prompt: 'P', schedule, ...more }, o);
+    const rest = ['', 'Prompt:', '```text', 'P', '```', '', 'Title:', '```text', 'T', '```', '', 'Approve to save this routine; Deny drops it. Each run wakes Dev afresh with this prompt.'];
+    expect(own(page)).toEqual(['', 'Page:', '```text', 'https://example.com/a', '```', 'Each new line on it counts.', '', 'Looked at every 2 h; from now on', ...rest, 'Runs in: your 1:1 with Dev', PAGE_MAY]);
+    expect(own({ ...page, word: 'Sold out', gone: true }).slice(4, 11)).toEqual(['```', '', 'Only when these words are gone from it:', '```text', 'Sold out', '```', '']);
+    // A time of the day says whose; an interval has none.
+    expect(own({ kind: 'interval', everyMs: 7_200_000 })).toEqual(['', 'Schedule: every 2 h; first run 2 h after you approve', ...rest, 'Runs in: General']);
+    expect(own({ kind: 'daily', hour: 9, minute: 0 })[1]).toBe('Schedule: daily at 09:00 (Asia/Seoul time); next run 2026-10-27 09:00');
+    expect(own({ kind: 'files', folder: '/v' })).toEqual(['', 'Schedule: when new files come into /v; from now on', ...rest, 'Runs in: your 1:1 with Dev', FILES_MAY]);
+    expect(own({ kind: 'daily', hour: 9, minute: 0 }, { quietHours: { start: '22:00', end: '07:00' }, apps: ['gmail'] }).filter((l) => /^(Reads|Quiet|Approve)/.test(l)))
+      .toEqual(['Reads: Gmail', 'Approve to save this routine; Deny drops it. At each run wmux looks the prompt up in the apps and brings you the answer; Dev does not see it.', 'Quiet hours: 22:00–07:00 (runs inside them are skipped)']);
   });
 
   it('fits whole on one card at its longest', () => {

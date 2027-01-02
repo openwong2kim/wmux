@@ -13,15 +13,18 @@ import ScheduleDetail from './ScheduleDetail';
 import ScheduleEditor from './ScheduleEditor';
 import { BotRoutinesSection, RoutineDetail, useBotRoutines } from './BotRoutines';
 import { FilesRoutineEditor, useFolderBots } from './FilesRoutine';
+import { PageRoutineEditor, usePageBots } from './PageRoutine';
 import { MissedWhileAsleepNotice } from './MissedWhileAsleepNotice';
 import { SCHEDULE_TEMPLATES, emptyForm, formFromTemplate, type ScheduleForm, type ScheduleTemplate } from './scheduleModel';
 import { useAccounts } from './useAccounts';
+import type { PageRoutineDraft } from '../../stores/slices/schedulesSlice';
 import { workspaceProbeCwd } from '../../utils/projectConfigProbe';
 
 type Pane =
   | { mode: 'new'; initial?: ScheduleForm; seq: number; pickBrowserIdentity?: boolean }
   | { mode: 'edit' | 'review'; automation: Automation }
   | { mode: 'files'; routine: BotRoutine | null; at?: { botId: string; folder: string }; seq: number }
+  | { mode: 'page'; routine: BotRoutine | null; draft?: PageRoutineDraft; seq: number }
   | null;
 
 /**
@@ -40,13 +43,19 @@ export default function SchedulesView() {
   })));
   const routineData = useBotRoutines();
   const folderBots = useFolderBots();
+  const pageBots = usePageBots();
   const selectedRoutine = routineData?.routines.find((r) => r.id === routineId) ?? null;
   // A new schedule runs in the folder of the workspace you were in.
   const defaultCwd = useStore((s) => {
     const ws = s.workspaces.find((w) => w.id === s.activeWorkspaceId);
     return (ws && workspaceProbeCwd(ws)) ?? '';
   });
-  const [pane, setPane] = useState<Pane>(null);
+  // Back from a bot's settings: the form as it was left.
+  const [pane, setPane] = useState<Pane>(() => {
+    const draft = useStore.getState().schedulesPageDraft;
+    return draft && { mode: 'page', routine: draft.original, draft, seq: 0 };
+  });
+  useEffect(() => { useStore.getState().keepPageDraft(null); }, []);
   const [filterOpen, setFilterOpen] = useState(false);
   const [query, setQuery] = useState('');
   const accounts = useAccounts();
@@ -162,7 +171,8 @@ export default function SchedulesView() {
           selectedId={pane === null ? routineId : null}
           onSelect={(id) => { setPane(null); useStore.getState().selectRoutine(id); }}
           onNewFiles={folderBots.length > 0 ? () => setPane({ mode: 'files', routine: null, seq: ++newSeq.current }) : undefined}
-          making={pane?.mode === 'files' && pane.routine === null}
+          onNewPage={pageBots?.length ? () => setPane({ mode: 'page', routine: null, seq: ++newSeq.current }) : undefined}
+          making={(pane?.mode === 'files' || pane?.mode === 'page') && pane.routine === null ? pane.mode : undefined}
         />
       </aside>
 
@@ -173,6 +183,19 @@ export default function SchedulesView() {
             bots={folderBots}
             original={pane.routine}
             at={pane.at}
+            onClose={() => setPane(null)}
+            onSaved={(id) => {
+              setPane(null);
+              useStore.getState().selectRoutine(id);
+            }}
+          />
+        ) : pane?.mode === 'page' ? (
+          <PageRoutineEditor
+            key={pane.seq}
+            bots={pageBots}
+            original={pane.routine}
+            botName={pane.routine ? routineData?.names[pane.routine.botId] : undefined}
+            draft={pane.draft}
             onClose={() => setPane(null)}
             onSaved={(id) => {
               setPane(null);
@@ -198,8 +221,8 @@ export default function SchedulesView() {
             key={selectedRoutine.id}
             routine={selectedRoutine}
             names={routineData.names}
-            onEdit={selectedRoutine.author === 'owner' && selectedRoutine.schedule.kind === 'files'
-              ? () => setPane({ mode: 'files', routine: selectedRoutine, seq: ++newSeq.current })
+            onEdit={selectedRoutine.author === 'owner' && (selectedRoutine.schedule.kind === 'files' || selectedRoutine.schedule.kind === 'page')
+              ? () => setPane({ mode: selectedRoutine.schedule.kind === 'page' ? 'page' : 'files', routine: selectedRoutine, seq: ++newSeq.current })
               : undefined}
           />
         ) : selected ? (

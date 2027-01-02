@@ -13,7 +13,7 @@ import { conversationId, conversationTainted } from './conversationMarks';
 import { registerFactoryRpcModule, type FactoryRouter } from './factoryHost';
 import { isWakeStoppedByOwner } from './factoryStop';
 import { holdsSecret } from './secretRedaction';
-import { mayFollow, mayOpen, noteCutPage, notePageAddresses, pageMayOpen } from './webAddresses';
+import { PAGE_TURN_PICKS, mayFollow, mayOpen, noteCutPage, notePageAddresses, notePagePick, pageBars } from './webAddresses';
 import { conversationHoldsBoth, pageTurn } from './wakeTaint';
 import { fetchWebPage, webAddress, type WebLink } from './webPage';
 
@@ -41,6 +41,13 @@ const refuse = (code: string, message: string): { ok: false; code: string; messa
 
 const OWN_ADDRESS_REFUSAL = 'this conversation has read outside text and one of the owner\'s connected folders, so it opens no address it put together itself: only one the owner wrote in full, one a search found, or a link on a page it opened that way. The owner can paste the full address in the chat';
 
+/** What a changed page's run is told of an address it may not open (pageBars). */
+const PAGE_BARS = {
+  chat: 'this run has read a chat, a skill or the list of bots, and which link it opens next could tell that site what stands there. So it opens only the page it is about and addresses the owner wrote in full. Say what you found; in the next run read pages first and chats last',
+  SITE: `this run has opened ${PAGE_TURN_PICKS.SITE} pages of this site, and no more are allowed. Say what you found, and name the rest to the owner`,
+  FOUND: `this run has opened ${PAGE_TURN_PICKS.FOUND} pages of other sites, and no more are allowed. Say what you found, and name the rest to the owner`,
+} as const;
+
 export function registerWebReadRpc(router: Pick<FactoryRouter, 'register'>, deps: WebReadDeps): void {
   /** Pages of each bot's running turn. */
   const pages = new Map<string, { wakeId: string; n: number }>();
@@ -66,7 +73,9 @@ export function registerWebReadRpc(router: Pick<FactoryRouter, 'register'>, deps
     if (!how) return refuse('not_authorized', 'it opens an address a search found, a link on a page you read with it, an address the owner wrote, or a page of a site the owner named alone in a short message (without a query), and this is none of these. Search for it, or ask the owner for the address');
     // What a page asks for could send along what the bot's chats say.
     if (how === 'site' && pageTurn(bot.botId)) return refuse('not_authorized', 'a changed page started this turn, so it opens no address the bot put together itself: only the page it is about, one the owner wrote in full, one a search found, or a link on its own site');
-    if (pageTurn(bot.botId) && !pageMayOpen(bot.botId, url)) return refuse('not_authorized', 'this run has read a chat, a skill or the list of bots, and which link it opens next could tell that site what stands there. So it opens only the page it is about and addresses the owner wrote in full. Say what you found; in the next run read pages first and chats last');
+    const bars = (): string | null => { const by = pageTurn(bot.botId) ? pageBars(bot.botId, url) : null; return by && PAGE_BARS[by]; };
+    const barred = bars();
+    if (barred) return refuse('not_authorized', barred);
     // The bot put a `site` address together itself: with outside text and a
     // connected folder in the conversation, it could carry what the folder held.
     const heldOutside = conversationTainted(bot.botId);
@@ -87,8 +96,11 @@ export function registerWebReadRpc(router: Pick<FactoryRouter, 'register'>, deps
     if (since) return refuse('not_authorized', since);
     // Counted once nothing else refuses it, with no wait before the request.
     if (carries()) return refuse('not_authorized', OWN_ADDRESS_REFUSAL);
+    const other = bars();
+    if (other) return refuse('not_authorized', other);
     const late = full(false);
     if (late) return refuse('too_many', late);
+    if (pageTurn(bot.botId)) notePagePick(bot.botId, url);
     pages.set(bot.botId, { wakeId, n: read() + 1 });
     const r = await (deps.fetch ?? fetchWebPage)(url, { mayFollow: (next) => why() === null && !carries() && !holdsSecret(next) && mayFollow(bot.botId, how, url, next) });
     if (over()) return refuse('not_authorized', 'this turn is over');

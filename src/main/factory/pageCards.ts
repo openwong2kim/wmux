@@ -8,8 +8,8 @@
 
 import type { BotRoutine, PAGE_FIRSTS, PAGE_UNTOLD, RoutinePageStuck, RoutinePageTrouble } from '../../shared/botRoutine';
 import { withoutHiddenText } from '../../shared/botTextScan';
-import { PAGE_ADDED, PAGE_NOTHING, ROOM_LIMITS, dmThreadId, type CardRoutineRun, type RoomCard } from '../../shared/room';
-import type { PageChangeShown, PageTold } from './pageWatch';
+import { PAGE_ADDED, PAGE_NOTHING, ROOM_LIMITS, dmThreadId, isNothingNotice, nothingWords, type CardRoutineRun, type RoomCard } from '../../shared/room';
+import type { PageChangeShown, PageLines, PageTold } from './pageWatch';
 import type { RoomWriter } from './roomWriter';
 import { fenceData } from './wakePrompt';
 
@@ -43,7 +43,7 @@ export const PAGE_UNTOLD_WHY: Readonly<Record<(typeof PAGE_UNTOLD)[number], stri
   stopped: 'You stopped the bot before it told you.',
   silent: 'The bot was woken for it twice and told you nothing.',
 };
-export const PAGE_CHANGED = { all: 'What changed on the page:', more: 'What changed on the page, with {count} more lines not shown:' } as const;
+export const PAGE_CHANGED = { all: 'What changed on the page:', more: 'What changed on the page, with {count} more lines not shown:', pushed: 'A line with \u2193 is no longer in the section wmux looks at; it may still be on the page.' } as const;
 
 type First = (typeof PAGE_FIRSTS)[number];
 /** What the first look found, as its card's `what`. */
@@ -67,12 +67,15 @@ const LASTING: ReadonlySet<RoutinePageTrouble> = new Set(['long', 'replaced']);
 
 /** What changed, as a card of wmux shows it: its sentence, and the page's lines
  *  as data. */
-function changedLines(url: string | undefined, { some, more }: { some: readonly string[]; more?: number }): string {
-  return `${more ? PAGE_CHANGED.more.replace('{count}', String(more)) : PAGE_CHANGED.all}\n\n${fenceData([...(url === undefined ? [] : [url]), '', ...some].join('\n'), '', ROOM_LIMITS.CARD_BODY_MAX)}`;
+function changedLines(url: string | undefined, { some, more, pushed }: PageLines): string {
+  return `${pushed ? `${PAGE_CHANGED.pushed} ` : ''}${more ? PAGE_CHANGED.more.replace('{count}', String(more)) : PAGE_CHANGED.all}\n\n${fenceData([...(url === undefined ? [] : [url]), '', ...some].join('\n'), '', ROOM_LIMITS.CARD_BODY_MAX)}`;
 }
 
 type Marks = Pick<Parameters<RoomWriter['post']>[0], 'marks' | 'origin'>;
 type QuietBot = { workspaceId: string; botId: string };
+
+/** Lines of changes with nothing for the owner that a routine's page lists. */
+const NOTHING_LISTED = 10;
 
 /** The bot looked at a change and found nothing for the owner (room_post
  *  `nothing`): wmux's own quiet notice, one for the run, with the bot's line and,
@@ -85,7 +88,7 @@ export function tellNothing(writer: Pick<RoomWriter, 'post'>, bot: QuietBot, run
   return quietly(writer, bot, run, 'nothing', {
     title: `Nothing for you: ${run.title}`,
     body: `${fenceData(words, '')}\n\n${changedLines(change.url, change)}`,
-    notice: { code: PAGE_NOTHING, args: { routine: run.title, more: change.more ?? 0 } },
+    notice: { code: PAGE_NOTHING, args: { routine: run.title, more: change.more ?? 0, ...(change.pushed ? { pushed: 1 } : {}) } },
   }, marks);
 }
 
@@ -120,6 +123,12 @@ function quietly(writer: Pick<RoomWriter, 'post'>, bot: QuietBot, run: CardRouti
   });
 }
 
+/** What the routine's page lists of them, newest first. */
+export function nothingLines(writer: Pick<RoomWriter, 'ownerCards'> | null, r: Pick<BotRoutine, 'id' | 'workspaceId'>): { at: number; line: string }[] {
+  const cards = writer?.ownerCards(r.workspaceId, (c) => isNothingNotice(c) && c.routineRun?.routineId === r.id).cards ?? [];
+  return cards.slice(-NOTHING_LISTED).reverse().map((c) => ({ at: c.at, line: nothingWords(c).split('\n').slice(1, -1).join(' ') }));
+}
+
 /** Throws when the card was not written: it is told again later. */
 export function tellOfPage(writer: Pick<RoomWriter, 'post'> | null, r: BotRoutine, bot: string, what: PageTold): void {
   if (!writer) throw new Error('the rooms are not up');
@@ -134,7 +143,7 @@ export function tellOfPage(writer: Pick<RoomWriter, 'post'> | null, r: BotRoutin
       case 'untold': return {
         title: `Not told by the bot: ${routine}`,
         body: `${PAGE_UNTOLD_WHY[what.why]} ${changedLines(r.schedule.kind === 'page' ? r.schedule.url : undefined, what)}`,
-        notice: { code: 'page.untold', args: { routine, why: what.why, more: what.more ?? 0 } },
+        notice: { code: 'page.untold', args: { routine, why: what.why, more: what.more ?? 0, ...(what.pushed ? { pushed: 1 } : {}) } },
       };
       case 'first': {
         const first = firstOf(r, what.word);
