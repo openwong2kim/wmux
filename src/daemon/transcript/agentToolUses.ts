@@ -53,6 +53,8 @@ const PARALLEL = 16;
 /** A line is being written: look again this much later, this many times. */
 const HALF_LINE_GAP_MS = 60;
 const HALF_LINE_LOOKS = 4;
+/** How far a process start, or a file's time, may be off. */
+const START_SLACK_MS = 2_000;
 /** Files remembered, over all sessions. */
 const CACHE_MAX = 20_000;
 
@@ -66,8 +68,14 @@ const missing = (err: unknown): boolean => (err as NodeJS.ErrnoException | null)
 export class AgentToolUsesReader {
   private readonly cache = new Map<string, Read>();
 
-  /** The last calls of everybody in the session this lead transcript is of. Never throws. */
-  async read(leadTranscriptPath: string): Promise<SessionToolUses> {
+  /**
+   * The last calls of everybody in the session this lead transcript is of.
+   * `startedAt`: when the Claude that runs it now started (ms). A subagent lives
+   * in that process, so one whose transcript was last written before then waits
+   * for nothing, whatever its last line says. Not one of `asking`: the ids of
+   * those whose request is pending, which outweighs any clock. Never throws.
+   */
+  async read(leadTranscriptPath: string, { startedAt, asking }: { startedAt?: number; asking?: ReadonlySet<string> } = {}): Promise<SessionToolUses> {
     const budget = { bytes: READ_BYTES_MAX };
     const lead = await this.waiting(leadTranscriptPath, false, budget);
     if (!leadTranscriptPath.endsWith('.jsonl')) return { lead, agents: 'unreadable' };
@@ -78,8 +86,8 @@ export class AgentToolUsesReader {
     await Promise.all(Array.from({ length: Math.min(PARALLEL, files.length) }, async () => {
       while (next < files.length) {
         const file = files[next++]!;
-        const calls = await this.waiting(file, true, budget);
         const id = /^agent-(.*)\.jsonl$/.exec(path.basename(file))![1]!;
+        const calls = await this.waiting(file, true, budget, asking?.has(id) ? undefined : startedAt);
         // Two files of one agent: which one goes on is not known.
         agents.set(id, agents.has(id) ? 'unreadable' : calls);
       }
@@ -87,21 +95,22 @@ export class AgentToolUsesReader {
     return { lead, agents };
   }
 
-  private async waiting(file: string, subagent: boolean, budget: { bytes: number }): Promise<TranscriptCalls> {
+  private async waiting(file: string, subagent: boolean, budget: { bytes: number }, startedAt?: number): Promise<TranscriptCalls> {
     for (let look = 1; ; look++) {
-      const read = await this.readOnce(file, subagent, budget);
+      const read = await this.readOnce(file, subagent, budget, startedAt);
       if (read !== 'half' || look === HALF_LINE_LOOKS) return read === 'half' ? 'unreadable' : read;
       await pause(HALF_LINE_GAP_MS);
     }
   }
 
-  private async readOnce(file: string, subagent: boolean, budget: { bytes: number }): Promise<TranscriptCalls | 'half'> {
+  private async readOnce(file: string, subagent: boolean, budget: { bytes: number }, startedAt?: number): Promise<TranscriptCalls | 'half'> {
     let handle: fs.promises.FileHandle | null = null;
     try {
       const known = this.cache.get(file);
       // The lead's path was checked where it came from; a subagent's must be a file of its own.
       const seen = await (subagent ? fs.promises.lstat(file) : fs.promises.stat(file));
       if (!seen.isFile()) return 'unreadable';
+      if (startedAt !== undefined && seen.mtimeMs < startedAt - START_SLACK_MS) return { waiting: [], done: [] };
       if (known?.key === keyOf(seen)) return known.calls;
       // A pipe or a link put there since: neither waited for nor followed.
       const { O_RDONLY, O_NONBLOCK = 0, O_NOFOLLOW = 0 } = fs.constants;

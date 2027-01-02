@@ -242,7 +242,8 @@ describe('a background agent\'s dialog when the lead\'s turn ends', () => {
 
     const early = make(WHOLE);
     const reading = early.hook();
-    expect(early.registry.endTurnBehindAgents('pty-a', [AGENT])).toBe(false);
+    // No card yet, and one is on its way: the screen is to be watched.
+    expect(early.registry.endTurnBehindAgents('pty-a', [AGENT])).toBe(true);
     await reading;
     expect(await press(early)).toMatchObject({ ok: true });
   });
@@ -264,7 +265,7 @@ describe('a background agent\'s dialog when the lead\'s turn ends', () => {
   it('ends with an agent that no longer runs', async () => {
     const t = make(WHOLE);
     await t.hook();
-    expect(t.registry.endTurnBehindAgents('pty-a', [OTHER])).toBe(false);
+    t.registry.endTurnBehindAgents('pty-a', [OTHER]);
     await vi.waitFor(() => { expect(t.registry.list().pending).toEqual([]); }, { timeout: 3_000 });
   });
 
@@ -273,7 +274,7 @@ describe('a background agent\'s dialog when the lead\'s turn ends', () => {
     await t.hook();
     const { id } = t.pending();
     expect(await press(t)).toMatchObject({ ok: true });
-    expect(t.registry.endTurnBehindAgents('pty-a', [AGENT])).toBe(false);
+    t.registry.endTurnBehindAgents('pty-a', [AGENT]);
     await vi.waitFor(() => { expect(t.registry.list().recentlyResolved.find((r) => r.id === id)?.state).toBe('resolved'); }, { timeout: 3_000 });
   });
 
@@ -523,6 +524,87 @@ describe('a request is over only when its transcript says so', () => {
     await t.registry.expireForSession('pty-a', 'answered-locally');
     await t.hook(t.call, '');
     expect(t.pending().choices).toHaveLength(2);
+  });
+});
+
+// A guard that stands for hours is, for the person with the phone, no button at all.
+describe('an allow comes back', () => {
+  /** OTHER asked, got no card of its own, and nothing tells its end. */
+  const blocked = async () => {
+    const t = make(WHOLE);
+    t.agentCalls(last([waiting('b1', edit)]), OTHER);
+    t.h.rows = run('edit-show-60x40').frames[0]!.screen;
+    await t.hook(edit, OTHER);
+    return t;
+  };
+  const next = async (t: T) => {
+    t.h.now += 60_000;
+    t.h.rows = WHOLE.frames[0]!.screen;
+    await t.hook();
+  };
+  const allowed = (t: T) => vi.waitFor(() => { expect(t.pending().choices).toHaveLength(2); }, { timeout: 3_000 });
+  const noDialog = ['❯ ', '  ⏸ manual mode on'];
+
+  it('after an agent was stopped while it waited, by the result that leaves', async () => {
+    const t = await blocked();
+    t.agentCalls({ waiting: [], done: [{ ...waiting('b1', edit), at: START + 2_000 }], since: START - 50 }, OTHER);
+    await next(t);
+    await allowed(t);
+  });
+
+  it('by two looks in a row that show no dialog, whatever its transcript says', async () => {
+    for (const looks of [['none', 'none'], ['none'], ['none', 'dialog', 'none'], ['none', 'blank', 'dialog', 'none']]) {
+      const t = await blocked();
+      t.agentCalls(last([]), OTHER);
+      t.h.now += 30_000;
+      for (const look of looks) {
+        t.h.rows = look === 'none' ? noDialog : look === 'blank' ? [''] : WHOLE.frames[0]!.screen;
+        await t.registry.dialogGoneFromScreen('pty-a');
+        t.h.now += 3_000;
+      }
+      await next(t);
+      if (looks.length === 2) await allowed(t);
+      else await t.noAllow();
+    }
+  });
+
+  it('but not for a request whose dialog may not be drawn yet', async () => {
+    const t = make(WHOLE);
+    t.h.rows = noDialog;
+    await t.registry.dialogGoneFromScreen('pty-a');
+    void t.hook();
+    await t.registry.dialogGoneFromScreen('pty-a');
+    expect(t.registry.subagentAsks('pty-a')).toBe(true);
+    // Its dialog had seconds to be drawn before the first of the last two looks.
+    t.h.now += 4_000;
+    for (let i = 0; i < 2; i++) await t.registry.dialogGoneFromScreen('pty-a');
+    expect(t.registry.subagentAsks('pty-a')).toBe(true);
+    t.h.now += 2_000;
+    await t.registry.dialogGoneFromScreen('pty-a');
+    expect(t.registry.subagentAsks('pty-a')).toBe(true);
+    await t.registry.dialogGoneFromScreen('pty-a');
+    expect(t.registry.subagentAsks('pty-a')).toBe(false);
+  });
+
+  it('however many empty looks there were before the request: the watch ends a few looks later', async () => {
+    const t = await blocked();
+    t.h.rows = noDialog;
+    for (let i = 0; i < 20; i++) { await t.registry.dialogGoneFromScreen('pty-a'); t.h.now += 3_000; }
+    expect(t.registry.subagentAsks('pty-a')).toBe(false);
+    await t.hook(edit, OTHER);
+    let looks = 0;
+    for (; t.registry.subagentAsks('pty-a') && looks < 20; looks++) { await t.registry.dialogGoneFromScreen('pty-a'); t.h.now += 3_000; }
+    expect(looks).toBe(4);
+  });
+
+  it('when the agent that asked ends', async () => {
+    const t = await blocked();
+    t.agentCalls(last([]), OTHER);
+    t.registry.endAgent('pty-a', AGENT);
+    expect(t.registry.subagentAsks('pty-a')).toBe(true);
+    t.registry.endAgent('pty-a', OTHER);
+    await next(t);
+    await allowed(t);
   });
 });
 

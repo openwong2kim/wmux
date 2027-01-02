@@ -1723,6 +1723,8 @@ export class HookIngest {
     if (cue.class === 'stop' && !cue.child && cue.leftoverWork === 0) this.bumpDialogEpoch(sessionId);
     if (signal.kind === 'agent.stop_failure') this.bumpDialogEpoch(sessionId);
     if (signal.kind === 'agent.subagent_stop') {
+      const ended = signal.payload?.['agent_id'];
+      if (typeof ended === 'string') this.deps.approvals?.endAgent?.(sessionId, ended);
       // Never a lead-turn end, and never a verdict about one: the cue is a
       // NO-OP in the alarm — it leaves a window the lead turn's own stop
       // opened untouched, because cancelling there loses that completion with

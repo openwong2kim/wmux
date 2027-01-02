@@ -290,6 +290,27 @@ describe('feedback (the stepwise driver)', () => {
     expect(fs.readFileSync(path.join(tmpDir, 'approvals.json'), 'utf8')).not.toContain('bye instead');
   });
 
+  it('types nothing when another request comes between the proof and the first key', async () => {
+    const h = makeRegistry({ agentSessionId: () => 'session-1' });
+    const record = await create(h);
+    let asks = 0;
+    const result = await h.registry.resolve({
+      id: record.id, decision: 'approve', resolvedBy: 'device Test phone (dev-1)', decisionV2Answer: DECISION_V2_WEB_ANSWER,
+      decisionAnswer: { formFingerprint: record.formFingerprint!, clientAnswerId: 'answer-between-0001', action: 'feedback', text: 'x' },
+      authorize: async () => {
+        if (++asks === 2) {
+          void h.registry.noteTerminalPrompt({
+            sessionId: 'pty-a', agent: 'claude', source: 'hook', toolName: 'Bash', toolInput: { command: 'ls' }, hookSessionId: 'session-1', agentId: 'a1',
+          });
+        }
+        return 'ok';
+      },
+    });
+    expect(asks).toBeGreaterThan(1);
+    expect(result).toMatchObject({ ok: false, reason: 'prompt-changed' });
+    expect(h.stepKeys).toEqual([]);
+  });
+
   it('sends only the row key and Enter for empty feedback (claude-plan-07)', async () => {
     const h = makeRegistry();
     const record = await create(h);
