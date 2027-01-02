@@ -47,7 +47,7 @@ import { getTaskLedger } from '../../deck/taskLedgerHost';
 import { onlyAsks, searchWords } from '../../factory/roomSearchWords';
 import { searchItems, type SavedFound } from '../../factory/savedSearch';
 import { getSavedFrom } from '../../factory/savedFrom';
-import { getBotWorkItemStore } from '../../factory/botWorkItems';
+import { askOpenOf, getBotWorkItemStore, reconcileAsks } from '../../factory/botWorkItems';
 import { noteFoldersShown, noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut, conversationMarks, maybeSignedInNoted, conversationId } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
@@ -1057,11 +1057,15 @@ function savedFor(botId: string, ws: string, words: ReturnType<typeof searchWord
   if (guest !== false || wake.reasonKind === 'look' || filesTurn(botId) || pageTurn(botId)) return { says: 'In this turn only the chats are searched, not your work items.' };
   const file = getBotWorkItemStore()?.read(botId);
   if (!file) return { says: 'Your work items cannot be read now.' };
+  const router = getHandoffRouter();
+  const now = Date.now();
+  // As the item tool gives them: one whose question was answered waits no more.
+  reconcileAsks(file, askOpenOf({ handoff: (id) => (router ? router.get(id) : undefined) }), now);
   const page = searchItems(file.items, words, {
-    now: Date.now(),
+    now,
     // As the item tool has it (botWorkItemsModule.ts checkbackWake).
     checkback: wake.reasonKind === undefined || wake.reasonKind === 'checkback',
-    cardOf: (askId) => { const id = getHandoffRouter()?.questionCard(askId); return id && writer.get(ws, id) ? id : null; },
+    cardOf: (askId) => { const id = router?.questionCard(askId); return id && writer.get(ws, id) ? id : null; },
   });
   return { ...page, folders: getSavedFrom(deps.wmuxDir()).of(botId, page.found.flatMap((f) => f.texts)) };
 }

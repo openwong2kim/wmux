@@ -19,8 +19,8 @@ import {
 } from '../../shared/botWorkItem';
 import { registerFactoryRpcModule, type FactoryRouter } from './factoryHost';
 import {
-  BotWorkItemStore, botAdd, botLink, botUpdate, prepareFields, prepareText, reconcileAsks, refuse, setBotWorkItemStore,
-  type AskOpen, type DoneGuard, type OpenWork, type Refusal,
+  BotWorkItemStore, askOpenOf, botAdd, botLink, botUpdate, prepareFields, prepareText, reconcileAsks, refuse, setBotWorkItemStore,
+  type DoneGuard, type OpenWork, type Refusal,
 } from './botWorkItems';
 import { liveTaskPrs } from './botTasks';
 import { getBotDirectory } from './botStore';
@@ -126,18 +126,7 @@ export function linkOwned(link: WorkItemLink, bot: Pick<BotProfile, 'id' | 'work
   }
 }
 
-export function askOpenOf(p: Pick<WorkItemPorts, 'handoff'>): AskOpen {
-  return (id) => {
-    try {
-      const h = p.handoff(id);
-      if (h === undefined) return null;
-      if (h === null) return false;
-      return h.status === 'queued' || h.status === 'delivered';
-    } catch {
-      return null;
-    }
-  };
-}
+export { askOpenOf };
 
 /** A link as read back: gone, or with the question card it raised. */
 export function linkView(link: WorkItemLink, bot: Pick<BotProfile, 'id' | 'workspaceId'>, p: Pick<WorkItemPorts, 'rows' | 'workflowOwned' | 'handoff' | 'questionCard'>): WorkItemLinkView {

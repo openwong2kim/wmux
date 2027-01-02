@@ -7,8 +7,8 @@
 
 import type { RoomSearchSaved } from '../../shared/room';
 import { withoutMessageLinks, messageLink } from '../../shared/messageLink';
-import { WORK_ITEM_LIMITS, isOpenWorkItemStatus, type WorkItem } from '../../shared/botWorkItem';
-import { textKnownClean } from './botWorkItems';
+import type { WorkItem } from '../../shared/botWorkItem';
+import { itemSearched, textKnownClean } from './botWorkItems';
 import { itemTexts } from './rememberedTexts';
 import type { SearchWord } from './roomSearchWords';
 import { snippetAt } from './roomWriter';
@@ -32,9 +32,8 @@ export function searchItems(
   words: readonly SearchWord[],
   opts: { now: number; checkback: boolean; cardOf: (askId: string) => string | null },
 ): { found: SavedFound[]; more: boolean } {
-  const cutoff = opts.now - WORK_ITEM_LIMITS.closedDays * 86_400_000;
   const all = items.flatMap((i) => {
-    if (i.cancelledByOwner || (!isOpenWorkItemStatus(i.status) && itemAt(i) <= cutoff)) return [];
+    if (!itemSearched(i, opts.now)) return [];
     const title = withoutMessageLinks(redactStoredSecrets(i.title));
     const rest = itemTexts({ ...i, title: undefined }).join('\n');
     const text = rest ? `${title}\n${withoutMessageLinks(redactStoredSecrets(rest))}` : title;

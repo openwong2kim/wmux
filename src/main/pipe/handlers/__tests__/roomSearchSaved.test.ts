@@ -16,6 +16,7 @@ import { WORK_ITEM_TEXT_REFUSAL, workItemTextRefusal } from '../../../factory/bo
 import { __resetConversationMarksForTesting, conversationFolders, conversationMarks, conversationTainted, setConversationMarkSaver, setSavedTextFolders, startConversation } from '../../../factory/conversationMarks';
 import { setHandoffRouter, type HandoffRouter } from '../../../factory/handoffRouter';
 import { RoomWriter, type FactoryRoomPorts, type RunningWake } from '../../../factory/roomWriter';
+import { savedElsewhere } from '../../../factory/rememberedTexts';
 import { getSavedFrom } from '../../../factory/savedFrom';
 import { SAVED_MAX } from '../../../factory/savedSearch';
 import { __resetRedactedSecretsForTesting, setRedactedSecrets } from '../../../factory/secretRedaction';
@@ -135,12 +136,23 @@ describe('a bot\'s search finds its work items', () => {
     const n = await add('plum order');
     const card = writer.append({ workspaceId: WS, kind: 'question', actor: { kind: 'bot', workspaceId: WS, botId: A.id }, title: 'Which one?' })!;
     let asked: string | null = card.id;
-    setHandoffRouter({ questionCard: (id: string) => (id === 'h-1' ? asked : null) } as unknown as HandoffRouter);
+    setHandoffRouter({ questionCard: (id: string) => (id === 'h-1' ? asked : null), get: () => null } as unknown as HandoffRouter);
     expect((await find('plum')).saved![0]).not.toHaveProperty('link');
     await items.mutate(A.id, 'bot', (file, now) => botLink(file, n, { kind: 'ask', id: 'h-1' }, now));
     expect((await find('plum')).saved).toMatchObject([{ n, link: `wmux:message/${card.id}` }]);
     asked = 'gone';
     expect((await find('plum')).saved![0]).not.toHaveProperty('link');
+  });
+
+  it('as waiting for the owner only while its question is open', async () => {
+    const n = await add('plum order');
+    let status = 'delivered';
+    setHandoffRouter({ questionCard: () => null, get: () => ({ status }) } as unknown as HandoffRouter);
+    await items.mutate(A.id, 'bot', (file, now) => botLink(file, n, { kind: 'ask', id: 'h-1' }, now));
+    expect(await items.mutate(A.id, 'bot', (file, now) => botUpdate(file, n, {}, 'needs_you', () => true, now))).toMatchObject({ ok: true });
+    expect((await find('plum')).saved).toMatchObject([{ n, status: 'needs_you' }]);
+    status = 'done';
+    expect((await find('plum')).saved).toMatchObject([{ n, status: 'working' }]);
   });
 
   it('says so when the items cannot be read, and gives the chats', async () => {
@@ -245,6 +257,17 @@ describe('where an item\'s words come from', () => {
     expect((await find('plum')).saved).toMatchObject([{ title: 'plum invoice' }]);
     expect(conversationFolders(A.id)).toEqual(['/docs/Bills']);
   });
+});
+
+it('the owner finds each item a search gives in the list of words from their folders, a closed one too', async () => {
+  const from = (text: string) => expect(getSavedFrom(dir).saving(A.id, text, ['/docs/Bills'])).toBe(true);
+  for (const [title, days, status] of [['plum open', 1, undefined], ['plum closed', 2, 'done'], ['plum long ago', WORK_ITEM_LIMITS.closedDays + 1, 'done']] as const) {
+    from(title);
+    await add(title, undefined, { days, status });
+  }
+  const given = (await find('plum')).saved!.map((h) => h.title);
+  expect(given).toEqual(['plum open', 'plum closed']);
+  expect(savedElsewhere(dir, A.id).map((x) => x.title).sort()).toEqual([...given].sort());
 });
 
 describe('what a person removed is not found', () => {

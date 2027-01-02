@@ -12,6 +12,7 @@ import path from 'node:path';
 import { atomicWriteJSON } from '../../daemon/util/atomicWrite';
 import { createSerialChain } from '../deck/serialChain';
 import { BOT_ID_RE } from '../../shared/bot';
+import type { Handoff } from '../../shared/handoff';
 import { secretValueKind } from '../../shared/secretGuard';
 import {
   CHECKBACK_AFTER_DAYS, WORK_ITEM_LIMITS, WORK_ITEM_LINK_KINDS, WORK_ITEM_STATUSES, WORK_ITEM_TEXT_KEYS, isOpenWorkItemStatus,
@@ -119,6 +120,20 @@ const FULL = `you have ${WORK_ITEM_LIMITS.open} open work items; close or cancel
 /** Whether a question link is still open (queued or delivered): true, false,
  *  or null when main cannot tell. */
 export type AskOpen = (handoffId: string) => boolean | null;
+
+/** That, of the handoffs on record. */
+export function askOpenOf(p: { handoff(id: string): Handoff | null | undefined }): AskOpen {
+  return (id) => {
+    try {
+      const h = p.handoff(id);
+      if (h === undefined) return null;
+      if (h === null) return false;
+      return h.status === 'queued' || h.status === 'delivered';
+    } catch {
+      return null;
+    }
+  };
+}
 
 export interface BotTextFields { title?: string; doneMeans?: string; note?: string; waitingOn?: string }
 
@@ -425,6 +440,12 @@ export function expireClosed(file: WorkItemsFile, now: number): boolean {
       createdAt: i.createdAt, updatedAt: i.updatedAt, ...(i.closedAt !== undefined ? { closedAt: i.closedAt } : {}), events: [] }];
   });
   return JSON.stringify(file.items) !== before;
+}
+
+/** Whether a bot's search finds the item (savedSearch.ts): open, or closed in
+ *  the last WORK_ITEM_LIMITS.closedDays, and not one the owner cancelled. Pure. */
+export function itemSearched(item: WorkItem, now: number): boolean {
+  return !item.cancelledByOwner && (isOpenWorkItemStatus(item.status) || (item.closedAt ?? item.updatedAt) > now - WORK_ITEM_LIMITS.closedDays * DAY);
 }
 
 /** The size of the file as atomicWriteJSON writes it (indented). */
