@@ -355,8 +355,11 @@ describe('who reads what in a room', () => {
       for (const b of [near, next]) expect(reads(b, 'task:t-2', 'ws2')).toBe(WORK_REASON);
       // So is what a turn on that task starts: a task, and a plan.
       task('t-3', abroad, 'task:t-2');
-      write('task:t-3', 'plum follow-up', 'main', {}, 'ws2');
-      write('plan:p-9', 'plum plan', abroad, { kind: 'plan', work: { bots: [abroad.id], from: 'task:t-2', ws: 'ws2', at: now } }, 'ws2');
+      for (const c of [
+        write('task:t-3', 'plum follow-up', 'main', {}, 'ws2'),
+        write('plan:p-9', 'plum plan', abroad, { kind: 'plan', work: { bots: [abroad.id], from: 'task:t-2', ws: 'ws2', at: now } }, 'ws2'),
+      // What they keep for good is what the card of t-2 said.
+      ]) expect(c.work!.root).toEqual({ from: 'general', ws: 'ws1', at: now });
       for (const t of ['task:t-2', 'task:t-3', 'plan:p-9'] as ThreadId[]) for (const b of [near, next]) expect(reads(b, t, 'ws2'), t).toBe(WORK_REASON);
       // Where no card told it either, it stays a guess on what follows too.
       started('t-4');
