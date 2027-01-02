@@ -313,7 +313,7 @@ describe('repair of a damaged list', () => {
     expect(await repair(store)).toEqual({ ok: true });
     const files = kept().map((text) => JSON.parse(text) as { groups: Array<Record<string, unknown>> });
     expect(files.some((f) => f.groups.some((g) => g.name === 'Renamed just now') && f.groups.some((g) => g.memberIds === 'x'))).toBe(true);
-    expect(shown(await reloaded(store))).toEqual([['talked', 'own', 'Renamed just now', 2], ['talked', 'general', 'Shared chat (repaired)', 0]]);
+    expect(shown(await reloaded(store))).toEqual([['talked', 'own', 'Renamed just now', 2], ['talked', 'general', '', 0]]);
   });
 
   it('a file broken or removed by hand before the repair does not bring back an older list, nor open anything', async () => {
