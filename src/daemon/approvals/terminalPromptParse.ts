@@ -1076,7 +1076,7 @@ const TITLE_MAX_ROWS = 4;
  */
 function withTitleInOneRow(rows: string[]): string[] {
   for (let i = 0; i < rows.length; i++) {
-    const at = rows[i]!.indexOf(' · from the ') + 1;
+    const at = rows[i]!.indexOf(' · from') + 1;
     if (at < 1 || SUBAGENT_SUFFIX.test(normalizePromptText(rows[i]!))) continue;
     const left: string[] = [];
     const right: string[] = [];
@@ -1086,7 +1086,7 @@ function withTitleInOneRow(rows: string[]): string[] {
       left.push(rows[k]!.slice(0, at));
       right.push(rows[k]!.slice(at));
       const title = normalizePromptText(`${left.join(' ')} ${right.join(' ')}`);
-      if (k > i && SUBAGENT_SUFFIX.test(title) && toolFromDialogTitle(title) !== undefined) {
+      if (k > i && SUBAGENT_SUFFIX.test(title) && titleBoxesCommand(title)) {
         return [...rows.slice(0, i), `${' '.repeat(indentOf(rows[i]!))}${title}`, ...rows.slice(k + 1)];
       }
     }
