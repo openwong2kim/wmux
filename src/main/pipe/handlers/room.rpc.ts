@@ -32,6 +32,7 @@
 
 import fs from 'node:fs';
 import { hasHiddenText, withoutHiddenText } from '../../../shared/botTextScan';
+import { messageLink } from '../../../shared/messageLink';
 import { getAppAsks } from '../../factory/appAsks';
 import { tellAdded, tellNothing } from '../../factory/pageCards';
 import { pageChangeShown } from '../../factory/pageWatch';
@@ -1054,7 +1055,7 @@ function searchAnswer(botId: string, conversation: string | null, ws: string, pa
     ok: true,
     workspaceId: ws,
     ...rest,
-    hits: page.hits.map(({ marks: _marks, title, snippet, ...h }) => ({ ...h, ...(told.some((x) => x.cardId === h.cardId) ? { title, snippet } : {}) })),
+    hits: page.hits.map(({ marks: _marks, title, snippet, ...h }) => ({ ...h, link: messageLink(h.cardId), ...(told.some((x) => x.cardId === h.cardId) ? { title, snippet } : {}) })),
     ...searchNote(left.length > 0, !before && apps(), reached, asksOnly && page.hits.length === 0, further),
   };
   const given = brought ? onceMarked(botId, result, 'some of these hits hold text from outside') : onceNoted(botId, result);

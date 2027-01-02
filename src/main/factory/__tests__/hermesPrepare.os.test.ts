@@ -196,7 +196,7 @@ describe('HermesPreparer', () => {
       return ok;
     });
     const failed = vi.fn();
-    const p = new HermesPreparer(run, { sleep: async () => undefined, onOptionalFailed: failed });
+    const p = new HermesPreparer(run, { now: () => 1, sleep: async () => undefined, onOptionalFailed: failed });
     const ask = () => p.ensure(dir, inst, 'hermes', {});
     await (ask() as { done: Promise<void> }).done;
     expect(ask()).toEqual({ state: 'ready', optional: 'failed' });
