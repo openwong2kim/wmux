@@ -169,7 +169,7 @@ export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: st
 }
 
 type HopRecord = Pick<Handoff, 'from' | 'to' | 'status' | 'opensThread' | 'openedIn' | 'threadId' | 'replyTo' | 'forHop' | 'turnHop' | 'askedAt'> & Partial<Pick<Handoff, 'attribution'>>;
-type WorkPorts = { task: (id: string) => Pick<LedgerEntry, 'dispatch' | 'ownerWorkspaceId'> | null | undefined; handoff: (id: string) => HopRecord | null | undefined };
+type WorkPorts = { task: (id: string) => Pick<LedgerEntry, 'dispatch' | 'ownerWorkspaceId'> | null | undefined; handoff: (id: string) => HopRecord | null | undefined; /** What a card in General kept of it. */ kept?: (threadId: ThreadId) => WorkRecord | undefined };
 
 /** Which conversation a hop said in General is of: its first hop's, over what
  *  each answers, or was sent in a turn on without naming it. That one may have
@@ -203,6 +203,10 @@ export function workRecord(threadId: ThreadId, ports: WorkPorts): WorkRecord | n
     const thread = taskOriginThread(d.threadId);
     const hop = !thread && d.handoffId ? ports.handoff(d.handoffId) ?? null : undefined;
     const said = hop?.threadId === GENERAL_THREAD ? generalOrigin(hop, ports) : undefined;
+    // A hop on the way is gone: a card that told of this one in General may have
+    // kept where it came from.
+    const kept = (hop === null || said === null) && d.handoffId ? ports.kept?.(`handoff:${d.handoffId}`) : undefined;
+    if (kept?.from && !kept.unsure) return { ...kept, bots: d.origin.botId ? [d.origin.botId] : [] };
     return {
       bots: d.origin.botId ? [d.origin.botId] : [],
       ...(said ?? { from: thread ?? GENERAL_THREAD, ws: row.ownerWorkspaceId, ...(d.askedAt !== undefined ? { at: d.askedAt } : {}) }),
@@ -1081,11 +1085,11 @@ export function createRoomModule(
   return {
     start() {
       if (getRoomWriter()) return;
-      const writer = new RoomWriter({
+      const writer: RoomWriter = new RoomWriter({
         dir: path.join(deps.wmuxDir(), 'factory', ROOMS_DIRNAME),
         readsGroup: (workspaceId, threadId, botId, at) => readsGroupChat(resolve(), workspaceId, threadId, botId, at),
         readsEveryRoom: (botId) => botReadsEveryRoom(resolve(), botId),
-        workOf: (threadId) => workRecord(threadId, { task: (id) => getTaskLedger().get(id), handoff: (id) => getHandoffRouter()?.get(id) }),
+        workOf: (threadId) => workRecord(threadId, { task: (id) => getTaskLedger().get(id), handoff: (id) => getHandoffRouter()?.get(id), kept: (t) => writer.keptWork(t, true) }),
         emit: (payload: RoomEventPayload) => {
           const win = deps.getMainWindow();
           if (win && !win.isDestroyed()) win.webContents.send(ROOM_EVENT, payload);
