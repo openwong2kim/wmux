@@ -489,8 +489,9 @@ const SEARCH_LOOK = 8;
 /** Cards that hold the words as typed, from beyond a page that has none. */
 const TYPED_MAX = 3;
 
-/** A page of a search. `reached`: it ended for its time limit at a card of then. */
-export interface RoomSearchPage { hits: RoomSearchHit[]; nextBefore: number; hasMore: boolean; reached?: number; incomplete?: { upTo?: number } }
+/** A page of a search. `reached`: it ended for its time limit at a card of then;
+ *  null where the bot read none so far. */
+export interface RoomSearchPage { hits: RoomSearchHit[]; nextBefore: number; hasMore: boolean; reached?: number | null; incomplete?: { upTo?: number } }
 
 const searchLimit = (limit: number | undefined): number => Math.max(1, Math.min(ROOM_LIMITS.SEARCH_MAX, Math.floor(limit ?? ROOM_LIMITS.SEARCH_DEFAULT)));
 
@@ -1665,7 +1666,8 @@ export class RoomWriter {
   /** A bot's search: the cards it reads in the room that hold every word
    *  (searchWords), newest first, as `search` in the rest. Guest cards are left
    *  out, and so are the cards the bot does not read there, or is kept from
-   *  (signedInStaysOut): neither a hit nor the paging tells of those.
+   *  (signedInStaysOut): neither a hit nor the paging tells of those, but for a
+   *  number to go on from where it read none before its time was over.
    *
    *  A page on which no card holds the words as they were typed looks on for the
    *  newest that do (TYPED_MAX): a cut ending finds too much at times. They come
@@ -1692,7 +1694,7 @@ export class RoomWriter {
     let hasMore = false;
     let paused = false;
     let last: RoomCard | null = null;
-    let reached: { at: number; next: number } | null = null;
+    let reached: { at: number | null; next: number } | null = null;
     for (let i = cards.length - 1, looked = 1; i >= 0; i -= 1, looked += 1) {
       const c = cards[i];
       if (c.seq >= before) continue;
@@ -1701,7 +1703,7 @@ export class RoomWriter {
         const at = clock();
         if (at - began > SEARCH_MAX_MS) {
           // On from the last card the bot reads, where there was one.
-          reached = last ? { at: last.at, next: last.seq } : { at: c.at, next: c.seq + 1 };
+          reached = last ? { at: last.at, next: last.seq } : { at: null, next: c.seq + 1 };
           break;
         }
         if (at - slice > SEARCH_SLICE_MS) {

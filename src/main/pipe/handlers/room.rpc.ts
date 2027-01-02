@@ -964,12 +964,12 @@ function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, all: T[]):
 
 /** What a bot reads beside hits without their words, and beside a page that is
  *  not all it asked for; or nothing. */
-function searchNote(left: boolean, signedIn: boolean, reached?: number, asksOnly = false): { note?: string } {
+function searchNote(left: boolean, signedIn: boolean, reached?: number | null, asksOnly = false): { note?: string } {
   const lines = [
     ...(asksOnly ? ['These words only ask: search for words that the message itself would hold, a name or a thing.'] : []),
     ...(left ? ['Hits marked outside come without their words: search again with outside: true to get them; this conversation then counts as holding outside text.'] : []),
     ...(signedIn ? ['One of the hits may hold something from a signed-in app, so this conversation now counts as one that does.'] : []),
-    ...(reached !== undefined ? [`Searched back to ${new Date(reached).toISOString().slice(0, 10)} in the time a search has: pass nextBefore back as before for older cards.`] : []),
+    ...(reached !== undefined ? [`${reached === null ? 'The time a search has is over' : `Searched back to ${new Date(reached).toISOString().slice(0, 10)} in the time a search has`}: pass nextBefore back as before for older cards.`] : []),
   ];
   return lines.length > 0 ? { note: lines.join(' ') } : {};
 }

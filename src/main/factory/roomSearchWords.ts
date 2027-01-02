@@ -8,37 +8,48 @@
 // out the cards that hold the word as it was typed (RoomWriter.searchFor).
 
 const HANGUL = /^[가-힣]+$/;
-const PARTICLE = /(?:에게서|에서|에게|한테|께서|까지|부터|보다|처럼|으로|이랑|이나|이라|라고|은|는|이|가|을|를|에|의|로|와|과|도|만|랑)$/;
-/** Those that are cut right behind a digit: 3만 and 5도 are amounts. */
-const AFTER_DIGIT = /^(?:에서|까지|부터|보다|으로|은|는|을|를|에)$/;
+const PARTICLE = /(?:에게서|에서|에게|한테|께서|까지|부터|보다|처럼|으로|이랑|이나|이라|라고|하고|마다|밖에|은|는|이|가|을|를|에|의|로|와|과|도|만|랑|께|들)$/;
+/** Behind a digit these make an amount (3만, 5도). */
+const AMOUNT = /^(?:만|도)$/;
 const TITLE = /(?:씨|님)$/;
 /** 하다 and 되다 behind a noun, in the forms a question has them. */
-const VERB = /(?:했|할|한|해|하|합|됐|될|된|돼|되|됩)(?:습니다|습니까|니다|니까|려고|었|였|겠|다|요|는|고|며|면|지|자|기|어|여|주|줘|서|던|게|까|나|네|죠|세|데|음){0,5}$/;
+const VERB = /(?:했|할|한|해|하|합|됐|될|된|돼|되|됩)(?:습니다|습니까|니다|니까|려고|더라|을까|었|였|겠|셨|시|신|실|다|요|는|고|며|면|지|자|기|어|여|야|주|줘|서|던|게|까|나|네|죠|세|데|음){0,5}$/;
 
-/** `word` without an ending, where enough of it is left; particles come one
- *  behind another (서버에서만). */
-function cut(word: string, ending: RegExp, again = false): string {
+/** `word` without an ending, where enough of it is left. */
+function cut(word: string, ending: RegExp): string {
   const at = word.search(ending);
   const left = word.slice(0, Math.max(at, 0));
-  if (at < 0 || left.length < 2 || (/\d$/.test(left) && !AFTER_DIGIT.test(word.slice(at)))) return word;
-  return again ? cut(left, ending, true) : left;
+  return at < 0 || left.length < 2 || (/\d$/.test(left) && AMOUNT.test(word.slice(at))) ? word : left;
 }
 
 /** Marks around a word of a question; not those a name has (.env, c++). */
 const MARKS = /^["'“”‘’([]+|["'“”‘’)\],.?!;:…]+$/g;
-/** A word that asks and stands in no answer. */
-const ASKS = /^(?:(?:누구|누가|언제|어디|무엇|무슨|뭐|뭘|얼마|왜|어떻게|어느)(?:에서|에|서|로|야|지|였지|였어|인지|가|를|의)?|who|when|where|what|which|why|how)$/;
+/** A word that asks and stands in no answer, and a title that stands alone. */
+const ASKS = /^(?:(?:누구|누가|언제|어디|무엇|무슨|뭐|뭘|얼마나|얼마|왜|어떻게|어떤|어느|몇)(?:시|번|개|명|월|일|분)?(?:에게서|에서|에게|한테|까지|부터|으로|이랑|랑|하고|이에요|예요|에요|이죠|죠|인가요|인가|인지|인데|입니까|였더라|더라|였나요|였나|였지|였어|쯤|에|서|로|가|를|을|이|의|은|는|도|야|지)*|(?:who|when|where|what|which|why|how)(?:['’]?s)?|씨|님)$/;
 
-/** What a query's word is looked for by: always a piece of it. Pure. */
-export function wordStem(word: string): string {
+/** What is left of a query's word, one ending less each time; the last is
+ *  what it is looked for by. Each is a piece of it. Pure. */
+function wordForms(word: string): string[] {
+  const forms = [word];
+  const add = (next: string): boolean => next !== forms[forms.length - 1] && !!forms.push(next);
   // Also behind other letters: API를, deploy했어, 1250000원에.
-  if (/[가-힣]$/.test(word)) return cut(cut(cut(word, PARTICLE, true), TITLE), VERB);
-  // releases finds release.
-  return /^[a-z]{4,}[^s\W]s$/.test(word) ? word.slice(0, -1) : word;
+  if (/[가-힣]$/.test(word)) {
+    // Particles come one behind another: 서버에서만.
+    while (add(cut(forms[forms.length - 1], PARTICLE)));
+    add(cut(forms[forms.length - 1], TITLE));
+    add(cut(forms[forms.length - 1], VERB));
+  } else if (/^[a-z]{4,}[^s\W]s$/.test(word)) add(word.slice(0, -1)); // releases finds release
+  return forms;
+}
+
+export function wordStem(word: string): string {
+  return wordForms(word).pop()!;
 }
 
 /** Where a word stands in a text in lower case, or -1. */
 type Find = (text: string) => number;
+/** `near`: what is left of it without its endings. `typed`: as it was typed, or
+ *  with the last ending alone cut off: 김하늘이 and 김하늘, not 김하. */
 export interface SearchWord { near: Find; typed: Find }
 
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -50,8 +61,13 @@ function either(word: string): Find {
   return (text) => { const at = text.indexOf(word); return at >= 0 ? at : text.indexOf(parts); };
 }
 
-/** The distinct words of a query as they stand, in lower case. */
-const wordsOf = (query: string): string[] => [...new Set(query.normalize('NFC').toLowerCase().split(/\s+/).map((word) => word.replace(MARKS, '') || word).filter(Boolean))];
+/** The distinct words of a query, in lower case; a mark that stands alone is
+ *  none, where there are others. */
+function wordsOf(query: string): string[] {
+  const raw = query.normalize('NFC').toLowerCase().split(/\s+/).filter(Boolean);
+  const words = raw.map((word) => word.replace(MARKS, '')).filter((word) => /[\p{L}\p{N}]/u.test(word));
+  return [...new Set(words.length > 0 ? words : raw)];
+}
 
 /** Whether a query has no word that an answer would hold (누가 언제). Pure. */
 export function onlyAsks(query: string): boolean {
@@ -64,8 +80,10 @@ export function searchWords(query: string): SearchWord[] {
   const all = wordsOf(query);
   const said = all.filter((word) => !ASKS.test(word));
   return (said.length > 0 ? said : all).map((word) => {
-    const typed = either(word);
-    const stem = wordStem(word);
+    const forms = wordForms(word);
+    const stem = forms[forms.length - 1];
+    const asTyped = (forms.length > 1 ? forms.slice(0, -1) : forms).map(either);
+    const typed: Find = (text) => Math.max(...asTyped.map((find) => find(text)));
     // 서버이전 finds 서버 이전.
     if (HANGUL.test(stem) && stem.length >= 4) {
       const spaced = new RegExp([...stem].join('\\s?'));

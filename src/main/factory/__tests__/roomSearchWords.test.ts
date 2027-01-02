@@ -65,7 +65,10 @@ describe('a question finds the message', () => {
     // endings one behind another, behind other letters, and a question's marks
     ['창고에서만 밀가루까지도', 'flour'], ['180도로', 'oven'], ['printer-kit을', 'version'], ['2340000원에', 'price'], ['"오븐" 온도는?', 'oven'],
     ['재료비 확정했나요', 'price'], ['재료비 확정됩니까', 'price'], ['재료비 확정하세요', 'price'], ['재료비 확정되었습니다', 'price'],
+    ['E-20931이 뭐야', 'code'], ['3.8.1로 설치', null], ['3.8.1은 installed', 'version'],
+    ['재료비 확정하셨나요', 'price'], ['재료비 확정해야', 'price'], ['기사님께 반죽', 'baker'], ['기사님들에게 반죽', 'baker'],
     // a word that only asks
+    ['이전 날짜 언제까지', 'move'], ['반죽 누구한테', 'baker'], ['반죽 담당 누구인가요?', 'baker'], ['주문은 몇월이에요', 'flour'], ["what's spring menu", 'release'], ['한서진 씨 반죽', 'baker'], ['반죽 누구 ?', 'baker'],
     ['반죽 누구야', 'baker'], ['who oven', null], ['when spring menu', 'release'],
     // every word must be there, and a longer number is another one
     ['오븐 밀가루', null], ['340000', null], ['2340', null], ['정전', null],
@@ -93,6 +96,8 @@ it('a name whose last syllable looks like a particle: who was asked for is among
   expect(page.hits.map((h) => h.title)).toEqual([...Array.from({ length: 10 }, (_, i) => `오가윤 대리 ${11 - i}`), '오가은 대리가 회계 담당이야']);
   // The paging goes by the page alone.
   expect([page.hasMore, page.nextBefore]).toEqual([true, page.hits[9].seq]);
+  // Also with a particle behind the name.
+  for (const query of ['오가은이', '오가은에게']) expect(run(query, { limit: 10 }).hits.at(-1)?.title, query).toBe('오가은 대리가 회계 담당이야');
   const rest = run('오가은', { limit: 10, before: page.nextBefore });
   expect([rest.hits.map((h) => h.title), rest.hasMore]).toEqual([['오가윤 대리 1', '오가윤 대리 0', '오가은 대리가 회계 담당이야'], false]);
 });
@@ -153,6 +158,7 @@ describe('time', () => {
     let before = page.nextBefore;
     for (let n = 0; n < 20; n += 1) {
       const next = run('plum', { clock: clock(3), before });
+      expect(next.reached ?? null, 'no day of a card it does not read').toBeNull();
       if (next.hits.length > 0) { expect(next.hits.map((h) => h.seq)).toEqual([first.seq]); return; }
       expect(next.nextBefore).toBeLessThan(before);
       before = next.nextBefore;
