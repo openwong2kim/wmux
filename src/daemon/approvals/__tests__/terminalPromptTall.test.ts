@@ -203,14 +203,14 @@ describe.each(['agent-60', 'lead-60'] as const)('a dialog taller than its pane (
       const other: PendingToolUse = { id: 'toolu_2', name: tool, input };
       t.h.uses = { ...t.h.uses, agents: new Map([...t.h.uses.agents as ReadonlyMap<string, LastCalls>, ['b2', { waiting: [other], done: [] }]]) };
       await t.hook();
-      if (allowed) expect(t.pending().choices, input.command.slice(0, 20)).toHaveLength(2);
+      if (allowed) expect(t.pending().choices, JSON.stringify(input).slice(0, 40)).toHaveLength(2);
       else await t.withoutAllow();
       // And one that comes only before the key.
       const late = make(name);
       await late.hook();
       const record = late.pending();
       late.h.uses = { ...late.h.uses, agents: new Map([...late.h.uses.agents as ReadonlyMap<string, LastCalls>, ['b2', { waiting: [other], done: [] }]]) };
-      expect((await late.press(record)).ok, input.command.slice(0, 20)).toBe(allowed);
+      expect((await late.press(record)).ok, JSON.stringify(input).slice(0, 40)).toBe(allowed);
       expect(late.h.writes).toEqual(allowed ? ['1'] : []);
     }
   });
