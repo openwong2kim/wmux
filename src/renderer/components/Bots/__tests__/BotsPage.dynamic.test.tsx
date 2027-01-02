@@ -1328,7 +1328,7 @@ describe('Bots page', () => {
     });
 
     it('opens the thread of work it stands in, at the message', async () => {
-      await openGroup('See [the report](wmux:message/c-reply)', [card({ id: 'c-reply', workspaceId: 'w1', actor: by('w1', LEAD), threadId: 'pr:github.com/acme/api#1', title: 'Reran the tests', at: 420 })]);
+      await openGroup('See [the report](wmux:message/c-reply)', [card({ id: 'c-reply', workspaceId: 'w1', actor: by('w1', LEAD), threadId: 'pr:github.com/acme/api#1', title: 'Reran the tests', at: 420 }), card({ workspaceId: 'w1', actor: by('w1', LEAD), threadId: 'pr:github.com/acme/api#1', title: 'All green', at: 430 })]);
       expect(q('[data-bots-messages] [data-room-card-id="c-reply"]')).toBeNull();
       message.mockResolvedValue({ ok: true, conversation: { kind: 'group', id: 'grp-000000a1' }, threadId: 'pr:github.com/acme/api#1', cardId: 'c-reply', cards: [], earlier: false, later: false });
       await click('c-reply');
