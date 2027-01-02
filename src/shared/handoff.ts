@@ -121,8 +121,9 @@ export interface Handoff {
  *  message and talking to each other (about twenty bot messages per owner
  *  message at most in the reference conversation). The first hops of an
  *  owner's run — bots woken by the owner's message speaking to other bots —
- *  never meet MAX_PER_RUN; they count toward it for the hops after them. */
-export const HANDOFF_LIMITS = { MAX_DEPTH: 6, MAX_PER_RUN: 32, ASK_PERSON_TTL_MS: 7 * 24 * 3600_000, MAX_RELAY: 4 } as const;
+ *  never meet MAX_PER_RUN; they count toward it for the hops after them.
+ *  MAX_PER_HOUR: what a bot puts on record outside its turns. */
+export const HANDOFF_LIMITS = { MAX_DEPTH: 6, MAX_PER_RUN: 32, MAX_PER_HOUR: 120, ASK_PERSON_TTL_MS: 7 * 24 * 3600_000, MAX_RELAY: 4 } as const;
 
 export const HANDOFF_RPC = { send: 'handoff.send', answer: 'handoff.answer', list: 'handoff.list' } as const;
 

@@ -36,7 +36,7 @@ beforeEach(() => {
     file: routinesPath(dir), now: () => clock, newId: () => `r-test${String(n += 1).padStart(6, '0')}`,
     bots: () => ({ get: () => ({ id: BOT, enabled: true }) as unknown as BotProfile }),
     wakes: () => ({ enqueue: () => ({ id: 'w-1' }) as never }), factLog: () => null,
-    rooms: () => ({ append: (c) => { cards.push(c); return null; } }),
+    rooms: () => ({ append: (c) => { cards.push(c); return null; }, post: (c) => { cards.push(c); return { ok: true } as never; } }),
     closedThread: () => closed, factoryEnabled: () => true, filesFolder: () => null, appsProblem: () => null,
     setTimer: () => 0, clearTimer: () => undefined, log: () => undefined,
   });

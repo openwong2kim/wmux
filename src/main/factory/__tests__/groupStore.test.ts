@@ -4,8 +4,16 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { atomicWriteJSON } from '../../../daemon/util/atomicWrite';
 import { GroupStore, groupsFilePath, type GroupBotRef } from '../groupStore';
+import { persisterWritesSettled } from '../versionedFile';
+
+// The real write, watched.
+vi.mock('../../../daemon/util/atomicWrite', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../daemon/util/atomicWrite')>();
+  return { ...real, atomicWriteJSON: vi.fn(real.atomicWriteJSON) };
+});
 
 let dir = '';
 /** Stores made by a test: their queued writes land before the dir goes. */
@@ -105,6 +113,18 @@ describe('GroupStore', () => {
     const again = r.make();
     again.load();
     expect(again.list()).toEqual([]);
+  });
+
+  it('saves a change to the disk itself, so a power loss does not bring an earlier list back', async () => {
+    const r = rig();
+    const made = r.store.create({ workspaceId: 'ws1', name: 'Ship', memberIds: [A, B, C] });
+    if (!made.ok) throw new Error('refused');
+    await r.store.flush();
+    vi.mocked(atomicWriteJSON).mockClear();
+    r.store.update(made.group.id, { memberIds: [A, B] });
+    // The save the change asked for, and no other.
+    await persisterWritesSettled();
+    expect(vi.mocked(atomicWriteJSON).mock.calls.map(([file, , opts]) => [file, opts])).toEqual([[r.file, { durable: true }]]);
   });
 
   it('reads members that are bots of the workspace now; a deleted bot drops out', () => {

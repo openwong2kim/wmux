@@ -23,6 +23,7 @@ import path from 'node:path';
 import { BOT_FILES_LIST_MAX, type BotFileReadResult, type BotFileRef, type BotFileRow, type BotFilesList } from '../../shared/botFilesList';
 import { ROOM_FILE_LIMITS } from '../../shared/roomFiles';
 import { isQuietNotice, type RoomCard } from '../../shared/room';
+import { withoutMessageLinks } from '../../shared/messageLink';
 import { contentHash, type BotFileRecord, type BotFileRecords } from './botFileRecords';
 import { checkBotFolderPath } from './botFolderPath';
 import { isRoomFileText, readRegularFile, roomFileMediaType, roomFileName } from './roomFiles';
@@ -49,8 +50,10 @@ export interface BotFilesSources {
 export const cardOfBot = (c: RoomCard, botId: string): boolean => (c.actor.kind === 'bot' ? c.actor.botId === botId : c.actor.kind === 'system' && !!c.routineRun && c.refs?.botId === botId);
 
 const isReport = (c: RoomCard): boolean => !!c.routineRun && REPORT_KINDS.has(c.kind) && !isQuietNotice(c);
-/** What the card says: a title may be all of it, or the body's first line too. */
-function reportText(c: RoomCard): string {
+/** What the card says: a title may be all of it, or the body's first line too.
+ *  As a file it may be saved elsewhere, so a link to a message is its label. */
+function reportText(card: RoomCard): string {
+  const c = { title: withoutMessageLinks(card.title), body: withoutMessageLinks(card.body ?? '') };
   if (!c.body) return c.title;
   const first = c.body.trimStart().split('\n', 1)[0].replace(/^[#*\s]+|[*\s]+$/g, '');
   return first === c.title ? c.body : `${c.title}\n\n${c.body}`;

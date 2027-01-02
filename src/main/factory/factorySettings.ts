@@ -150,7 +150,7 @@ export class FactorySettingsStore {
   private readonly persister: FilePersister;
 
   constructor(private readonly file: string) {
-    this.persister = createFilePersister(file, () => this.settings);
+    this.persister = createFilePersister(file, () => this.settings, { durable: true });
   }
 
   /** Read the file (missing → defaults). Throws on another version. */

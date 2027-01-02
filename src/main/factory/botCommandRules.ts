@@ -76,7 +76,7 @@ export class BotCommandRulesStore {
   private readonly locked: boolean;
 
   constructor(private readonly file: string) {
-    this.persister = createFilePersister(file, () => ({ version: BOT_COMMAND_RULES_VERSION, bots: Object.fromEntries(this.rules), off: [...this.off] }));
+    this.persister = createFilePersister(file, () => ({ version: BOT_COMMAND_RULES_VERSION, bots: Object.fromEntries(this.rules), off: [...this.off] }), { durable: true });
     let locked = false;
     try {
       const raw = readVersionedFile(file, BOT_COMMAND_RULES_VERSION);

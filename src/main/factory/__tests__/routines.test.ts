@@ -46,7 +46,7 @@ function track(s: RoutineStore): RoutineStore {
   return s;
 }
 
-function rig(over: { files?: boolean; foldersOf?: () => string[] | null; bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined; closedThread?: () => 'left' | 'deleted' | 'unreadable' | 'other' | null } = {}) {
+function rig(over: { files?: boolean; foldersOf?: () => string[] | null; bots?: BotProfile[]; enabled?: boolean; replyTo?: (botId: string, workspaceId: string, threadId: string) => string | undefined; closedThread?: (bot: { id: string }, thread: string) => 'left' | 'deleted' | 'unreadable' | 'other' | null } = {}) {
   const bots = over.bots ?? [profile(A), profile(B)];
   const facts: FactDraft[] = [];
   const wakes: WakeEnqueueInput[] = [];
@@ -55,7 +55,8 @@ function rig(over: { files?: boolean; foldersOf?: () => string[] | null; bots?: 
   const events: BotEventPayload[] = [];
   const timers: Array<{ fn: () => void; ms: number }> = [];
   let n = 0;
-  const state = { enabled: over.enabled ?? true, missed: 0 };
+  const state = { enabled: over.enabled ?? true, missed: 0, full: false };
+  const keys = new Set<string>();
   const make = () => track(new RoutineStore({
     file: routinesPath(dir),
     now: () => clock,
@@ -66,7 +67,18 @@ function rig(over: { files?: boolean; foldersOf?: () => string[] | null; bots?: 
       drop: (id: string) => { const w = queued.find((x) => x.id === id); if (w) w.state = 'dropped'; return (w ?? null) as never; },
     }),
     factLog: () => ({ append: (d) => { facts.push(d); return null; } }),
-    rooms: () => ({ append: (c, extra) => { cards.push(extra?.replyTo ? { ...c, replyTo: extra.replyTo } as RoomCardInput : c); return null; } }),
+    rooms: () => ({
+      append: (c, extra) => { cards.push(extra?.replyTo ? { ...c, replyTo: extra.replyTo } as RoomCardInput : c); return null; },
+      post: (c) => {
+        if (state.full) throw new Error('disk full');
+        const key = c.clientPostId as string;
+        if (keys.has(key)) return { ok: true, duplicate: true } as never;
+        keys.add(key);
+        cards.push(c);
+        return { ok: true } as never;
+      },
+      find: (_ws, match) => (cards.toReversed().find((c) => match(c as never)) ?? null) as never,
+    }),
     ...(over.replyTo ? { replyTo: over.replyTo } : {}),
     ...(over.closedThread ? { closedThread: over.closedThread } : {}),
     ...(over.foldersOf ? { foldersOf: over.foldersOf } : {}),
@@ -305,6 +317,113 @@ describe('RoutineStore', () => {
     r.store.couldNotStart({ id: 'w', botId: A, workspaceId: 'ws-1', reason: { kind: 'routine', routineId: made.routine.id, dueAt: clock }, priority: 2, enqueuedAt: 1, attempts: 0, state: 'dropped', dropped: { code: 'queue_full' } });
     r.store.pause({ kind: 'owner' }, made.routine.id, true);
     expect(r.cards.slice(1).map((c) => c.threadId)).toEqual([`dm:${A}`, `dm:${A}`]);
+  });
+
+  it('a move is told again though the count of them was lost, as by an older wmux', async () => {
+    let closed: 'left' | null = null;
+    const r = rig({ closedThread: () => closed });
+    const made = set(r, A, { threadId: 'group:grp-0000aaaa' });
+    if (!made.ok) throw new Error('create');
+    await r.store.flush();
+    const before = fs.readFileSync(routinesPath(dir), 'utf8');
+    for (const now of ['left', null] as const) { closed = now; clock += HOUR; r.store.tick(); }
+    await r.store.flush();
+    fs.writeFileSync(routinesPath(dir), before);
+    const again = r.make();
+    again.load();
+    for (const now of ['left', 'left', null] as const) { closed = now; clock += HOUR; again.tick(); }
+    const said = () => r.cards.filter((c) => c.title.startsWith('Routine reports here')).map((c) => c.title.split(':')[0].split(' ').at(-1));
+    expect(said()).toEqual(['now', 'again', 'now', 'again']);
+    // An older wmux told of its way back with a card that has no key.
+    closed = 'left';
+    clock += HOUR;
+    again.tick();
+    await again.flush();
+    const told = r.cards.filter((c) => c.title.startsWith('Routine reports here again')).at(-1)!;
+    r.cards.push({ ...told, clientPostId: undefined } as RoomCardInput);
+    fs.writeFileSync(routinesPath(dir), before);
+    const third = r.make();
+    third.load();
+    clock += HOUR;
+    third.tick();
+    expect(said().slice(-3)).toEqual(['now', 'again', 'now']);
+  });
+
+  it('set for General while that is a group chat its bot is not in, it is kept in the 1:1 from the start', () => {
+    let closed: 'left' | 'unreadable' | null = 'left';
+    const r = rig({ closedThread: (_bot, thread) => (thread === 'general' ? closed : null) });
+    for (const params of [{}, { threadId: 'general' }]) expect(set(r, A, params)).toMatchObject({ ok: true, routine: { threadId: `dm:${A}` } });
+    // One that is there already is only away for now, also when its words change.
+    closed = null;
+    const made = set(r, A, {});
+    if (!made.ok) throw new Error('create');
+    closed = 'left';
+    expect(set(r, A, { routineId: made.routine.id, prompt: 'Other words.' })).toMatchObject({ ok: true, routine: { prompt: 'Other words.' } });
+    expect(r.store.get(made.routine.id)?.threadId).toBeUndefined();
+    // Only for now: it is set where it was asked for.
+    for (const now of ['unreadable', null] as const) { closed = now; const s = set(r, A, {}); expect(s.ok && s.routine.threadId).toBeUndefined(); }
+  });
+
+  it('a change that names no thread leaves the routine where it is, in the 1:1 too', () => {
+    let closed: 'left' | null = 'left';
+    const r = rig({ closedThread: (_bot, thread) => (thread === 'general' ? closed : null) });
+    for (const [params, at] of [[{}, `dm:${A}`], [{ threadId: 'group:grp-0000aaaa' }, 'group:grp-0000aaaa']] as const) {
+      closed = 'left';
+      const made = set(r, A, params);
+      if (!made.ok) throw new Error('create');
+      closed = null;
+      expect(set(r, A, { routineId: made.routine.id, prompt: 'Other words.' }), at).toMatchObject({ ok: true, routine: { prompt: 'Other words.', threadId: at } });
+      expect(set(r, A, { routineId: made.routine.id, threadId: 'general' })).toMatchObject({ ok: true, routine: { threadId: 'general' } });
+    }
+  });
+
+  it('a move counts as told once its card is stored, and a quit right after it tells it no second time', async () => {
+    let closed: 'left' | null = null;
+    const r = rig({ closedThread: () => closed });
+    const made = set(r, A, { threadId: 'group:grp-0000aaaa' });
+    if (!made.ok) throw new Error('create');
+    await r.store.flush();
+    const before = fs.readFileSync(routinesPath(dir), 'utf8');
+    const said = () => r.cards.filter((c) => c.title.startsWith('Routine reports here')).map((c) => [c.title.split(':')[0], c.threadId]);
+    closed = 'left';
+    r.state.full = true;
+    clock += HOUR;
+    r.store.tick();
+    // It runs in the 1:1 all the same.
+    expect([said(), r.wakes.at(-1)?.threadId]).toEqual([[], `dm:${A}`]);
+    r.state.full = false;
+    clock += HOUR;
+    r.store.tick();
+    const moved = ['Routine reports here now', `dm:${A}`];
+    expect(said()).toEqual([moved]);
+    // The card was stored, and what says that it was is lost.
+    await r.store.flush();
+    const after = fs.readFileSync(routinesPath(dir), 'utf8');
+    fs.writeFileSync(routinesPath(dir), before);
+    const again = r.make();
+    again.load();
+    clock += HOUR;
+    again.tick();
+    expect(said()).toEqual([moved]);
+    // The way back the same, and the next move is told again.
+    fs.writeFileSync(routinesPath(dir), after);
+    const third = r.make();
+    third.load();
+    const back = ['Routine reports here again', 'group:grp-0000aaaa'];
+    for (const [now, full] of [[null, true], [null, false], [null, false], ['left', false]] as const) { closed = now; r.state.full = full; clock += HOUR; third.tick(); }
+    expect(said()).toEqual([moved, back, moved]);
+  });
+
+  it('one set in General, which names no thread, moves as one in any other group chat', () => {
+    const asked: string[] = [];
+    let closed: 'left' | null = null;
+    const r = rig({ closedThread: (_bot, thread) => { asked.push(thread); return closed; } });
+    if (!set(r, A).ok) throw new Error('create');
+    closed = 'left';
+    clock += HOUR;
+    r.store.tick();
+    expect([r.wakes.at(-1)?.threadId, new Set(asked)]).toEqual([`dm:${A}`, new Set(['general'])]);
+    expect(r.cards.filter((c) => c.title.startsWith('Routine reports here now')).map((c) => c.threadId)).toEqual([`dm:${A}`]);
   });
 
   it('fires when due: a directed schedule.fired fact and a routine wake for its bot only; then the next slot', () => {
