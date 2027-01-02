@@ -419,13 +419,14 @@ export function botReadsEveryRoom(ports: Partial<FactoryRoomPorts>, botId: strin
 }
 
 /** Whether a bot reads the group chat living in a thread of a room: one of
- *  its members now, or a Coordinator, which reads every room. A group chat
- *  that was deleted is read by none, in `general` what was said up to then
+ *  its members now, or a Coordinator, which reads every room; one that a
+ *  repair left without bots is read by none. A group chat that was
+ *  deleted is read by none, in `general` what was said up to then
  *  (`at`, default now); a `general` that never was one by every bot. */
 export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: string, threadId: ThreadId, botId: string, at = Infinity): boolean {
   const group = ports.groups?.byThread(workspaceId, threadId);
   if (!group) return threadId === GENERAL_THREAD && at > (ports.groups?.roomGroupUntil?.(workspaceId) ?? -Infinity);
-  return group.memberIds.includes(botId) || botReadsEveryRoom(ports, botId);
+  return group.memberIds.includes(botId) || (!group.repaired && botReadsEveryRoom(ports, botId));
 }
 
 /** Why a bot may not name this thread for what it posts, the routines it sets
@@ -1466,13 +1467,13 @@ export class RoomWriter {
   }
 
   /** What a card of this work kept of it: an unsure origin only where no card
-   *  has another. */
-  private keptWork(threadId: ThreadId): WorkRecord | undefined {
+   *  has another. `inGeneral`: cards that tell of it in General alone. */
+  keptWork(threadId: ThreadId, inGeneral = false): WorkRecord | undefined {
     let unsure: WorkRecord | undefined;
     for (const state of this.rooms.values()) {
       for (let i = state.cards.length - 1; i >= 0; i -= 1) {
         const c = state.cards[i];
-        if (!c.work || workIdOf(c) !== threadId) continue;
+        if (!c.work || workIdOf(c) !== threadId || (inGeneral && c.threadId !== GENERAL_THREAD)) continue;
         if (!c.work.unsure) return c.work;
         unsure ??= c.work;
       }
@@ -1486,10 +1487,11 @@ export class RoomWriter {
   }
 
   /** Where the work a bot starts in General comes from: with a handoff its turn
-   *  is on, the conversation that was said in; where that is gone, this General
-   *  only as far as nothing else tells. */
+   *  is on, the conversation that was said in, by its record or what a card of
+   *  it kept; else this General, only as far as nothing else tells. */
   originInGeneral(bot: { botId: string; workspaceId: string }, at: number, handoffId: string | undefined): WorkRecord {
-    const said = handoffId ? this.workOn(`handoff:${handoffId}`) : null;
+    const hop = handoffId ? `handoff:${handoffId}` as ThreadId : null;
+    const said = hop ? this.workOn(hop) ?? this.keptWork(hop, true) : null;
     return { ...(said?.from ? said : { from: GENERAL_THREAD, ws: bot.workspaceId, at, ...(handoffId && !said ? { unsure: true as const } : {}) }), bots: [bot.botId] };
   }
 
