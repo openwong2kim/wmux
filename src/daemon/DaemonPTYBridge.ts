@@ -34,6 +34,7 @@ import type { SelfReport, SelfReportPeer, SelfReportResult } from '../shared/age
 import { noteScreenOutput } from './screenCheckpoint';
 import { isLoopSaturated } from './loopSaturation';
 import type { DeskAnswerKey } from './approvals/deskAnswer';
+import { unfinishedSequence } from './tallLook';
 
 /**
  * #1965 — the answer the daemon gives the bundled OpenConsole's startup DA1.
@@ -341,6 +342,9 @@ export class DaemonPTYBridge extends EventEmitter {
   /** The output held back (holdOutput), null while none is. */
   private heldOutputChunks: HeldOutputChunk[] | null = null;
   private heldOutputTap: ((data: string) => void) | null = null;
+  private heldOutputFilter: ((output: string) => string) | null = null;
+  /** The start of an escape sequence releaseOutput ended in: it goes out with the next chunk. */
+  private unfinishedOutput = '';
   private takeHeldOutput: ((chunk: HeldOutputChunk) => void) | null = null;
   /**
    * When the program's current root state was last applied (0 = never). A
@@ -573,25 +577,32 @@ export class DaemonPTYBridge extends EventEmitter {
   /**
    * Keep the output back, whole and in order, until releaseOutput: no viewer,
    * detector or scrollback sees any of it. For the moment a program draws on
-   * another size than the pane's (tallLook.ts). `tap` hears it meanwhile.
+   * another size than the pane's (tallLook.ts). `tap` hears it meanwhile;
+   * `filter` says what of it is handed on, also when the program ends first.
    */
-  holdOutput(tap: (data: string) => void): void {
+  holdOutput(tap: (data: string) => void, filter: (output: string) => string): void {
     this.flushPendingDetection();
     this.heldOutputChunks ??= [];
     this.heldOutputTap = tap;
+    this.heldOutputFilter = filter;
   }
 
   /**
-   * Hand on what holdOutput kept back, or what `filter` leaves of it. It is a
-   * resize's repaint, not new work of the agent.
+   * Hand on what holdOutput's filter leaves of what was kept back. It is a
+   * resize's repaint, not new work of the agent. An escape sequence not finished
+   * yet waits for its end, or the rest of it would be shown as text.
    */
-  releaseOutput(filter?: (output: string) => string): void {
+  releaseOutput(): void {
     let held = this.heldOutputChunks;
+    const filter = this.heldOutputFilter;
+    this.heldOutputFilter = null;
     this.heldOutputChunks = null;
     this.heldOutputTap = null;
     if (!held || held.length === 0) return;
     const all = held.map((chunk) => chunk.data).join('');
-    const left = filter ? filter(all) : all;
+    this.unfinishedOutput = unfinishedSequence(all);
+    const whole = all.slice(0, all.length - this.unfinishedOutput.length);
+    const left = filter ? filter(whole) : whole;
     if (left !== all) held = left ? [{ data: left, bytes: Buffer.from(left) }] : [];
     this.agentDetector?.invalidateApprovalScreen();
     this.lastResizeAtMs = Date.now();
@@ -3259,12 +3270,15 @@ export class DaemonPTYBridge extends EventEmitter {
 
     // PTY data handler
     const onOutput = (data: string, nativeChunk?: NativeOutputChunk, keep?: () => boolean) => {
+      const start = this.unfinishedOutput;
+      this.unfinishedOutput = '';
       if (this.heldOutputChunks) {
-        this.heldOutputChunks.push({ data, bytes: bytesOf(data, nativeChunk) });
-        this.heldOutputTap?.(data);
+        this.heldOutputChunks.push({ data: start + data, bytes: Buffer.concat([Buffer.from(start), bytesOf(data, nativeChunk)]) });
+        this.heldOutputTap?.(start + data);
         return;
       }
-      takeOutput(data, nativeChunk, keep);
+      if (start) takeOutput(start + data, undefined, undefined, Buffer.concat([Buffer.from(start), bytesOf(data, nativeChunk)]));
+      else takeOutput(data, nativeChunk, keep);
     };
     const takeOutput = (data: string, nativeChunk?: NativeOutputChunk, keep?: () => boolean, bytes?: Buffer) => {
       // Ahead of the mute check: a recovered session is muted at spawn, and
@@ -3667,6 +3681,8 @@ export class DaemonPTYBridge extends EventEmitter {
     this.awaitingHuman = false;
     this.heldOutputChunks = null;
     this.heldOutputTap = null;
+    this.heldOutputFilter = null;
+    this.unfinishedOutput = '';
     this.takeHeldOutput = null;
     this.outputInterpreter?.dispose();
     this.outputInterpreter = null;

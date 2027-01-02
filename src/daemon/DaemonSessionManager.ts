@@ -1692,7 +1692,7 @@ export class DaemonSessionManager extends EventEmitter {
       if (managed.bridge.isMuted) managed.resizedWhileMuted = true;
       managed.ptyProcess.resize(safeCols, safeRows);
       // It ends a look at the tall screen: this size stays.
-      if (managed.tallLook) managed.tallLook.resized = true;
+      managed.tallLook?.takeSize();
       managed.meta.cols = safeCols;
       managed.meta.rows = safeRows;
       // Provisional while an attached viewer's replay is not out: no terminal

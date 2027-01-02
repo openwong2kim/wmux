@@ -44,7 +44,7 @@ describe.skipIf(process.platform === 'win32')('a tall look on a real PTY', () =>
     managed.ptyProcess.write(`exec '${process.execPath}' '${script}'\r`);
     await until(() => heard.join('').includes('drawing 0 on 24 rows'));
     for (let i = 0; i < 2; i++) {
-      const read = await lookTall({ pane: () => manager.getSession('pane'), allowed: () => true });
+      const read = await lookTall({ pane: () => manager.getSession('pane'), allowed: () => true, inFront: async () => true });
       expect(read).toMatchObject({ cols: 60, output: expect.stringContaining(`drawing ${1 + 2 * i} on ${TALL_ROWS} rows`) });
       expect(managed.meta).toMatchObject({ cols: 60, rows: 24 });
       expect(managed.ptyProcess.rows).toBe(24);
@@ -55,7 +55,7 @@ describe.skipIf(process.platform === 'win32')('a tall look on a real PTY', () =>
     expect(resizes).toBe(0);
 
     // The owner's size in between stays.
-    const run = lookTall({ pane: () => manager.getSession('pane'), allowed: () => true });
+    const run = lookTall({ pane: () => manager.getSession('pane'), allowed: () => true, inFront: async () => true });
     await until(() => managed.tallLook !== undefined);
     manager.resizeSession('pane', 60, 30);
     expect(await run).toBeNull();

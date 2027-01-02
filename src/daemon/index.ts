@@ -132,7 +132,7 @@ import { parseBotPromptPushRows, type BotPromptPushRow } from '../shared/botProm
 import { readPendingToolUse } from './transcript/pendingToolUse';
 import { AgentToolUsesReader } from './transcript/agentToolUses';
 import { processStartedAt } from './transcript/agentProcessStart';
-import { lookTall, TALL_ROWS } from './tallLook';
+import { lookTall, paneIsCalm, TALL_ROWS } from './tallLook';
 import { STALL_AGENT, StallWatch, lastHumanPrompt, readTranscriptTail, spinnerTokenCount, stopAndPrefill } from './transcript/stallWatch';
 import { isClaudeFamilyAgent } from './approvals/terminalPrompt';
 import { StateWriter, scrubPersistedCredentials, detachedExpired } from './StateWriter';
@@ -1063,20 +1063,28 @@ async function readTallPromptOf(
   sessionId: string,
 ): Promise<{ rows: readonly string[]; cols: number } | 'busy' | null> {
   const pid = claudePid?.(sessionId);
-  if (pid === undefined || (await processHoldsForeground(pid)) !== true) return null;
+  if (pid === undefined) return 'busy';
   const read = await lookTall({
     pane: () => {
       const managed = sessionManager.getSession(sessionId);
       return managed && (managed.meta.state === 'attached' || managed.meta.state === 'detached') ? managed : undefined;
     },
-    allowed: (managed) => claudePid?.(sessionId) === pid && managed.bridge.outputModes?.altScreen === true,
+    allowed: (managed) => claudePid?.(sessionId) === pid && mayLookTall(managed),
+    inFront: async () => (await processHoldsForeground(pid)) === true,
   });
   if (read === 'busy' || read === null) return read;
+  // Right as the size is back: whatever comes later is another drawing.
+  const bytes = sessionManager.getSession(sessionId)?.ringBuffer.totalBytesWritten ?? -1;
   const outcome = await generateTextSnapshot({
     cols: read.cols, rows: TALL_ROWS, scrollback: 0, initial: Buffer.from(`\x1b[?1049h${read.output}`),
   });
-  return outcome.ok ? { rows: outcome.rows.map((row) => row.text), cols: read.cols } : null;
+  return outcome.ok ? { rows: outcome.rows.map((row) => row.text), cols: read.cols, bytes } : null;
 }
+
+/** The panes are on their way to the next daemon (daemon.handOver): each leaves with its own size. */
+let panesLeaving = false;
+
+const mayLookTall = (managed: ManagedSession): boolean => !panesLeaving && !shuttingDown && managed.bridge.outputModes?.altScreen === true;
 
 /** A pane's state right now, read synchronously just before a driver's write. */
 function promptScreenMarkOf(sessionManager: DaemonSessionManager, sessionId: string): PromptScreenMark | null {
@@ -1174,7 +1182,13 @@ function createApprovalRegistry(sessionManager: DaemonSessionManager): ApprovalR
     // first await, so the revision and incarnation below are the same instant.
     readPromptScreen: (sessionId) => readPromptScreenOf(sessionManager, sessionId),
     // Not on Windows: ConPTY draws on a resize by itself, which is not measured.
-    ...(process.platform === 'win32' ? {} : { readTallPrompt: (sessionId: string) => readTallPromptOf(sessionManager, sessionId) }),
+    ...(process.platform === 'win32' ? {} : { 
+      readTallPrompt: (sessionId: string) => readTallPromptOf(sessionManager, sessionId),
+      tallPromptReady: (sessionId: string) => {
+        const managed = sessionManager.getSession(sessionId);
+        return !!managed && claudePid?.(sessionId) !== undefined && paneIsCalm(managed) && mayLookTall(managed);
+      },
+    }),
     // The pane's own Claude transcript (the projector's containment-checked
     // path): its latest tool call still waiting for a result.
     pendingToolUse: (sessionId) => {
@@ -9301,9 +9315,8 @@ function registerRpcHandlers(
   /** Why the panes cannot leave this daemon now, or null. What it names lives in this process and would end with it. */
   const handoverBlocker = (): string | null => {
     if (shuttingDown) return 'the daemon is stopping';
-    for (const { meta, tallLook } of sessionManager.listManagedSessions()) {
+    for (const { meta } of sessionManager.listManagedSessions()) {
       if (meta.state !== 'attached' && meta.state !== 'detached') continue;
-      if (tallLook) return 'a dialog is being read';
       if (automationEngine?.ownsPane(meta.id) || isHeadlessPane(meta.id)) return 'an automation is running';
       if (codexPaneRelays.liveSelection(meta.id, sessionManager.getSession(meta.id)).live) return 'a Codex pane is connected through the daemon';
     }
@@ -9323,7 +9336,7 @@ function registerRpcHandlers(
     const live = () => sessionManager.listManagedSessions()
       .filter(({ meta }) => meta.state === 'attached' || meta.state === 'detached')
       .map(({ meta, ptyProcess }) => ({ id: meta.id, pid: meta.pid, handover: (ptyProcess as TerminalPty).handover }));
-    // A tall look (tallLook.ts) is over in less than a second; the pane leaves with its own size.
+    // One that runs (tallLook.ts) is over in some two seconds at most.
     while (sessionManager.listManagedSessions().some((m) => m.tallLook)) await new Promise((resolve) => { setTimeout(resolve, 20); });
     let reason = handoverBlocker();
     let again: true | undefined;
@@ -9350,7 +9363,11 @@ function registerRpcHandlers(
   // One move at a time: whoever asks during one gets its answer. A second would
   // stop and start the same panes' output across the first.
   let moving: ReturnType<typeof handOver> | null = null;
-  pipeServer.onRpc('daemon.handOver', (params) => (moving ??= handOver(params).finally(() => { moving = null; })));
+  pipeServer.onRpc('daemon.handOver', (params) => {
+    // No look at a tall dialog begins from here on, unless the panes stay.
+    panesLeaving = true;
+    return (moving ??= handOver(params).finally(() => { moving = null; panesLeaving = false; }));
+  });
 }
 
 let ableToHandOver: boolean | undefined;

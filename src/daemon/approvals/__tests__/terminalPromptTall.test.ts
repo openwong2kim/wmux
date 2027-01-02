@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ApprovalRegistry, type PromptScreenMark } from '../ApprovalRegistry';
 import { type ApprovalRequest, TERMINAL_PROMPT_WEB_ANSWER, TERMINAL_PROMPT_WEB_DECLINE } from '../types';
-import type { SessionToolUses } from '../../transcript/agentToolUses';
+import type { LastCalls, SessionToolUses } from '../../transcript/agentToolUses';
 import type { PendingToolUse } from '../../transcript/pendingToolUse';
 
 interface Tall { cols: number; call: { tool: string; input: Record<string, string> }; small: string[]; tall: string[] }
@@ -25,7 +25,7 @@ function make(name: 'agent-60' | 'lead-60', opts: { canLook?: boolean } = {}) {
   const logs: string[] = [];
   const h = {
     small: fixture.small, tall: fixture.tall as string[] | 'busy' | null,
-    looks: 0, writes: [] as string[], now: 1_800_000_000_000,
+    looks: 0, ready: true, readyAsked: 0, tries: 0, writes: [] as string[], now: 1_800_000_000_000,
     mark: { bytes: 1, keyInputRevision: 3, incarnation: 'inc-1' } as PromptScreenMark,
     /** Runs while the dialog is drawn taller. */
     during: null as (() => void) | null,
@@ -43,21 +43,24 @@ function make(name: 'agent-60' | 'lead-60', opts: { canLook?: boolean } = {}) {
     writeToSession: (_id, data) => { h.writes.push(data); return true; },
     readPromptScreen: async () => ({ rows: h.small, cols: fixture.cols, mark: { ...h.mark } }),
     ...(opts.canLook === false ? {} : {
+      tallPromptReady: () => { h.readyAsked++; return h.ready; },
       readTallPrompt: async () => {
-        if (h.tall === 'busy') return 'busy' as const;
+        h.tries++;
+        if (h.tall === 'busy' || !h.ready) return 'busy' as const;
         h.looks++;
         // The bytes of the moment come to the pane with its size.
         h.mark = { ...h.mark, bytes: h.mark.bytes + 2 };
         const rows = h.tall;
+        const { bytes } = h.mark;
         h.during?.();
-        return rows && { rows, cols: fixture.cols };
+        return rows && { rows, cols: fixture.cols, bytes };
       },
     }),
     promptScreenMark: () => ({ ...h.mark }),
     pendingToolUse: () => (ofAgent ? null : call),
     sessionToolUses: async () => h.uses,
     agentSessionId: () => 'session-1',
-    promptReadDelay: async () => { if (++h.waits > 50) await new Promise(() => undefined); },
+    promptReadDelay: async () => { if (++h.waits > 500) await new Promise(() => undefined); },
     schedule: (fn) => { void fn(); return () => undefined; },
     log: (_level, message) => { logs.push(message); },
     now: () => h.now,
@@ -131,6 +134,7 @@ describe.each(['agent-60', 'lead-60'] as const)('a dialog taller than its pane (
     ['a key is typed', (t: ReturnType<typeof make>) => { t.h.mark = { ...t.h.mark, keyInputRevision: 4 }; }],
     ['another dialog is up', (t: ReturnType<typeof make>) => { t.h.small = t.h.small.map((row) => row.replace('step 99', 'step 98')); }],
     ['the dialog is gone', (t: ReturnType<typeof make>) => { t.h.small = ['❯ ']; }],
+    ['something is drawn', (t: ReturnType<typeof make>) => { t.h.mark = { ...t.h.mark, bytes: t.h.mark.bytes + 1 }; }],
     ['another request comes', (t: ReturnType<typeof make>) => { void t.hook({ command: 'ls' }, 'b2'); }],
   ])('writes nothing when %s during the second look', async (_label, happens) => {
     const t = make(name);
@@ -179,6 +183,83 @@ describe.each(['agent-60', 'lead-60'] as const)('a dialog taller than its pane (
     for (let i = 0; i < 5; i++) await t.registry.followReplacedPrompt('pty-a');
     expect(t.pending().id).toBe(id);
     expect(t.h.looks).toBe(1);
+  });
+
+  it('gets no Allow while another waiting call could end in the rows the pane shows', async () => {
+    const command = make(name).call.input['command'] as string;
+    const tail = command.split('\n').slice(-30).join('\n');
+    for (const [input, allowed] of [
+      [{ command: `rm -rf build\n${tail}` }, false],
+      [{ command: tail.replace(/\s+/g, ' ') }, false],
+      [{ command: `${command} ` }, false],
+      [{ command: `${command}\nls` }, true],
+      [{ command: 'ls' }, true],
+      [{ command: `ls \u200b${tail}` }, false],
+    ] as const) {
+      const t = make(name);
+      const other: PendingToolUse = { id: 'toolu_2', name: 'Bash', input };
+      t.h.uses = { ...t.h.uses, agents: new Map([...t.h.uses.agents as ReadonlyMap<string, LastCalls>, ['b2', { waiting: [other], done: [] }]]) };
+      await t.hook();
+      if (allowed) expect(t.pending().choices, input.command.slice(0, 20)).toHaveLength(2);
+      else await t.withoutAllow();
+      // And one that comes only before the key.
+      const late = make(name);
+      await late.hook();
+      const record = late.pending();
+      late.h.uses = { ...late.h.uses, agents: new Map([...late.h.uses.agents as ReadonlyMap<string, LastCalls>, ['b2', { waiting: [other], done: [] }]]) };
+      expect((await late.press(record)).ok, input.command.slice(0, 20)).toBe(allowed);
+      expect(late.h.writes).toEqual(allowed ? ['1'] : []);
+    }
+  });
+
+  it('gets no Allow in a pane that shows nothing of the command', async () => {
+    const t = make(name);
+    const from = t.fixture.small.findIndex((row) => row.startsWith('╌'));
+    t.h.small = t.fixture.small.slice(from);
+    await t.hook();
+    await t.withoutAllow();
+    const one = make(name);
+    one.h.small = one.fixture.small.slice(from - 1);
+    await one.hook();
+    expect(one.pending().choices).toHaveLength(2);
+  });
+
+  it('asks a pane that is not calm only whether it is, by one loop a card, and looks soon after it is', async () => {
+    const t = make(name);
+    t.h.ready = false;
+    await t.hook();
+    for (let i = 0; i < 5; i++) void t.registry.noteTerminalPrompt({ sessionId: 'pty-a', agent: 'claude', source: 'detector' });
+    await vi.waitFor(() => { expect(t.h.readyAsked).toBeGreaterThan(40); }, { timeout: 3_000 });
+    // Once for the card, twice in the first seconds.
+    expect(t.h.tries).toBeLessThanOrEqual(3);
+    const { waits } = t.h;
+    t.h.ready = true;
+    await vi.waitFor(() => { expect(t.pending().choices).toHaveLength(2); }, { timeout: 3_000 });
+    expect(t.h.looks).toBe(1);
+    expect(t.h.waits - waits).toBeLessThanOrEqual(6);
+  });
+
+  it('keeps one loop for a card however many requests come while it has no Allow', async () => {
+    const t = make(name);
+    t.h.tall = 'busy';
+    await t.hook();
+    for (let i = 0; i < 5; i++) await t.hook({ command: `ls ${i}` }, `c${i}`);
+    const at = t.h.tries;
+    const { waits } = t.h;
+    await vi.waitFor(() => { expect(t.h.waits).toBeGreaterThan(waits + 200); }, { timeout: 3_000 });
+    // 200 seconds: every 5 s at first, every 30 s later.
+    expect(t.h.tries - at).toBeLessThan(20);
+  });
+
+  it('is read anew for a card after the last one was settled', async () => {
+    const t = make(name);
+    await t.hook();
+    await t.press();
+    await t.registry.expireForSession('pty-a', 'screen-cleared', 'terminal_prompt');
+    const { looks } = t.h;
+    t.h.mark = { ...t.h.mark, bytes: 1 };
+    await t.hook();
+    expect(t.h.looks).toBe(looks + 1);
   });
 
   it('can be declined', async () => {
