@@ -160,7 +160,7 @@ export class AccessRequestStore {
     this.now = opts.now ?? Date.now;
     this.newId = opts.newId ?? (() => `areq-${randomBytes(8).toString('hex')}`);
     this.log = opts.log ?? ((m, e) => console.warn(`[factory] access requests: ${m}`, e ?? ''));
-    this.persister = createFilePersister(file, () => this.snapshot());
+    this.persister = createFilePersister(file, () => this.snapshot(), { durable: true });
   }
 
   load(): void {
