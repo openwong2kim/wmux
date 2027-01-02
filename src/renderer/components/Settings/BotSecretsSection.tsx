@@ -1,7 +1,8 @@
 // ─── Settings › Bots: keys, and the bot the phone talks to ─────────────────
 //
 // Keys: the secrets bots asked for — the name, which bot's worker used it
-// last and when, Delete (asked in place). Never a value: main sends names
+// last and when, Enter again (the same dialog a request opens, or the
+// connection it is of), Delete (asked in place). Never a value: main sends names
 // and use only (Room/botSecrets.ts). Re-read on every bot event (main pushes
 // `secrets-changed` there). Lock all keys: a switch over every key and
 // connection sign-in; while it is on, how many running workers already hold
@@ -19,7 +20,11 @@ import { InlineConfirm } from '../Bots/InlineConfirm';
 import { useFactoryBots } from '../Room/useFactoryBots';
 import { getFactoryBotPort } from '../Room/factoryPorts';
 import { formatCardTime } from '../Room/roomFormat';
+import { getBotConnectorPort, useBotConnectors, type BotConnectorPort } from '../Room/botConnectors';
 import { getBotSecretPort, type BotSecretPort, type SecretRow } from '../Room/botSecrets';
+import { Detail, KeyDialog, secretErrorText } from '../Room/OwnerRequestAnswers';
+import type { ConnectorView } from '../../../shared/botConnector';
+import { ConnectionDialog } from './ConnectionDialog';
 import type { KeysLock } from '../../../shared/botSecret';
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
@@ -45,8 +50,13 @@ export function PhoneBotSelect({ t, value, disabled, onChange }: {
   );
 }
 
-export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T; port?: BotSecretPort; now?: number }): React.ReactElement | null {
+export function BotSecretsSection({ t, port = getBotSecretPort(), connectorPort = getBotConnectorPort(), now }: { t: T; port?: BotSecretPort; connectorPort?: BotConnectorPort; now?: number }): React.ReactElement | null {
   const bots = useFactoryBots(null);
+  const { connectors } = useBotConnectors(connectorPort);
+  // The key entered again, and the connection it is of, as they were when it
+  // was opened. One that closes late does not close another opened since.
+  const [again, setAgain] = useState<{ row: SecretRow; connection?: ConnectorView } | null>(null);
+  const closeAgain = () => setAgain((cur) => (cur === again ? null : cur));
   const [rows, setRows] = useState<SecretRow[]>([]);
   const [cannotStore, setCannotStore] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -80,6 +90,18 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
 
   if (!port.available) return null;
   const botName = (id: string): string => bots.find((b) => b.bot.id === id)?.bot.name || t('botSecret.unknownBot');
+
+  const connectionOf = (row: SecretRow): ConnectorView | undefined => connectors.find((c) => c.secrets.some((s) => s.secret === row.name));
+  const used = (row: SecretRow): string => (row.lastUsed
+    ? t('settings.factory.keyUsed', { bot: botName(row.lastUsed.botId), when: formatCardTime(row.lastUsed.at, now) })
+    : t('settings.factory.keyNeverUsed'));
+  const forBots = (row: SecretRow): string | null => (!row.bots ? null
+    : row.bots.length > 0 ? t('settings.factory.keyBots', { bots: row.bots.map(botName).join(', ') }) : t('settings.factory.keyNoBots'));
+  const store = async (name: string, value: string): Promise<string | null> => {
+    const r = await port.set({ name, value });
+    load();
+    return r.ok ? null : secretErrorText(r, t);
+  };
 
   const remove = async (name: string) => {
     setBusy(true);
@@ -175,19 +197,23 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
                 {row.connections && row.connections.length > 0 && `${t('settings.factory.keyConnection', { names: row.connections.join(', ') })} · `}
                 {!row.usable
                   ? t('settings.factory.keyUnusable')
-                  : row.lastUsed
-                    ? t('settings.factory.keyUsed', { bot: botName(row.lastUsed.botId), when: formatCardTime(row.lastUsed.at, now) })
-                    : t('settings.factory.keyNeverUsed')}
+                  : used(row)}
               </span>
+              {row.cut && <span className="text-[11px] text-[var(--text-sub)]" data-testid={`factory-key-cut-${row.name}`}>{t('botSecret.keyCut')}</span>}
               {row.bots && (
                 <span className="text-[11px] text-[var(--text-sub)]" data-testid={`factory-key-bots-${row.name}`}>
-                  {row.bots.length > 0 ? t('settings.factory.keyBots', { bots: row.bots.map(botName).join(', ') }) : t('settings.factory.keyNoBots')}
+                  {forBots(row)}
                 </span>
               )}
             </div>
             {row.bots && confirming !== row.name && (
               <Button size="sm" variant="secondary" disabled={busy} data-testid={`factory-key-open-${row.name}`} aria-label={t('settings.factory.keyOpenNamed', { name: row.name })} onClick={() => void setRule({ name: row.name, bots: null })}>
                 {t('settings.factory.keyOpen')}
+              </Button>
+            )}
+            {confirming !== row.name && (row.connectorId === undefined || connectionOf(row)) && (
+              <Button size="sm" variant="secondary" disabled={busy} data-testid={`factory-key-again-${row.name}`} aria-label={t('settings.factory.keyAgainNamed', { name: row.name })} onClick={() => setAgain({ row, connection: connectionOf(row) })}>
+                {t('settings.factory.keyAgain')}
               </Button>
             )}
             {confirming === row.name ? (
@@ -212,6 +238,15 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), now }: { t: T;
           </label>
         </div>
       ))}
+      {again && (again.connection
+        ? <ConnectionDialog t={t} bots={bots} editing={again.connection} replaceKey={again.row.name} onClose={() => { closeAgain(); load(); }} port={connectorPort} />
+        : (
+          <KeyDialog title={t('settings.factory.keyAgainTitle')} description={t('settings.factory.keyAgainDesc')} t={t} save={(value) => store(again.row.name, value)} onClose={closeAgain}>
+            {again.row.label && <Detail label={t('botSecret.what')}>{again.row.label}</Detail>}
+            <Detail label={t('settings.factory.keyUse')}>{[used(again.row), forBots(again.row)].filter(Boolean).join('\n')}</Detail>
+            <Detail label={t('botSecret.envName')} mono>{again.row.name}</Detail>
+          </KeyDialog>
+        ))}
     </SettingsSection>
   );
 }
