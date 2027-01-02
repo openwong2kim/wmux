@@ -48,6 +48,7 @@ import { createDefaultConfig } from './config';
 import { ringBytes } from './ringLimits';
 import { getProcessCreatedAtFt, getProcessStartTime, isPhantomExit, isPidAlive } from './phantomExit';
 import { kernelStartOf } from '../shared/processStartTime';
+import type { TallLook } from './tallLook';
 
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
@@ -238,6 +239,8 @@ export interface ManagedSession {
    * renderer that does report sends the real value on mount and every flip.
    */
   viewerVisible: boolean;
+  /** Set while the program draws on a taller screen for a moment (tallLook.ts): its PTY's size is not the pane's. */
+  tallLook?: TallLook;
 }
 
 /**
@@ -1688,6 +1691,8 @@ export class DaemonSessionManager extends EventEmitter {
       if (!bundledConpty) managed.bridge.discardHeld();
       if (managed.bridge.isMuted) managed.resizedWhileMuted = true;
       managed.ptyProcess.resize(safeCols, safeRows);
+      // It ends a look at the tall screen: this size stays.
+      managed.tallLook?.takeSize();
       managed.meta.cols = safeCols;
       managed.meta.rows = safeRows;
       // Provisional while an attached viewer's replay is not out: no terminal

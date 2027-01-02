@@ -629,7 +629,7 @@ jobs:
           WMUX_REQUIRE_PANE_HANDOVER: '1'
           WMUX_PANE_HANDOVER_APP: ${{ matrix.app }}
           WMUX_TERMINAL_CORE_MODULE: ${{ github.workspace }}/dist/wmux-native/index.cjs
-        run: npx vitest run --config vitest.runtime.config.ts src/daemon/__tests__/paneHandover.runtime.test.ts
+        run: npx vitest run --config vitest.runtime.config.ts src/daemon/__tests__/paneHandover.runtime.test.ts src/daemon/__tests__/tallLook.runtime.test.ts
 
       - name: Upload first-run evidence
         if: needs.changes.outputs.app != 'false' && failure()

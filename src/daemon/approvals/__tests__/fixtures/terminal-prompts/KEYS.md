@@ -120,6 +120,14 @@ background agent lives on over `/clear` and `/resume`: its hooks then carry the
 session id of that moment, and it goes on writing in that session's folder. Neither
 can be typed while a dialog is up.
 
+A dialog taller than its pane is drawn whole when the PTY gets 1000 rows
+(2.1.283, 2.1.339 and 2.1.358 on Linux, 60 columns, 100 and 400 lines of command; the
+screens are in `claude-dialogs-tall/`). Every resize draws the whole screen anew, starting
+with a clear, after the mouse modes it already had on (and, up to 2.1.339, two terminal
+queries). In a wmux pane that drawing is not a synchronized frame, elsewhere it can be. Back at 40 rows the screen is the one
+from before, and a digit works as if nothing had been. 200 rows were not enough for 100
+wrapped lines.
+
 With a `permissions.ask` rule that names it, any tool asks, also those that
 otherwise never do: `Agent`, `ToolSearch` and `Skill` were drawn, each with `Do you
 want to proceed?`. So no waiting call can be ruled out by its tool alone. An

@@ -1388,9 +1388,21 @@ this holds when it is created:
   call's WHOLE command, including where the TUI broke a row inside a word (a
   long path) and the `│` gutter newer Claude Code builds draw left of it; a
   wrapped option label is one option;
-- **either** the whole dialog is on screen (its top rule, a full-width rule row
-  at column 0, and its title), **or** its top scrolled off a short pane and
-  then: the PermissionRequest hook fired for exactly that call (an unanswered
+- the whole dialog is on screen (its top rule, a full-width rule row at column
+  0, and its title). **A dialog taller than its pane is read whole all the
+  same**: the daemon gives Claude a much taller screen for a tenth of a second,
+  reads the dialog from it and gives the pane its size back, once for the card
+  and again right before the key, which is written only with the size back and
+  the pane showing the very rows that dialog ends with. At least one row of the
+  command must be among them, and no other call that waits in the session may end
+  in the same rows. That is done only while
+  a PermissionRequest is pending, Claude Code holds the pane's foreground, no
+  key was typed for 3 s and no output came for half a second. Until then the
+  record is informational, and a new one replaces it once the dialog was read. An
+  answer in a moment that is not quiet is 409 `prompt-changed` with the dialog
+  still up: re-read `/api/approvals` and confirm again;
+- **on a Windows host**, where a dialog is not read that way, one whose top
+  scrolled off a short pane is answerable when: the PermissionRequest hook fired for exactly that call (an unanswered
   `tool_use` is also what a RUNNING tool looks like, and its output can print a
   look-alike dialog), it is provably the ONLY unanswered call (no parallel
   calls, and the transcript window read shows where the batch starts), at
@@ -1400,11 +1412,12 @@ this holds when it is created:
   are on screen. The call's input may then hold nothing but `command`,
   `description`, `timeout`, `run_in_background` and `dangerouslyDisableSandbox`;
   the last one makes the record `risk: "critical"`, as the title does when it is
-  on screen. With any other input the record can only be declined. If the option row to press is off screen the dialog is not
+  on screen. With any other input the record can only be declined. (Elsewhere such
+  a record, not read whole yet, can be declined by the same rule.) If the option row to press is off screen the dialog is not
   active and the record is informational. This is for the lead's
   dialog only, and only while that is the pane's one pending PermissionRequest and
   nobody else in the session, no subagent either, waits for anything. A subagent's
-  dialog must be on screen whole.
+  dialog must be on screen whole there.
 
 There is no length limit any more: a command longer than the 200-character
 `summary` is answerable. The `summary` is still capped (it travels on SSE, the

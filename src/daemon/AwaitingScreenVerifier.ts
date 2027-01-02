@@ -328,6 +328,7 @@ export const AWAITING_RENDER_WINDOW_BYTES = 256 * 1024;
 export interface RenderablePane {
   meta: { cols?: number; rows?: number };
   ptyProcess: { cols?: number; rows?: number };
+  tallLook?: object;
   ringBuffer: Pick<RingBuffer, 'readAllWithGeometry'> & Partial<Pick<RingBuffer,
     'totalBytesWritten' | 'isHibernated' | 'clearGeneration' | 'geometryGeneration'>>;
   bridge: { readonly isMuted: boolean; readonly outputModes?: { preamble(windowStart: number): string } | null };
@@ -338,11 +339,12 @@ type TextSnapshot = (req: { cols: number; rows: number; scrollback: number; init
 
 /**
  * The pane's live geometry: the PTY's own size when node-pty reports it (the
- * size the agent is actually drawing at), else the recorded meta size.
+ * size the agent is actually drawing at), else the recorded meta size. That is
+ * also the size of all output there is while a tall look runs (tallLook.ts).
  */
 export function liveGeometry(pane: RenderablePane): { cols: number; rows: number } | null {
   const { cols: ptyCols, rows: ptyRows } = pane.ptyProcess;
-  if (typeof ptyCols === 'number' && typeof ptyRows === 'number' && ptyCols > 0 && ptyRows > 0) {
+  if (!pane.tallLook && typeof ptyCols === 'number' && typeof ptyRows === 'number' && ptyCols > 0 && ptyRows > 0) {
     return { cols: ptyCols, rows: ptyRows };
   }
   const { cols, rows } = pane.meta;

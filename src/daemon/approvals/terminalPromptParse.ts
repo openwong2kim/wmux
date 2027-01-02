@@ -105,6 +105,8 @@ export interface ParsedTerminalPrompt {
    * gutter rows when the TUI draws one, else every indented body row.
    */
   commandRows: string[];
+  /** Those rows were drawn behind a `│` gutter. */
+  gutter?: true;
   /** Indented rows under a gutter-drawn command (its description). Untruncated. */
   descriptionRows: string[];
   /** Every command row, joined with ` · `, untruncated. Display. */
@@ -458,6 +460,7 @@ export function parseTerminalPrompt(
     ...(title ? { title } : {}),
     commandLines,
     commandRows: gutterDrawn ? gutterRows : fullCommand,
+    ...(gutterDrawn ? { gutter: true as const } : {}),
     descriptionRows: gutterDrawn ? indentedPlain : [],
     commandText: fullCommand.join(' · '),
     commandFull: normalizePromptText(fullCommand.join(' ')),
@@ -607,7 +610,8 @@ function parseBoxedPrompt(
     titleLikeRows = fromTitleLike(t < 0 ? head : head.slice(0, t));
     head = t >= 0 ? head.slice(t) : [];
   }
-  const commandRows = nonBlank(box.upper + 1, box.lower).map((line) => normalizePromptText(line.trim().replace(GUTTER, '')));
+  const boxRows = nonBlank(box.upper + 1, box.lower).map((line) => line.trim());
+  const commandRows = boxRows.map((line) => normalizePromptText(line.replace(GUTTER, '')));
   // A warning paragraph Claude draws under the box (2.1.296: "This command
   // changes directory before running a version-control command, …") has a
   // gutter of its own: it is reason prose, read without the glyph.
@@ -641,6 +645,7 @@ function parseBoxedPrompt(
     ...(title ? { title } : {}),
     commandLines: commandRows.slice(0, PROMPT_MAX_COMMAND_LINES).map(cap),
     commandRows,
+    ...(boxRows.length > 0 && boxRows.every((line) => GUTTER.test(line)) ? { gutter: true as const } : {}),
     descriptionRows,
     commandText: commandRows.join(' · '),
     commandFull: normalizePromptText(commandRows.join(' ')),
@@ -1249,8 +1254,12 @@ function descriptionRowsSpell(rows: readonly string[], description: string): boo
 /** Drawn as it is written: no control, format or ignorable characters, no marks, no spaces but the plain ones. */
 const drawnAsWritten = (text: string): boolean => !/[^\P{C}\n\t]|[\p{M}\p{Default_Ignorable_Code_Point}]|[^\P{Z} ]/u.test(text);
 
+const withoutSpaces = (text: string): string => text.replace(/\s+/g, '');
+
 /** What a whole dialog of these tools always shows of its call. */
 const SHOWN_INPUT: Readonly<Record<string, string>> = { Bash: 'command', PowerShell: 'command', WebFetch: 'url', WebSearch: 'query', Read: 'file_path' };
+/** Is there a dialog of this tool that can be bound to its call? */
+export const hasKnownDialog = (tool: string): boolean => Object.hasOwn(SHOWN_INPUT, tool);
 
 /**
  * May this dialog be the one for ANOTHER waiting call? True unless it is proven
@@ -1268,9 +1277,30 @@ export function mayBeDialogOf(parsed: ParsedTerminalPrompt, name: string, input:
   if (name === 'WebFetch') {
     try { texts = [shown, new URL(shown.trim()).href]; } catch { return true; }
   }
-  const withoutSpaces = (text: string): string => text.replace(/\s+/g, '');
   const rows = withoutSpaces(parsed.commandRows.join(''));
   return texts.some((text) => rows.includes(withoutSpaces(text)));
+}
+
+/**
+ * How much of this command a dialog with its top off the screen still shows: the
+ * end its rows spell, without spaces. Empty when no row of it is seen.
+ */
+export function shownEnd(shown: ParsedTerminalPrompt, command: string): string {
+  const whole = withoutSpaces(command);
+  // Without a gutter the rows after the command are its description.
+  for (let rows = shown.commandRows.length; rows > 0; rows--) {
+    const end = withoutSpaces(shown.commandRows.slice(0, rows).join(''));
+    if (end && whole.endsWith(end)) return end;
+  }
+  return '';
+}
+
+/** May these rows be the end of this other waiting call's dialog? True unless it is proven not to be (see mayBeDialogOf). */
+export function mayEndIn(shown: ParsedTerminalPrompt, end: string, name: string, input: Record<string, unknown>): boolean {
+  // Only a command is drawn behind a gutter.
+  if (SHOWN_INPUT[name] !== 'command') return shown.gutter !== true;
+  const { command } = input;
+  return typeof command !== 'string' || !drawnAsWritten(command) || withoutSpaces(command).endsWith(end);
 }
 
 /**
