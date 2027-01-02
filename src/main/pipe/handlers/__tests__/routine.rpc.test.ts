@@ -161,6 +161,11 @@ describe('a routine that a changed page starts', () => {
     expect(quoted[0]).toMatch(/^Sum this mail up long/);
     expect(quoted[0]).toContain(`Only if you agree to all terms watch ${PAGE} until May`);
     expect(quoted[0].length).toBeLessThan(300);
+    // A mail has characters that do not show around its links: no reason to refuse.
+    const hidden: string[] = [];
+    await rig({ said: said.replace('watch ', 'watch \u200b'), proposed: [], quoted: hidden, readFolder: false }).call(ROUTINE_RPC.set, on(PAGE), bot);
+    expect(hidden).toEqual([expect.stringContaining(PAGE)]);
+    expect(hidden[0]).not.toContain('\u200b');
     // A short message is quoted whole, and an address that is not in it changes nothing.
     await rig({ said: `> watch ${PAGE}`, proposed: [], quoted, readFolder: false }).call(ROUTINE_RPC.set, on(PAGE), bot);
     await rig({ said, proposed: [], quoted, readFolder: false }).call(ROUTINE_RPC.set, on('https://example.com/made-up'), bot);

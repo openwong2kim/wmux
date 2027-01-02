@@ -169,7 +169,7 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
     for (const r of routines.list(botId)) if (r.state === 'paused') routines.pause({ kind: 'owner' }, r.id, false);
   };
   /** All the owner hears of a change: the bot's own cards, and main's that it was not told. */
-  const heard = (): string[] => cards().flatMap((c) => (c.notice?.code === 'page.untold' ? [`untold:${c.notice.args?.why}`] : c.notice?.code === 'page.nothing' ? ['nothing'] : c.actor.kind === 'bot' && c.kind !== 'routine' ? [c.title] : []));
+  const heard = (): string[] => cards().flatMap((c) => (c.notice?.code === 'page.untold' ? [`untold:${c.notice.args?.why}`] : c.notice?.code === 'page.nothing' ? ['nothing'] : c.notice?.code === 'page.added' ? [`added:${c.notice.args?.line}`] : c.actor.kind === 'bot' && c.kind !== 'routine' ? [c.title] : []));
   return { bots, queue, rooms, routines, runtime, watch, prompts, settings, turns: () => turns, flush, off, begins, round, live, cards, told, notices, stop, resume, heard };
 }
 type Wmux = Awaited<ReturnType<typeof boot>>;
@@ -287,8 +287,8 @@ describe('a routine that a changed page starts', () => {
     'the owner stops the turn': { during: (r) => (o) => { r().stop(o.botId, false); return new Promise(() => undefined); }, hears: [['untold:stopped']] },
     'the owner stops the bot': { during: (r) => { let first = true; return (o) => { if (!first) return tells(o); first = false; r().stop(o.botId, true); return new Promise(() => undefined); }; }, hears: [['News']], resume: true },
     'the turn ends with text and no card': { during: () => () => [{ type: 'text-delta', text: 'There is news.' } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent], hears: [['There is news.']] },
-    'a card comes first and the news as text': { during: () => (o) => { o.say('Looking at the page'); return [{ type: 'text-delta', text: 'There is news.' } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent]; }, hears: [['Looking at the page', 'There is news.'], ['Looking at the page']] },
-    'the bot says that nothing is for the owner': { during: () => (o) => { o.nothing('Only the date changed'); return [{ type: 'text-delta', text: 'Done.' } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent]; }, hears: [['nothing']] },
+    'a card comes first and the news as text': { during: () => (o) => { o.say('Looking at the page'); return [{ type: 'text-delta', text: 'There is news.' } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent]; }, hears: [['Looking at the page', 'added:There is news.'], ['Looking at the page']] },
+    'the bot says that nothing is for the owner': { during: () => (o) => { o.nothing('Only the date changed'); return [{ type: 'text-delta', text: 'Done.' } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent]; }, hears: [['nothing', 'added:Done.'], ['nothing']] },
     'the turn ends with nothing': { during: () => () => undefined, hears: [['untold:silent']] },
   };
   for (const [name, end] of Object.entries(ENDS)) {
@@ -371,20 +371,24 @@ describe('a routine that a changed page starts', () => {
     expect(long.body).toContain(`with ${400 - shown} more lines not shown`);
   });
 
-  it('words that end the turn are posted beside a card of the run, unless they stand on it', async () => {
+  it('words that end the turn stand as a quiet line under a card of the run, unless they stand on it', async () => {
     const site: Site = { text: 'A\nB' };
     const ends = ['There is news.', 'Looking at  the page'];
     const r = await boot(path.join(dir, 'home'), site, { during: (o) => { o.say('Looking at the page now'); return [{ type: 'text-delta', text: ends.shift() } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent]; } });
     await begin(r);
     for (const more of ['News', 'Other news']) { site.text += `\n${more}`; await r.live(3 * HOUR, 30 * MIN); }
-    expect(r.heard()).toEqual(['Looking at the page now', 'There is news.', 'Looking at the page now']);
-    expect(r.cards().filter((c) => c.title === 'There is news.').map((c) => c.kind)).toEqual(['report']);
+    expect(r.heard()).toEqual(['Looking at the page now', 'added:There is news.', 'Looking at the page now']);
+    const added = r.cards().find((c) => c.notice?.code === 'page.added')!;
+    const report = r.cards().find((c) => c.title === 'Looking at the page now')!;
+    expect(added).toMatchObject({ actor: { kind: 'system' }, threadId: report.threadId, body: '```\nThere is news.\n```' });
+    expect([added.routineRun, added.marks]).toEqual([report.routineRun, report.marks]);
+    expect(added.routineRun?.dueAt).toBeGreaterThan(0);
   });
 
   it('a part that is longer than what is told: a line pushed past its end has not gone, one that came up into it is not new', async () => {
     const row = (i: number): string => `Row ${String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26))} ${'word '.repeat(50)}`.trim();
-    const see = async (name: string, rows: number, change: (lines: string[]) => string[]): Promise<{ card: string; prompt: string }> => {
-      const lines = ['Prices', ...Array.from({ length: rows }, (_, i) => row(i))];
+    const see = async (name: string, rows: number, change: (lines: string[]) => string[], start?: string[]): Promise<{ card: string; prompt: string }> => {
+      const lines = start ?? ['Prices', ...Array.from({ length: rows }, (_, i) => row(i))];
       const site: Site = { text: lines.join('\n') };
       const ref: { r: Wmux | null } = { r: null };
       const r = await boot(path.join(dir, name), site, { during: (o) => { ref.r!.stop(o.botId, false); return new Promise(() => undefined); } });
@@ -404,6 +408,15 @@ describe('a routine that a changed page starts', () => {
     }
     const went = await see('went', 60, (lines) => lines.filter((l) => !l.startsWith('Row ac')));
     expect([marks(went.card), marks(went.prompt)]).toEqual([['\u2212 Row ac'], ['\u2212 Row ac']]);
+    // A value that stands elsewhere in the part too, and paragraphs, which are
+    // told by their sentences: more pieces than lines are watched.
+    const swapped = await see('swapped', 0, () => ['Prices', 'Size S', 'In stock', 'Size M', 'Sold out', 'Size L', 'Sold out'], ['Prices', 'Size S', 'In stock', 'Size M', 'Sold out', 'Size L', 'In stock']);
+    expect([marks(swapped.card), marks(swapped.prompt)]).toEqual([['\u2212 In sto', '+ Sold o'], ['\u2212 In sto', '+ Sold o']]);
+    const long = (name: string): string => ['one', 'two', 'three', 'four'].map((n) => `${name} ${n} ${'word '.repeat(28)}ends.`).join(' ');
+    const paragraphs = ['Prices', ...Array.from({ length: 10 }, (_, i) => long(`Par${String.fromCharCode(97 + i)}`))];
+    const appended = await see('appended', 0, (lines) => [...lines, long('New')], paragraphs);
+    expect([marks(appended.card), marks(appended.prompt)]).toEqual([Array(4).fill('+ New').map((m, i) => `${m} ${['one', 'two', 'three', 'four'][i]}`.slice(0, 8)), ['+ New on', '+ New tw', '+ New th', '+ New fo']]);
+    expect(appended.prompt).not.toContain('gone again');
     const last = await see('last', 5, (lines) => lines.slice(0, -1));
     expect(marks(last.card)).toEqual(['\u2212 Row ae']);
   });

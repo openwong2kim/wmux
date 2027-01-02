@@ -60,6 +60,16 @@ describe('wakeContext', () => {
     expect(wakeLanguage(ports(mine, { uiLocale: () => 'en' }), me, wake({ kind: 'intro' }))?.sample).toBe('Q3 notes for you');
   });
 
+  it('the run of a changed page gets none of the owner\'s words, and nothing it may not touch', () => {
+    const cards = [owner('the door code is 4711')];
+    const page = wake({ kind: 'routine', routineId: 'r-1', dueAt: 1, page: true });
+    expect(wakeLanguage(ports(cards, { uiLocale: () => 'en' }), me, wake({ kind: 'routine', routineId: 'r-1', dueAt: 1 }))?.sample).toBe('the door code is 4711');
+    const context = wakeContext(ports(cards, { uiLocale: () => 'en' }), me, page);
+    expect(JSON.stringify(context)).not.toContain('4711');
+    expect(context.language).toMatchObject({ name: 'English' });
+    expect([context.approvals, context.openWorkItems, context.handedPanes]).toEqual([undefined, undefined, undefined]);
+  });
+
   it('reads a language from the script; a UI locale as its English name', () => {
     expect(scriptLanguage('머지할거 머지해')).toBe('Korean');
     expect(scriptLanguage('マージして')).toBe('Japanese');
