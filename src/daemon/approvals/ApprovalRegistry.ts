@@ -497,6 +497,8 @@ function bindFingerprint(
  * expires every pending record, so nothing is lost with it.
  */
 const IDENTITY: unique symbol = Symbol('terminal-prompt-identity');
+/** Stands for the id of a subagent that is not known; no `agent_id` is this. */
+const SOME_AGENT = '*';
 interface TerminalPromptIdentity {
   /** The screen hash of the dialog read at creation; absent when none was read. */
   screenFp?: string;
@@ -508,7 +510,7 @@ interface TerminalPromptIdentity {
    * `agentId`: a subagent's call, its id from that subagent's transcript.
    */
   call?: { id?: string; agentId?: string; name: string; command: string; description?: string; unsandboxed?: true; inputHash: string; promptId?: string; inputKeys?: string[] };
-  /** The subagent whose PermissionRequest raised the record, bound or not. */
+  /** The subagent whose PermissionRequest raised the record, bound or not; SOME_AGENT when only its title says so. */
   askedBy?: string;
   /** The dialog read at creation spelled exactly that call's command. */
   matched: boolean;
@@ -2106,7 +2108,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       ? sanitizeNewPackages(note.packageCheck.newPackages)
       : undefined;
     const inputHash = binding && !binding.unbindable ? toolInputHash(binding.input) : undefined;
-    const askedBy = binding?.agentId ?? note.agentId;
+    const askedBy = binding?.agentId ?? note.agentId ?? (parsed?.title?.includes(' · from the ') ? SOME_AGENT : undefined);
     const record: WithIdentity = {
       id: this.newId(),
       sessionId: note.sessionId,
@@ -2149,7 +2151,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
               ...(binding?.agentId ? { agentId: binding.agentId } : {}),
               ...(binding?.promptId ? { promptId: binding.promptId } : {}),
               inputHash,
-              ...(binding ?{ inputKeys: Object.keys(binding.input) } : {}),
+              ...(binding ? { inputKeys: Object.keys(binding.input) } : {}),
             },
           }
         : {}),
@@ -2375,7 +2377,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     this.keepEvidence(sessionId, (e) => e.agentId !== undefined && running.includes(e.agentId));
     this.dropSettledAgentEvidence(sessionId);
     this.turnSeq.set(sessionId, (this.turnSeq.get(sessionId) ?? 0) + 1);
-    const stays = (r: ApprovalRequest): boolean => r.pressedAt === undefined && running.includes(identityOf(r)?.askedBy ?? '');
+    const stays = (r: ApprovalRequest): boolean => r.pressedAt === undefined && [SOME_AGENT, ...running].includes(identityOf(r)?.askedBy ?? '');
     void this.mutate(() => this.expirePendingWhere((r) => r.sessionId === sessionId && !stays(r), 'turn-ended'));
     return this.requests.some((r) => r.state === 'pending' && r.sessionId === sessionId && stays(r));
   }
@@ -4295,7 +4297,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     // The package line carries over only while the fresh record's call is
     // still the command it was read from (buildTerminalPrompt checks).
     const previousCommand = identityOf(record)?.call?.command;
-    const askedBy = identityOf(record)?.askedBy;
+    // The same dialog has the same asker.
+    const previous = identityOf(record);
+    const askedBy = previous?.screenFp === live.parsed.fingerprint ? previous?.askedBy : undefined;
     const note: TerminalPromptNote = {
       sessionId: record.sessionId,
       agent: record.agent,

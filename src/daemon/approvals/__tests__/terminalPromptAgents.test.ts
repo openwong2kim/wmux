@@ -307,6 +307,8 @@ describe('a background agent\'s dialog when the lead\'s turn ends', () => {
       expect(t.pending().summary).toContain('npm publish --dry-run');
       expect(t.pending()).not.toHaveProperty('choices');
       expect(t.registry.list().recentlyResolved.find((r) => r.id === id)?.state).toBe(sent ? 'resolved' : 'superseded');
+      // That one is an agent's too, whichever: it stays while any runs.
+      expect(t.registry.endTurnBehindAgents('pty-a', [OTHER])).toBe(true);
     }
   });
 
