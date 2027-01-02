@@ -1442,7 +1442,8 @@ status bar badges, `fleet_triage` or the phone's sidebar.
   A bot's answer may hold a link to an earlier message (`[2 Dec](…)`): accent
   blue and underlined like a web link, tooltip "Open message". A click leads to
   the message: it scrolls into view in its chat, another chat opening first
-  where it stands there, and wears `--hover-fill` for two seconds (no state
+  where it stands there, and its bubble (a line without one: the line) takes a
+  deeper neutral fill, 18% of `--text-main`, for two seconds (no state
   colour). One in a thread of work opens that thread in the side panel, at the
   message. One older than what the chat has loaded opens in the side panel:
   44px header "Earlier message" with its date and time muted after it, and
