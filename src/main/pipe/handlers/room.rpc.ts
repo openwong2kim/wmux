@@ -40,7 +40,8 @@ import { decideConnectedRead, within, type ConnectedDecision } from '../../facto
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
-import { noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut, conversationMarks, maybeSignedInNoted } from '../../factory/conversationMarks';
+import { searchWords } from '../../factory/roomSearchWords';
+import { noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut, conversationMarks, maybeSignedInNoted, conversationId } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
@@ -109,6 +110,7 @@ import {
   knownClean,
   writesCleanIn,
   type HiddenThread,
+  type RoomSearchPage,
   wakeOrdinals,
   emitHumanCorrection,
   type FactoryRoomPorts,
@@ -939,11 +941,13 @@ function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, all: T[]):
   return cards;
 }
 
-/** What a bot reads beside hits without their words, or nothing. */
-function searchNote(left: boolean, signedIn: boolean): { note?: string } {
+/** What a bot reads beside hits without their words, and beside a page that is
+ *  not all it asked for; or nothing. */
+function searchNote(left: boolean, signedIn: boolean, reached?: number): { note?: string } {
   const lines = [
     ...(left ? ['Hits marked outside come without their words: search again with outside: true to get them; this conversation then counts as holding outside text.'] : []),
     ...(signedIn ? ['One of those may hold something from a signed-in app, so this conversation now counts as one that does.'] : []),
+    ...(reached !== undefined ? [`Searched back to ${new Date(reached).toISOString().slice(0, 10)} in the time a search has: pass nextBefore back as before for older cards.`] : []),
   ];
   return lines.length > 0 ? { note: lines.join(' ') } : {};
 }
@@ -969,20 +973,49 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
   if (terms.length > ROOM_LIMITS.SEARCH_TERMS_MAX) {
     return refusal('invalid', `query has more than ${ROOM_LIMITS.SEARCH_TERMS_MAX} distinct words`);
   }
-  const page = writer.search(ws, terms, {
-    ...(typeof p.before === 'number' ? { before: p.before } : {}),
-    ...(typeof p.limit === 'number' ? { limit: p.limit } : {}),
-    // An external guest's cards: the owner's views only (see handleRoomRead).
-    guests: caller.kind === 'operator',
-    owner: caller.kind === 'operator',
-    ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId, turnThread: runningWakeThread(deps.ports(), caller.bot.botId) } : {}),
-  });
-  if (caller.kind !== 'bot') return { ok: true, workspaceId: ws, ...page } satisfies RoomSearchResult;
+  const from = { ...(typeof p.before === 'number' ? { before: p.before } : {}), ...(typeof p.limit === 'number' ? { limit: p.limit } : {}) };
+  // An external guest's cards: the owner's views only (see handleRoomRead).
+  if (caller.kind !== 'bot') return { ok: true, workspaceId: ws, ...writer.search(ws, terms, { ...from, guests: true, owner: true }) } satisfies RoomSearchResult;
   const { botId } = caller.bot;
+  const turn = (): ThreadId | null => runningWakeThread(deps.ports(), botId);
+  const search = (): RoomSearchResult | FactoryRefusal | Promise<RoomSearchResult | FactoryRefusal> => {
+    const conversation = conversationId(botId);
+    const scan = writer.searchFor(botId, ws, searchWords(p.query as string), { ...from, turnThread: turn() });
+    const first = scan.next();
+    if (first.done) return searchAnswer(botId, ws, first.value, p.outside === true);
+    return (async () => {
+      for (;;) {
+        await new Promise<void>((done) => { setImmediate(done); });
+        const next = scan.next();
+        if (!next.done) continue;
+        // Others ran meanwhile: the answer is for the conversation that asked,
+        // and holds what the bot may have now.
+        if (conversationId(botId) !== conversation) return refusal('not_now', 'the conversation that asked for this search has ended');
+        const reads = writer.searchReader(botId, ws, turn());
+        const hits = next.value.hits.filter((h) => { const c = writer.get(ws, h.cardId); return !!c && reads(c); });
+        return searchAnswer(botId, ws, { ...next.value, hits }, p.outside === true);
+      }
+    })();
+  };
+  // One at a time for each bot.
+  const running = searching.get(botId);
+  const answer = running ? running.then(search) : search();
+  if (!(answer instanceof Promise)) return answer;
+  const done = answer.then(() => undefined, () => undefined);
+  searching.set(botId, done);
+  void done.then(() => { if (searching.get(botId) === done) searching.delete(botId); });
+  return answer;
+}
+
+/** The search of each bot that is not answered yet. */
+const searching = new Map<string, Promise<void>>();
+
+/** A page of hits as the bot gets it, its conversation marked first. */
+function searchAnswer(botId: string, ws: string, page: RoomSearchPage, outside: boolean): RoomSearchResult | Promise<RoomSearchResult | FactoryRefusal> {
   // A bot gets the words wmux holds to be clean (knownClean) and those from
   // before it kept track; others when it asks for them, or when its
   // conversation holds outside text already.
-  const has = p.outside === true || conversationMarks(botId)?.tainted === true;
+  const has = outside || conversationMarks(botId)?.tainted === true;
   const told = page.hits.filter((h) => has || !h.outside);
   const left = page.hits.filter((h) => !told.includes(h));
   const brought = told.some((h) => h.outside);
@@ -994,12 +1027,13 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
   const before = apps();
   for (const h of left) noteWordsShown(botId, h.marks);
   markReader(botId, left.filter((h) => h.marks?.signedIn || h.marks?.maybeSignedIn));
+  const { reached, ...rest } = page;
   const result: RoomSearchResult = {
     ok: true,
     workspaceId: ws,
-    ...page,
+    ...rest,
     hits: page.hits.map(({ marks: _marks, title, snippet, ...h }) => ({ ...h, ...(told.some((x) => x.cardId === h.cardId) ? { title, snippet } : {}) })),
-    ...searchNote(left.length > 0, !before && apps()),
+    ...searchNote(left.length > 0, !before && apps(), reached),
   };
   return brought ? onceMarked(botId, result, 'some of these hits hold text from outside') : onceNoted(botId, result);
 }

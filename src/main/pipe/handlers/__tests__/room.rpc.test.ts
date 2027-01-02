@@ -2114,6 +2114,46 @@ describe('room.search', () => {
     expect(find()).toMatchObject({ hits: [], incomplete: {} });
   });
 
+  it('a long search lets others run: it is for the conversation that asked, and holds what the bot may have when it ends; one at a time', async () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const clean = { tainted: false, signedIn: false };
+    let group = true;
+    s.ports.groups = { byThread: (_ws, t) => (t === 'group:grp-0000cafe' ? { memberIds: group ? [a.id] : ['bot-0000beef'] } as never : null), roomGroupUntil: () => null };
+    for (let i = 0; i < 90; i += 1) s.writer.append({ workspaceId: 'ws1', threadId: (i === 89 ? 'group:grp-0000cafe' : 'general') as ThreadId, kind: 'human', actor: { kind: 'human' }, title: i === 5 ? 'plum early' : i === 89 ? 'plum in the group' : `message ${i}` });
+    let t = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => (t += 3));
+    const find = (more: object = {}) => handleRoomSearch({ query: 'plum', ...more }, asBot(a), s.deps) as Promise<{ hits: Array<{ title: string }>; note?: string }>;
+    const names = (r: { hits: Array<{ title: string }> }) => r.hits.map((h) => h.title);
+    try {
+      startConversation(a.id, clean, { fresh: true });
+      const plain = find();
+      expect(plain).toBeInstanceOf(Promise);
+      expect(names(await plain)).toEqual(['plum in the group', 'plum early']);
+      // Taken out of the group while it ran.
+      const left = find();
+      group = false;
+      expect(names(await left)).toEqual(['plum early']);
+      // A new conversation has begun.
+      const old = find();
+      startConversation(a.id, clean, { fresh: true });
+      expect(await old).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('has ended') });
+      // The second waits for the first.
+      const order: number[] = [];
+      await Promise.all([find().then(() => order.push(1)), Promise.resolve(find({ query: 'early', limit: 1 })).then(() => order.push(2))]);
+      expect(order).toEqual([1, 2]);
+      // Out of time: how far it got, and how to go on.
+      now.mockImplementation(() => (t += 30));
+      const short = await find();
+      expect(short).toMatchObject({ hits: [], hasMore: true });
+      expect(short.note).toMatch(/Searched back to \d{4}-\d\d-\d\d .*nextBefore/);
+      expect(short).not.toHaveProperty('reached');
+    } finally {
+      now.mockRestore();
+      __resetConversationMarksForTesting();
+    }
+  });
+
   it('a room past the cards it keeps is not said to be incomplete', () => {
     const a = bot('ws1', 'lead');
     const s = setup([a]);
