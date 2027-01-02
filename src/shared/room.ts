@@ -400,8 +400,14 @@ export function isRerunCard(c: Pick<RoomCard, 'actor' | 'notice' | 'refs'>): boo
  *  the owner (main/factory/pageCards.ts). It is quiet: no unread, no "New", and
  *  the chat folds it with the ones before it. */
 export const PAGE_NOTHING = 'page.nothing';
+/** The notice of the words a page's run ended with, under its report. */
+export const PAGE_ADDED = 'page.added';
 export function isNothingNotice(card: Pick<RoomCard, 'actor' | 'notice'>): boolean {
   return card.actor.kind === 'system' && card.notice?.code === PAGE_NOTHING;
+}
+/** Either of them. Pure. */
+export function isQuietNotice(card: Pick<RoomCard, 'actor' | 'notice'>): boolean {
+  return isNothingNotice(card) || (card.actor.kind === 'system' && card.notice?.code === PAGE_ADDED);
 }
 
 /** A card as a bot's tool returns it: without main's marks. Pure. */

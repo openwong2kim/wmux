@@ -33,7 +33,7 @@
 import fs from 'node:fs';
 import { hasHiddenText } from '../../../shared/botTextScan';
 import { getAppAsks } from '../../factory/appAsks';
-import { tellNothing } from '../../factory/pageCards';
+import { tellAdded, tellNothing } from '../../factory/pageCards';
 import { filesTurn, guestOfRunningWake, pageTurn, type GuestProvenance } from '../../factory/wakeTaint';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { botWorkRoots } from '../../factory/botWorkFolder';
@@ -668,16 +668,16 @@ export async function postTurnText(
   // retried room_post returns that card), already answered: nothing more.
   // The instruction said back is no answer.
   const attemptKey = `wake:${item.id}:`;
-  // In the run of a changed page a card may have come before the news: there only
-  // one of the run that says these words answers, or wmux's notice that none of
-  // it is for the owner.
-  const ofPage = item.reason?.kind === 'routine' && item.reason.page === true;
-  const plain = (t: string): string => t.replace(/\s+/g, ' ');
   const byBot = (c: RoomCard): boolean => c.actor.kind === 'bot' && c.actor.botId === profile.id;
-  const own = writer.find(profile.workspaceId, (c) => c.threadId === threadId && (ofPage
-    ? c.routineRun?.wakeId === item.id && (isNothingNotice(c) || (byBot(c) && plain(`${c.title}\n${c.body ?? ''}`).includes(plain(trimmed))))
-    : byBot(c) && !isReadBack(c) && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true)), { guests: true });
-  if (own) return null;
+  if (item.reason?.kind === 'routine' && item.reason.page === true) {
+    // Its card may have come before the news, and most closing words are only
+    // "Done": under a card of the run they are a quiet line, unless that says
+    // them already. With none they are the report.
+    const plain = (t: string): string => t.replace(/\s+/g, ' ');
+    const of = (also: (c: RoomCard) => boolean) => writer.find(profile.workspaceId, (c) => c.threadId === threadId && c.routineRun?.wakeId === item.id && (isNothingNotice(c) || byBot(c)) && also(c), { guests: true });
+    if (of((c) => plain(`${c.title}\n${c.body ?? ''}`).includes(plain(trimmed)))) return null;
+    if (of(() => true)) return tellAdded(writer, { workspaceId: profile.workspaceId, botId: profile.id }, routineRunNow(profile.id), trimmed, { marks: cardMarksOf(profile.id) ?? null, origin: isGuestSourcedTurn(profile.id) ? 'guest' : 'clean' });
+  } else if (writer.find(profile.workspaceId, (c) => c.threadId === threadId && byBot(c) && !isReadBack(c) && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true), { guests: true })) return null;
   const nl = trimmed.indexOf('\n');
   const first = nl < 0 ? trimmed : trimmed.slice(0, nl);
   const line = oneLine(first, ROOM_LIMITS.CARD_BODY_MAX);
@@ -686,7 +686,7 @@ export async function postTurnText(
   // A first line longer than a title keeps the whole text in the body.
   const body = line.length > title.length ? trimmed : (nl < 0 ? '' : trimmed.slice(nl + 1).trim());
   return handleRoomPost(
-    { kind: ofPage ? 'report' : 'status', title, ...(body ? { body } : {}), ...(signedIn || addedIn ? { threadId } : {}), clientPostId: `wake:${item.id}:text` },
+    { kind: item.reason?.kind === 'routine' && item.reason.page === true ? 'report' : 'status', title, ...(body ? { body } : {}), ...(signedIn || addedIn ? { threadId } : {}), clientPostId: `wake:${item.id}:text` },
     { origin: 'local', bot: { workspaceId: profile.workspaceId, botId: profile.id, role: profile.role } },
     deps,
   );

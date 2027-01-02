@@ -121,7 +121,7 @@ import { BOTS_SESSION_START, selectWorkerPanelHost } from '../../stores/slices/r
 import { HandCard } from '../Pane/HandChip';
 import { handGrantsOfBot, useHandState } from './botHands';
 import { onToggleBotsTerminal } from './botsTerminalKey';
-import { buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage, liveNewAfter, mainEvent, nothingLine, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
+import { arrivals, buildTimeline, clockTime, elapsed, fullTime, hasKindWord, isLongMessage, liveNewAfter, mainEvent, nothingLine, separatorLabel, splitThreads, threadCards, type ThreadView, type TimelineItem } from './botsTimeline';
 import { conversationStartedThreads, workView } from './botsWork';
 import BotsWorkCard from './BotsWorkCard';
 import BotsReportCard from './BotsReportCard';
@@ -2960,7 +2960,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const countedItems = useRef(new Set<number>());
   useEffect(() => {
     const before = newestSeen.current;
-    const added = cards.filter((c) => c.actor.kind !== 'human' && c.at > before).length;
+    const added = arrivals(cards, before);
     const addedFlows = countNewWorkflows(flows.workflows, countedFlows.current, openedAt.current) + countNewItems(chatItems, countedItems.current, openedAt.current);
     newestSeen.current = cards.reduce((m, c) => Math.max(m, c.at), before);
     if (added > 0) {

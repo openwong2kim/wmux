@@ -5482,6 +5482,7 @@ worded (the values listed); a value not listed means the English `title`.
 | `page.anew` | `routine` string | `The page is watched from now on: {routine}` | What was remembered of it was lost. |
 | `page.stuck` | `routine` string, `why` string | `The page is not watched now: {routine}` | `why` in words in `body`, several times in a row: `save` (what was found could not be saved), `queue` (the bot's queue did not take it), `cards` (the room's cards could not be read or written) or `other`. |
 | `page.nothing` | `routine` string | `Nothing for you: {routine}` | The bot looked at a change of the page and found nothing for the owner; its one line is the `body`, fenced. Quiet: it is not counted in `unread` and never pushed. Fold consecutive ones of a thread into one line ("looked at 3 changes, nothing for you"). |
+| `page.added` | `routine` string, `line` string | `The bot added: {routine}` | Words the bot ended a page's run with, under its report; whole in `body`, fenced, and their start in `line`. Quiet like `page.nothing`. |
 | `page.untold` | `routine` string, `why` string, `more` number | `Not told by the bot: {routine}` | A change of the page the bot did not tell. `why`: `stopped` (the owner stopped its turn) or `silent` (it said nothing, twice). `more`: lines that did not fit, or 0. The address and the lines that changed follow in `body`, fenced: they are the page's own words. |
 | `task.failed` | `title` string | `Task failed: {title}` | — |
 | `task.cancelled` | `title` string | `Task cancelled: {title}` | — |

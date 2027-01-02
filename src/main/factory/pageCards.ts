@@ -8,7 +8,7 @@
 
 import type { BotRoutine, PAGE_FIRSTS, PAGE_UNTOLD, RoutinePageStuck, RoutinePageTrouble } from '../../shared/botRoutine';
 import { withoutHiddenText } from '../../shared/botTextScan';
-import { PAGE_NOTHING, ROOM_LIMITS, dmThreadId, type CardRoutineRun, type RoomCard } from '../../shared/room';
+import { PAGE_ADDED, PAGE_NOTHING, ROOM_LIMITS, dmThreadId, type CardRoutineRun, type RoomCard } from '../../shared/room';
 import type { PageTold } from './pageWatch';
 import type { RoomWriter } from './roomWriter';
 import { fenceData } from './wakePrompt';
@@ -69,19 +69,33 @@ const LASTING: ReadonlySet<RoutinePageTrouble> = new Set(['long', 'replaced']);
  *  `nothing`): wmux's own quiet notice, one for the run, with the bot's line. It
  *  carries the run's key, so the change is told. Null: no run of a page. */
 export function tellNothing(writer: Pick<RoomWriter, 'post'>, bot: { workspaceId: string; botId: string }, run: CardRoutineRun | null | undefined, line: string, marks?: Pick<Parameters<RoomWriter['post']>[0], 'marks' | 'origin'>): ReturnType<RoomWriter['post']> | null {
+  return quietly(writer, bot, run, 'nothing', withoutHiddenText(line).trim(), marks);
+}
+
+/** The words a run ended with after its report or its `nothing`: a quiet line
+ *  under it, as most are only "Done", and some may be the news. */
+export function tellAdded(writer: Pick<RoomWriter, 'post'>, bot: { workspaceId: string; botId: string }, run: CardRoutineRun | null | undefined, words: string, marks?: Pick<Parameters<RoomWriter['post']>[0], 'marks' | 'origin'>): ReturnType<RoomWriter['post']> | null {
+  return quietly(writer, bot, run, 'added', withoutHiddenText(words).trim(), marks);
+}
+
+/** What a notice's line shows of them. */
+const ADDED_MAX = 80;
+
+function quietly(writer: Pick<RoomWriter, 'post'>, bot: { workspaceId: string; botId: string }, run: CardRoutineRun | null | undefined, what: 'nothing' | 'added', words: string, marks?: Pick<Parameters<RoomWriter['post']>[0], 'marks' | 'origin'>): ReturnType<RoomWriter['post']> | null {
   if (run?.dueAt === undefined) return null;
+  const line = words.replace(/\s+/g, ' ');
   return writer.post({
     workspaceId: bot.workspaceId,
     threadId: dmThreadId(bot.botId),
     kind: 'status',
     actor: { kind: 'system' },
-    title: `Nothing for you: ${run.title}`,
-    body: fenceData(withoutHiddenText(line).trim(), ''),
-    notice: { code: PAGE_NOTHING, args: { routine: run.title } },
+    title: `${what === 'nothing' ? 'Nothing for you' : 'The bot added'}: ${run.title}`,
+    body: fenceData(words, ''),
+    notice: what === 'nothing' ? { code: PAGE_NOTHING, args: { routine: run.title } } : { code: PAGE_ADDED, args: { routine: run.title, line: line.length > ADDED_MAX ? `${line.slice(0, ADDED_MAX - 1)}…` : line } },
     refs: { routineId: run.routineId, botId: bot.botId },
     ...marks,
     routineRun: run,
-    clientPostId: `page:${run.routineId}:nothing:${run.dueAt}`,
+    clientPostId: `page:${run.routineId}:${what}:${run.dueAt}`,
   });
 }
 

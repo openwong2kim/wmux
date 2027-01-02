@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BOT_FILES_LIST_MAX, type BotFileReadResult, type BotFileRef, type BotFileRow, type BotFilesList } from '../../shared/botFilesList';
 import { ROOM_FILE_LIMITS } from '../../shared/roomFiles';
-import { isNothingNotice, type RoomCard } from '../../shared/room';
+import { isQuietNotice, type RoomCard } from '../../shared/room';
 import { contentHash, type BotFileRecord, type BotFileRecords } from './botFileRecords';
 import { checkBotFolderPath } from './botFolderPath';
 import { isRoomFileText, readRegularFile, roomFileMediaType, roomFileName } from './roomFiles';
@@ -48,7 +48,7 @@ export interface BotFilesSources {
  *  reads apps (appRoutines.ts). */
 export const cardOfBot = (c: RoomCard, botId: string): boolean => (c.actor.kind === 'bot' ? c.actor.botId === botId : c.actor.kind === 'system' && !!c.routineRun && c.refs?.botId === botId);
 
-const isReport = (c: RoomCard): boolean => !!c.routineRun && REPORT_KINDS.has(c.kind) && !isNothingNotice(c);
+const isReport = (c: RoomCard): boolean => !!c.routineRun && REPORT_KINDS.has(c.kind) && !isQuietNotice(c);
 /** What the card says: a title may be all of it, or the body's first line too. */
 function reportText(c: RoomCard): string {
   if (!c.body) return c.title;

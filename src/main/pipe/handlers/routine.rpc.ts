@@ -67,7 +67,8 @@ import { registerFactoryRpcModule, type FactoryHostDeps, type FactoryRouter } fr
 import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationNoted, conversationSignedIn, conversationTainted, noteFoldersShown, noteMarkRefusal, saveConversationNotes, savesHeldBy } from '../../factory/conversationMarks';
 import { getSavedFrom, savingFromConversation } from '../../factory/savedFrom';
 import { sameRequestBefore } from '../../factory/earlierRuns';
-import { getApprovalService, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
+import { withoutHiddenText } from '../../../shared/botTextScan';
+import { getApprovalService, ownerAskedTextProblem, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
 import { excerptAround, runningOwnerCardProof, runningOwnerWords, turnOnOwnerWords, type OwnerCardProof } from '../../factory/ownerAsked';
 import { getAppRoutines } from '../../factory/appRoutines';
 import { TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
@@ -371,7 +372,8 @@ function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<Routine
     const service = (deps.approvals ?? getApprovalService)();
     if (!service) return refuse('not_started', 'approvals are not running yet, so this routine cannot be put to the owner; ask again later');
     // The words around an address the owner may have pasted say what it is for.
-    const around = address === 'pasted' ? excerptAround((deps.ownerSaid ?? runningOwnerWords)(bot.botId), watchedUrl(p.schedule) ?? '') : null;
+    const near = address === 'pasted' ? excerptAround(withoutHiddenText((deps.ownerSaid ?? runningOwnerWords)(bot.botId)), watchedUrl(p.schedule) ?? '') : null;
+    const around = near && ownerAskedTextProblem(near, true) === null ? near : null;
     const asked = service.proposeOwnerAsked(bot, { action: 'routine', routine: checked.fields, ...(address ? { address } : {}) }, around ? { ...proof, excerpt: around } : proof);
     if (!asked.ok) return { ok: false, code: asked.code === 'invalid' ? 'invalid_argument' : asked.code === 'too_many' || asked.code === 'not_started' ? asked.code : 'not_authorized', message: asked.message };
     return { ok: true, pending: true, approvalId: asked.request.requestId, message: address ? ROUTINE_ADDRESS_PENDING : ROUTINE_PENDING };

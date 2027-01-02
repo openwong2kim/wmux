@@ -193,7 +193,8 @@ export function wakeLanguage(ports: WakeContextPorts, profile: BotProfile, item:
     const locale = script ? undefined : ports.uiLocale?.();
     const name = script ?? (locale && latinScript(said) ? latinUiLanguage(locale) : null);
     // A check-back carries no one's words, the owner's included: the name only.
-    const sample = item.reason.kind !== 'checkback' && (human || !script) ? said.replace(/\s+/g, ' ').trim().slice(0, WAKE_CONTEXT_LIMITS.SAMPLE_MAX) : undefined;
+    // Nor does the run of a changed page (webAddresses.ts pageMayOpen).
+    const sample = item.reason.kind !== 'checkback' && !ofPage(item) && (human || !script) ? said.replace(/\s+/g, ' ').trim().slice(0, WAKE_CONTEXT_LIMITS.SAMPLE_MAX) : undefined;
     return { name, source: 'owner', ...(sample ? { sample } : {}), ...(human ? {} : { earlier: true as const }) };
   }
   const locale = ports.uiLocale?.();
@@ -333,19 +334,20 @@ export function wakeRunReplies(ports: WakeContextPorts, profile: BotProfile, ite
   }
 }
 
-/** Everything wakeContext adds to one wake prompt. */
+const ofPage = (item: WakeItem): boolean => item.reason.kind === 'routine' && item.reason.page === true;
+
+/** Everything wakeContext adds to one wake prompt. The run of a changed page is
+ *  told nothing of the work it may not touch. */
 export function wakeContext(ports: WakeContextPorts, profile: BotProfile, item: WakeItem, renewedAt = 0): Partial<WakePromptInput> {
   const now = (ports.now ?? Date.now)();
   return {
-    approvals: wakeApprovals(ports, profile, now),
+    ...(ofPage(item) ? {} : { approvals: wakeApprovals(ports, profile, now), openWorkItems: wakeOpenWorkItems(ports, profile), handedPanes: wakeHandedPanes(ports, profile, item) }),
     runReplies: wakeRunReplies(ports, profile, item, renewedAt),
     ...answersCard(ports, profile, item),
     language: wakeLanguage(ports, profile, item),
     clock: wakeClock(now, ports.timeZone?.()),
     connectors: wakeConnectors(ports, profile),
     skills: wakeSkills(ports, profile),
-    openWorkItems: wakeOpenWorkItems(ports, profile),
-    handedPanes: wakeHandedPanes(ports, profile, item),
     archivedSkills: wakeArchivedSkills(ports, profile),
     deletedKeys: wakeDeletedKeys(ports, profile),
     group: wakeGroup(ports, profile, item),
