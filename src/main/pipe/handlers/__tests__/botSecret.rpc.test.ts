@@ -423,6 +423,21 @@ describe('a second bot asks for a key stored for the first', () => {
     expect(wakes.map((w) => [w.botId, (w.reason as { text: string }).text])).toEqual([[BOT.botId, expect.stringContaining('lets you use the stored key NPM_TOKEN')]]);
   });
 
+  it('entered again in Settings, it answers the bots that asked for it and may use it, one wake a bot', () => {
+    store.setRule('NPM_TOKEN', { bots: [BOT.botId] });
+    const [a, b] = [ask(), ask()];
+    const withBots = { ...ownerDeps(), bots: () => [{ id: FIRST, workspaceId: 'ws-1' }, { id: BOT.botId, workspaceId: 'ws-1' }] };
+    const state = () => [a, b].map((c) => writer.get('ws-1', c.cardId)?.state);
+    store.setRule('NPM_TOKEN', { bots: [FIRST] });
+    expect(ownerSetSecret({ name: 'NPM_TOKEN', value: 'renewed-walnut-58' }, withBots)).toMatchObject({ ok: true });
+    // The bots it is for stay as they are, so this one still waits for Allow.
+    expect([state(), wakes.length]).toEqual([['open', 'open'], 0]);
+    store.setRule('NPM_TOKEN', { bots: [BOT.botId] });
+    expect(ownerSetSecret({ name: 'NPM_TOKEN', value: 'renewed-walnut-59' }, withBots)).toMatchObject({ ok: true });
+    expect(state()).toEqual(['resolved', 'resolved']);
+    expect(wakes.map((w) => [w.botId, (w.reason as { text: string }).text])).toEqual([[BOT.botId, expect.stringContaining('saved the secret NPM_TOKEN')]]);
+  });
+
   it('opening it for another bot leaves the request of a bot that could use it already: it asks for a new value', () => {
     store.setRule('NPM_TOKEN', { bots: [FIRST, BOT.botId] });
     const a = ask();

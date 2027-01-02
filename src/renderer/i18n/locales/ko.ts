@@ -3455,6 +3455,7 @@ export const ko = {
   'settings.factory.connections.addTitle': "연결 추가",
   'settings.factory.connections.editTitle': "연결 편집",
   'settings.factory.connections.dialogDesc': "워커는 허용한 도구를 묻지 않고 씁니다. 도구가 돌려준 내용은 외부 텍스트로 취급합니다.",
+  'settings.factory.connections.keyLeft': "저장하려면 키를 한 번 더 입력하세요.",
   'settings.factory.connections.usedBy': "봇 {count}개가 사용 중: 변경은 모두에 적용됩니다.",
   'settings.factory.connections.presets': "시작점",
   'settings.factory.connections.preset.github': "GitHub (읽기 전용)",

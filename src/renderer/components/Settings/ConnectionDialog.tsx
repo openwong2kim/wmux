@@ -258,7 +258,9 @@ export function ConnectionDialog({ t, bots, editing, replaceKey, initialDraft, p
   };
 
   const shortValue = form.keys.some((k) => k.value.length > 0 && k.value.length < BOT_SECRET_LIMITS.VALUE_MIN);
-  const canSave = !busy && form.name.trim().length > 0 && !shortValue && (form.scope !== 'bots' || form.botIds.length > 0);
+  // Opened to enter a key again: a save without it would keep the old one.
+  const keyLeft = !!replaceKey && form.keys.some((k) => k.replacing && !k.value);
+  const canSave = !busy && !keyLeft && form.name.trim().length > 0 && !shortValue && (form.scope !== 'bots' || form.botIds.length > 0);
   const preset = CONNECTOR_PRESETS.find((p) => p.id === form.presetId);
   const area = `w-full rounded-[6px] border border-[var(--line)] focus:border-[var(--line-strong)] bg-transparent px-2 py-1.5 font-mono text-[12px] text-[var(--text-main)] outline-none ${FOCUS_RING}`;
 
@@ -474,6 +476,7 @@ export function ConnectionDialog({ t, bots, editing, replaceKey, initialDraft, p
         </div>
       </DialogBody>
       <DialogFooter>
+        {keyLeft && error && <span data-connection-key-left className="mr-auto text-[12px] text-[var(--text-sub)]">{t('settings.factory.connections.keyLeft')}</span>}
         <Button variant="ghost" size="md" disabled={busy} onClick={close}>{t('settings.factory.cancel')}</Button>
         <Button variant="primary" size="md" disabled={!canSave} data-testid="connection-save" onClick={() => void save()}>{t('settings.factory.save')}</Button>
       </DialogFooter>

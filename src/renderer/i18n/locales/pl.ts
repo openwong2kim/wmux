@@ -4017,6 +4017,7 @@ export const pl = {
   'settings.factory.connections.addTitle': "Dodaj połączenie",
   'settings.factory.connections.editTitle': "Edytuj połączenie",
   'settings.factory.connections.dialogDesc': "Workery mogą bez pytania używać narzędzi, na które pozwolisz. To, co zwracają, liczy się jako tekst z zewnątrz.",
+  'settings.factory.connections.keyLeft': "Aby zapisać, wprowadź klucz jeszcze raz.",
   'settings.factory.connections.usedBy': "Używane przez botów: {count}. Zmiany dotyczą ich wszystkich.",
   'settings.factory.connections.presets': "Zacznij od",
   'settings.factory.connections.preset.github': "GitHub (tylko odczyt)",

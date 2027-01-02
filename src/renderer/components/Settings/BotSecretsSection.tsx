@@ -53,8 +53,10 @@ export function PhoneBotSelect({ t, value, disabled, onChange }: {
 export function BotSecretsSection({ t, port = getBotSecretPort(), connectorPort = getBotConnectorPort(), now }: { t: T; port?: BotSecretPort; connectorPort?: BotConnectorPort; now?: number }): React.ReactElement | null {
   const bots = useFactoryBots(null);
   const { connectors } = useBotConnectors(connectorPort);
-  // The key entered again, and a connection's in the connection it is of.
-  const [again, setAgain] = useState<SecretRow | null>(null);
+  // The key entered again, and the connection it is of, as they were when it
+  // was opened. One that closes late does not close another opened since.
+  const [again, setAgain] = useState<{ row: SecretRow; connection?: ConnectorView } | null>(null);
+  const closeAgain = () => setAgain((cur) => (cur === again ? null : cur));
   const [rows, setRows] = useState<SecretRow[]>([]);
   const [cannotStore, setCannotStore] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -210,7 +212,7 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), connectorPort 
               </Button>
             )}
             {confirming !== row.name && (row.connectorId === undefined || connectionOf(row)) && (
-              <Button size="sm" variant="secondary" disabled={busy} data-testid={`factory-key-again-${row.name}`} aria-label={t('settings.factory.keyAgainNamed', { name: row.name })} onClick={() => setAgain(row)}>
+              <Button size="sm" variant="secondary" disabled={busy} data-testid={`factory-key-again-${row.name}`} aria-label={t('settings.factory.keyAgainNamed', { name: row.name })} onClick={() => setAgain({ row, connection: connectionOf(row) })}>
                 {t('settings.factory.keyAgain')}
               </Button>
             )}
@@ -236,13 +238,13 @@ export function BotSecretsSection({ t, port = getBotSecretPort(), connectorPort 
           </label>
         </div>
       ))}
-      {again && (connectionOf(again)
-        ? <ConnectionDialog t={t} bots={bots} editing={connectionOf(again)} replaceKey={again.name} onClose={() => { setAgain(null); load(); }} port={connectorPort} />
+      {again && (again.connection
+        ? <ConnectionDialog t={t} bots={bots} editing={again.connection} replaceKey={again.row.name} onClose={() => { closeAgain(); load(); }} port={connectorPort} />
         : (
-          <KeyDialog title={t('settings.factory.keyAgainTitle')} description={t('settings.factory.keyAgainDesc')} t={t} save={(value) => store(again.name, value)} onClose={() => setAgain(null)}>
-            {again.label && <Detail label={t('botSecret.what')}>{again.label}</Detail>}
-            <Detail label={t('settings.factory.keyUse')}>{[used(again), forBots(again)].filter(Boolean).join('\n')}</Detail>
-            <Detail label={t('botSecret.envName')} mono>{again.name}</Detail>
+          <KeyDialog title={t('settings.factory.keyAgainTitle')} description={t('settings.factory.keyAgainDesc')} t={t} save={(value) => store(again.row.name, value)} onClose={closeAgain}>
+            {again.row.label && <Detail label={t('botSecret.what')}>{again.row.label}</Detail>}
+            <Detail label={t('settings.factory.keyUse')}>{[used(again.row), forBots(again.row)].filter(Boolean).join('\n')}</Detail>
+            <Detail label={t('botSecret.envName')} mono>{again.row.name}</Detail>
           </KeyDialog>
         ))}
     </SettingsSection>

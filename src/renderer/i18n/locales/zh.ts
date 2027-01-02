@@ -4059,6 +4059,7 @@ export const zh = {
   'settings.factory.connections.addTitle': "添加连接",
   'settings.factory.connections.editTitle': "编辑连接",
   'settings.factory.connections.dialogDesc': "worker 可以不经询问使用你允许的工具。工具返回的内容视为外部文本。",
+  'settings.factory.connections.keyLeft': "要保存，请再次输入密钥。",
   'settings.factory.connections.usedBy': "{count} 个机器人在使用：更改会应用到所有这些机器人。",
   'settings.factory.connections.presets': "起点",
   'settings.factory.connections.preset.github': "GitHub（只读）",

@@ -4072,6 +4072,7 @@ export const en = {
   'settings.factory.connections.addTitle': "Add a connection",
   'settings.factory.connections.editTitle': "Edit connection",
   'settings.factory.connections.dialogDesc': "Workers can use the tools you allow without asking. What they return counts as outside text.",
+  'settings.factory.connections.keyLeft': "Enter the key once more to save.",
   'settings.factory.connections.usedBy': "Used by {count} bots: changes apply to all of them.",
   'settings.factory.connections.presets': "Start from",
   'settings.factory.connections.preset.github': "GitHub (read-only)",

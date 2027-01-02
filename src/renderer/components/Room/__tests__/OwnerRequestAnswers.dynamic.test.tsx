@@ -26,10 +26,13 @@ const bot: BotProfile = {
   version: 1, id: 'bot-0000000a', workspaceId: 'ws-1', role: 'lead', name: 'Wmux Dev', engine: { kind: 'claude-sdk' }, triggers: [],
   budget: DEFAULT_BOT_BUDGETS.lead, enabled: true, createdAt: 1, updatedAt: 1,
 };
+const listeners = new Set<() => void>();
+/** What main sends when bots, keys or connections change. */
+const pushBotEvent = () => { for (const fn of [...listeners]) fn(); };
 const botPort: FactoryBotPort = {
   available: true,
   list: async () => [{ bot, status: null } as FactoryBotRow],
-  subscribe: () => () => undefined,
+  subscribe: (fn) => { const one = fn as () => void; listeners.add(one); return () => listeners.delete(one); },
   act: async () => ({ ok: true }),
 };
 
@@ -255,7 +258,9 @@ describe('OwnerRequestAnswers', () => {
   it('Settings › Bots: Enter again on a connection\'s key opens the connection at that key\'s field', async () => {
     const key = (name: string) => ({ name, createdAt: 1, updatedAt: 1, usable: true, connectorId: 'con-00000001' });
     const connection = { version: 1, id: 'con-00000001', name: 'gh', transport: 'stdio', stdio: { command: '/usr/bin/true', args: [], env: {} }, secrets: [{ secret: 'GH_A_TOKEN', as: 'env' }, { secret: 'GH_B_TOKEN', as: 'env' }], tools: { mode: 'all', blocked: [] }, scope: { kind: 'all' }, offFor: [], enabled: true, createdAt: 1, updatedAt: 1, missingKeys: [] } as unknown as ConnectorView;
-    const connectorPort = { available: true, list: async () => ({ ok: true, connectors: [connection] }) } as unknown as BotConnectorPort;
+    let listed = [connection];
+    const saves: Array<{ keyValues?: unknown; done: (r: unknown) => void }> = [];
+    const connectorPort = { available: true, list: async () => ({ ok: true, connectors: listed }), save: (req: { keyValues?: unknown }) => new Promise((done) => saves.push({ keyValues: req.keyValues, done })) } as unknown as BotConnectorPort;
     act(() => root.render(<BotSecretsSection t={t} connectorPort={connectorPort} port={{ ...secretPort, list: async () => ({ ok: true as const, secrets: [key('GH_A_TOKEN'), key('GH_B_TOKEN'), key('GONE_TOKEN')] }) }} now={2} />));
     await flush();
     // One whose connection is gone has nowhere to be entered.
@@ -264,7 +269,34 @@ describe('OwnerRequestAnswers', () => {
     await flush();
     expect(document.querySelector('[data-testid="connection-dialog"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="connection-key-value-0"]')).toBeNull();
-    expect(document.activeElement).toBe(document.querySelector('[data-testid="connection-key-value-1"]'));
+    const field = () => document.querySelector('[data-testid="connection-key-value-1"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(field());
+    const save = () => document.querySelector('[data-testid="connection-save"]') as HTMLButtonElement;
+    // Without the key there is nothing to save: the old one would stay.
+    expect(save().disabled).toBe(true);
+    act(() => setInput(field(), VALUE));
+    await act(async () => { save().click(); });
+    expect(saves[0].keyValues).toEqual({ GH_B_TOKEN: VALUE });
+    await act(async () => { saves[0].done({ ok: false, code: 'command', message: 'not found on PATH' }); });
+    expect([field().value, save().disabled]).toEqual(['', true]);
+    expect(document.querySelector('[data-connection-key-left]')).not.toBeNull();
+    // The dialog stays what it is when the list changes under it.
+    act(() => setInput(field(), VALUE));
+    await act(async () => { save().click(); });
+    listed = [];
+    act(() => pushBotEvent());
+    await flush();
+    expect(document.querySelector('[data-testid="connection-dialog"]')).not.toBeNull();
+    // Closed while it saves, it does not close the one opened since.
+    listed = [connection];
+    act(() => pushBotEvent());
+    await flush();
+    act(() => (document.querySelector('[data-testid="connection-dialog"] [aria-label="botSecret.close"]') as HTMLButtonElement).click());
+    expect(document.querySelector('[data-testid="connection-dialog"]')).toBeNull();
+    act(() => (container.querySelector('[data-testid="factory-key-again-GH_A_TOKEN"]') as HTMLButtonElement).click());
+    await act(async () => { saves[1].done({ ok: true }); });
+    await flush();
+    expect(document.querySelector('[data-testid="connection-key-value-0"]')).not.toBeNull();
   });
 
   it('Settings › Bots says which bots a key is for, and one click opens it to every bot', async () => {
