@@ -130,6 +130,7 @@ import type { PushTableRouterDeps } from './push/pushTableRouter';
 import { parseBotApprovalPushRows, type BotApprovalPushRow } from '../shared/botApprovalPush';
 import { parseBotPromptPushRows, type BotPromptPushRow } from '../shared/botPromptPush';
 import { readPendingToolUse } from './transcript/pendingToolUse';
+import { AgentToolUsesReader } from './transcript/agentToolUses';
 import { STALL_AGENT, StallWatch, lastHumanPrompt, readTranscriptTail, spinnerTokenCount, stopAndPrefill } from './transcript/stallWatch';
 import { isClaudeFamilyAgent } from './approvals/terminalPrompt';
 import { StateWriter, scrubPersistedCredentials, detachedExpired } from './StateWriter';
@@ -1096,6 +1097,7 @@ function passedOverByDialogKey(sessionId: string, revision: number | undefined, 
  * which the registry treats as no evidence and refuses.
  */
 function createApprovalRegistry(sessionManager: DaemonSessionManager): ApprovalRegistry {
+  const agentToolUsesReader = new AgentToolUsesReader();
   return new ApprovalRegistry({
     wmuxDir,
     // The `phoneDecisions` kill switch, read on every use like `gate`.
@@ -1146,6 +1148,10 @@ function createApprovalRegistry(sessionManager: DaemonSessionManager): ApprovalR
     pendingToolUse: (sessionId) => {
       const transcriptPath = transcriptProjector?.transcriptPath(sessionId) ?? null;
       return transcriptPath ? readPendingToolUse(transcriptPath) : null;
+    },
+    sessionToolUses: async (sessionId) => {
+      const transcriptPath = transcriptProjector?.transcriptPath(sessionId) ?? null;
+      return transcriptPath ? agentToolUsesReader.read(transcriptPath) : null;
     },
     // The pane's own Claude session: its bound transcript's basename.
     agentSessionId: (sessionId) => {
@@ -9405,13 +9411,18 @@ function wireEvents(
   // read is one sample). A dialog still up (someone typing at it, which
   // defers Claude's Notification) is looked at again every few seconds,
   // since its answer may come with no hook and no awaiting state to report
-  // it; bounded, and the Notification takes over once the typing stops.
+  // it; less often after a while, for a subagent's dialog that outlives the
+  // lead's turn can wait for hours.
   // A newer PermissionRequest owns whatever record is pending (its dialog may
   // not be drawn yet): the sweep expires nothing until that request's own
-  // lapse rebases it. Records are not tracked by id, since the registry
-  // replaces the same dialog's record with a new one as it re-reads it.
+  // lapse rebases it, or, since one that got its Notification never lapses,
+  // until it is some looks old. Records are not tracked by id, since the registry
+  // replaces the same dialog's record with a new one as it re-reads it; a card
+  // follows the dialog when another one took its place.
   const LAPSE_SWEEP_GAP_MS = 3_000;
   const LAPSE_SWEEP_LOOKS = 40;
+  const LAPSE_SWEEP_SLOW_GAP_MS = 15_000;
+  const LAPSE_SWEEP_NEWER_LOOKS = 10;
   const sweepDelay = (ms: number): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); });
   // One sweep per pane at a time. A later lapse while it runs rebases it onto
   // that request.
@@ -9429,19 +9440,27 @@ function wireEvents(
     const requests = (): number => hookIngest?.permissionRequestCount(sessionId) ?? 0;
     if (!hasPrompt()) return;
     let baseline = requests();
+    let newer = { count: baseline, looks: 0 };
     const sweep = { rebase: false };
     lapseSweeps.set(sessionId, sweep);
     void (async () => {
-      for (let look = 0; look < LAPSE_SWEEP_LOOKS; look++) {
-        if (look > 0) await sweepDelay(LAPSE_SWEEP_GAP_MS);
+      for (let look = 0; ; look++) {
+        if (look > 0) await sweepDelay(look < LAPSE_SWEEP_LOOKS ? LAPSE_SWEEP_GAP_MS : LAPSE_SWEEP_SLOW_GAP_MS);
         if (sweep.rebase) {
           sweep.rebase = false;
           baseline = requests();
           look = 0;
         }
         if (!hasPrompt() || !sessionManager.getSession(sessionId)) return;
-        if (requests() !== baseline) continue;
-        if (!(await registry.dialogGoneFromScreen(sessionId))) continue;
+        if (requests() !== baseline) {
+          if (newer.count !== requests()) newer = { count: requests(), looks: 0 };
+          if (++newer.looks < LAPSE_SWEEP_NEWER_LOOKS) continue;
+          baseline = newer.count;
+        }
+        if (!(await registry.dialogGoneFromScreen(sessionId))) {
+          await registry.followReplacedPrompt(sessionId);
+          continue;
+        }
         await sweepDelay(DIALOG_RECHECK_MS);
         if (!(await registry.dialogGoneFromScreen(sessionId))) continue;
         if (sweep.rebase || requests() !== baseline) continue;

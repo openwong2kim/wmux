@@ -24,6 +24,7 @@
 // Every new or changed card is pushed to the renderer as ROOM_EVENT with its
 // thread's summary.
 
+import { withoutMessageLinks } from '../../shared/messageLink';
 import { isGuestId, sanitizeGuestName } from '../../shared/guestBots';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -524,11 +525,18 @@ const searchLimit = (limit: number | undefined): number => Math.max(1, Math.min(
 /** `forBot`: with what wmux knows of its words. */
 const searchHit = (c: RoomCard, title: string, snippet: string, forBot = false): RoomSearchHit => ({ seq: c.seq, cardId: c.id, threadId: c.threadId, kind: c.kind, at: c.at, actor: c.actor, title, snippet, ...(c.marks ? { marks: c.marks } : {}), ...(!forBot || knownClean(c) ? {} : fromBeforeStamp(c) ? { unverified: true as const } : { outside: true as const }) });
 
+/** What a search reads of a card: its words with stored secrets masked, and the
+ *  label of a link to a message in the link's place. */
+function searchText(c: RoomCard, title: string): string {
+  const text = c.body ? `${title}\n${redactStoredSecrets(c.body)}` : title;
+  return text.includes('wmux:') ? withoutMessageLinks(text) : text;
+}
+
 /** The card as a hit of a bot's search, and whether it holds the words as typed;
  *  null where one of them is missing. */
 function wordsHit(c: RoomCard, words: readonly SearchWord[]): { hit: RoomSearchHit; typed: boolean } | null {
   const title = redactStoredSecrets(c.title);
-  const text = c.body ? `${title}\n${redactStoredSecrets(c.body)}` : title;
+  const text = searchText(c, title);
   const lower = text.toLowerCase();
   let first = Infinity;
   for (const w of words) {
@@ -1823,7 +1831,7 @@ export class RoomWriter {
       if (isGuestSourcedCard(c) && opts.guests !== true) continue;
       if (ownerOnlyHidden(c, opts.owner)) continue;
       const title = redactStoredSecrets(c.title);
-      const text = c.body ? `${title}\n${redactStoredSecrets(c.body)}` : title;
+      const text = searchText(c, title);
       const snippet = matchSnippet(text, terms);
       if (snippet === null) continue;
       if (hits.length === limit) {

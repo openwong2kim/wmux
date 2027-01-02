@@ -1375,7 +1375,16 @@ this holds when it is created:
     reached the pane and the PTY is the same since it arrived, the dialog's
     title names the hook's tool, and the rows spell the hook's whole command.
     `prompt_id` is compared when present, never proof on its own. A transcript
-    call that appears later must be that same call; The rows are matched against the
+    call that appears later must be that same call, or
+  - for a subagent's dialog (its title, under its top rule, ends in
+    `· from the <name> agent`), by that subagent's own transcript: the pane's ONLY
+    pending PermissionRequest carries its `agent_id`, exactly one call with the
+    hook's tool and whole input waits there, BY ITS ID, and every other call waiting
+    in the session, the lead's or another subagent's, is proven not to be this
+    dialog's (the title gives a name or a type, which two may share). A transcript
+    without the call, or any one that cannot be read whole, binds nothing; only
+    where that subagent has no transcript at all does the hook bind it, as above.
+  The rows are matched against the
   call's WHOLE command, including where the TUI broke a row inside a word (a
   long path) and the `│` gutter newer Claude Code builds draw left of it; a
   wrapped option label is one option;
@@ -1392,7 +1401,10 @@ this holds when it is created:
   `description`, `timeout`, `run_in_background` and `dangerouslyDisableSandbox`;
   the last one makes the record `risk: "critical"`, as the title does when it is
   on screen. With any other input the record can only be declined. If the option row to press is off screen the dialog is not
-  active and the record is informational.
+  active and the record is informational. This is for the lead's
+  dialog only, and only while that is the pane's one pending PermissionRequest and
+  nobody else in the session, no subagent either, waits for anything. A subagent's
+  dialog must be on screen whole.
 
 There is no length limit any more: a command longer than the 200-character
 `summary` is answerable. The `summary` is still capped (it travels on SSE, the
@@ -1697,7 +1709,8 @@ fields as before.
 
 **It goes away** when the dialog is answered (a key in the pane, from anyone),
 when the daemon sees the dialog gone from the screen, when the turn ends, the
-session restarts or the pane closes, and on a daemon restart. After the screen
+session restarts or the pane closes, and on a daemon restart. The card of a
+subagent that still runs when the lead's turn ends stays. After the screen
 check releases a pane, the same dialog is not raised again from the screen
 detector for 30 s; a different dialog, or the PermissionRequest hook, still is.
 

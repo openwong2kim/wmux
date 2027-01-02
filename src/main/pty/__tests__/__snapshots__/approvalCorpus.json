@@ -1,7 +1,7 @@
 {
  "rules": {
   "claude.line.proceed": {
-   "captureHits": 53,
+   "captureHits": 65,
    "synthHits": 3,
    "negativeHits": 4,
    "nearMissRejects": 2
@@ -73,19 +73,19 @@
    "nearMissRejects": 1
   },
   "claude.onScreen.boxRule": {
-   "captureHits": 226,
+   "captureHits": 238,
    "synthHits": 4,
    "negativeHits": 15,
    "nearMissRejects": 2
   },
   "claude.onScreen.boxPrompt": {
-   "captureHits": 317,
+   "captureHits": 342,
    "synthHits": 6,
    "negativeHits": 9,
    "nearMissRejects": 2
   },
   "claude.onScreen.choiceRow": {
-   "captureHits": 417,
+   "captureHits": 449,
    "synthHits": 14,
    "negativeHits": 6,
    "nearMissRejects": 2
@@ -13383,6 +13383,136 @@
    },
    "detector": {}
   },
+  "claude-dialogs/2.1.339/claude-agent-short-down-44x40.json": {
+   "prompt": {
+    "parsed": {
+     "title": "Bash command · from the general-purpose agent",
+     "commandLines": [
+      "npm publish --dry-run"
+     ],
+     "commandRows": [
+      "npm publish --dry-run"
+     ],
+     "descriptionRows": [
+      "Try the publish step"
+     ],
+     "commandText": "npm publish --dry-run",
+     "commandFull": "npm publish --dry-run",
+     "question": "Do you want to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "Yes, and don’t ask again for: npm publish *",
+       "selected": false
+      },
+      {
+       "key": "3",
+       "label": "Yes, and switch to auto mode · auto mode handles these prompts for you",
+       "selected": false
+      },
+      {
+       "key": "4",
+       "label": "No",
+       "selected": false
+      }
+     ],
+     "fingerprint": "18208478a2cf3585bd255c42693433e0",
+     "topRuleFound": true,
+     "truncated": false,
+     "cut": false,
+     "bodyCut": false,
+     "active": true,
+     "commandBoxed": true
+    },
+    "answer": {
+     "answerable": true,
+     "choices": [
+      {
+       "key": "1",
+       "label": "Yes"
+      },
+      {
+       "key": "4",
+       "label": "No"
+      }
+     ]
+    },
+    "presses": [
+     {
+      "key": "1",
+      "decision": "approve",
+      "bytes": "1",
+      "win32Bytes": "1",
+      "onScreen": true
+     },
+     {
+      "key": "4",
+      "decision": "deny",
+      "bytes": "4",
+      "win32Bytes": "4",
+      "onScreen": true
+     }
+    ],
+    "tool": "Bash",
+    "unsandboxed": false,
+    "matchesBash": true,
+    "matchesOther": false,
+    "question": "changed"
+   },
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": {
+     "text": "Doyouwanttoproceed?",
+     "message": "Approval requested"
+    },
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {
+    "claude": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ],
+    "openclaude": [
+     {
+      "agent": "OpenClaude",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
+  },
   "claude-dialogs/2.1.339/claude-ask-multi-other-44x50.json": {
    "prompt": null,
    "plan": null,
@@ -14228,6 +14358,1505 @@
     ]
    }
   },
+  "claude-dialogs/2.1.358/claude-agent-danger-down-120x40.json": {
+   "prompt": {
+    "parsed": {
+     "title": "Bash command · from the general-purpose agent",
+     "commandLines": [
+      "STAGE=$(cat .stage 2>/dev/null)",
+      "for part in cache logs reports; do",
+      "echo \"about to clear $part of the stage\"",
+      "du -sh \"$STAGE/$part\" 2>/dev/null | tail -n 1",
+      "done",
+      "rm -rf \"$STAGE\"/*",
+      "echo \"cleared the stage folder and everything that was in it\""
+     ],
+     "commandRows": [
+      "STAGE=$(cat .stage 2>/dev/null)",
+      "for part in cache logs reports; do",
+      "echo \"about to clear $part of the stage\"",
+      "du -sh \"$STAGE/$part\" 2>/dev/null | tail -n 1",
+      "done",
+      "rm -rf \"$STAGE\"/*",
+      "echo \"cleared the stage folder and everything that was in it\""
+     ],
+     "descriptionRows": [
+      "Clear the stage folder"
+     ],
+     "commandText": "STAGE=$(cat .stage 2>/dev/null) · for part in cache logs reports; do · echo \"about to clear $part of the stage\" · du -sh \"$STAGE/$part\" 2>/dev/null | tail -n 1 · done · rm -rf \"$STAGE\"/* · echo \"cleared the stage folder and everything that was in it\"",
+     "commandFull": "STAGE=$(cat .stage 2>/dev/null) for part in cache logs reports; do echo \"about to clear $part of the stage\" du -sh \"$STAGE/$part\" 2>/dev/null | tail -n 1 done rm -rf \"$STAGE\"/* echo \"cleared the stage folder and everything that was in it\"",
+     "reason": "Dangerous rm operation on possibly-empty variable path: \"$STAGE\"/* (empty variable can remove everything) in `rm -rf \"$STAGE\"/*` (rewrite it as \"${STAGE:?}\"/* or use a literal path)",
+     "question": "Do you want to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "No",
+       "selected": false
+      }
+     ],
+     "fingerprint": "391e6b781fa44eeac1d8bbc5df9a25c3",
+     "topRuleFound": true,
+     "truncated": false,
+     "cut": false,
+     "bodyCut": false,
+     "active": true,
+     "commandBoxed": true
+    },
+    "answer": {
+     "answerable": true,
+     "choices": [
+      {
+       "key": "1",
+       "label": "Yes"
+      },
+      {
+       "key": "2",
+       "label": "No"
+      }
+     ]
+    },
+    "presses": [
+     {
+      "key": "1",
+      "decision": "approve",
+      "bytes": "1",
+      "win32Bytes": "1",
+      "onScreen": true
+     },
+     {
+      "key": "2",
+      "decision": "deny",
+      "bytes": "2",
+      "win32Bytes": "2",
+      "onScreen": true
+     }
+    ],
+    "tool": "Bash",
+    "unsandboxed": false,
+    "matchesBash": false,
+    "matchesOther": false,
+    "question": "changed"
+   },
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": {
+     "text": "Doyouwanttoproceed?",
+     "message": "Approval requested"
+    },
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {
+    "claude": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ],
+    "openclaude": [
+     {
+      "agent": "OpenClaude",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
+  },
+  "claude-dialogs/2.1.358/claude-agent-danger-down-44x40.json": {
+   "prompt": {
+    "parsed": {
+     "title": "Bash command · from the general-purpose agent",
+     "commandLines": [
+      "STAGE=$(cat .stage 2>/dev/null)",
+      "for part in cache logs reports; do",
+      "echo \"about to clear $part of the",
+      "stage\"",
+      "du -sh \"$STAGE/$part\" 2>/dev/null |",
+      "tail -n 1",
+      "done",
+      "rm -rf \"$STAGE\"/*",
+      "echo \"cleared the stage folder and",
+      "everything that was in it\""
+     ],
+     "commandRows": [
+      "STAGE=$(cat .stage 2>/dev/null)",
+      "for part in cache logs reports; do",
+      "echo \"about to clear $part of the",
+      "stage\"",
+      "du -sh \"$STAGE/$part\" 2>/dev/null |",
+      "tail -n 1",
+      "done",
+      "rm -rf \"$STAGE\"/*",
+      "echo \"cleared the stage folder and",
+      "everything that was in it\""
+     ],
+     "descriptionRows": [
+      "Clear the stage folder"
+     ],
+     "commandText": "STAGE=$(cat .stage 2>/dev/null) · for part in cache logs reports; do · echo \"about to clear $part of the · stage\" · du -sh \"$STAGE/$part\" 2>/dev/null | · tail -n 1 · done · rm -rf \"$STAGE\"/* · echo \"cleared the stage folder and · everything that was in it\"",
+     "commandFull": "STAGE=$(cat .stage 2>/dev/null) for part in cache logs reports; do echo \"about to clear $part of the stage\" du -sh \"$STAGE/$part\" 2>/dev/null | tail -n 1 done rm -rf \"$STAGE\"/* echo \"cleared the stage folder and everything that was in it\"",
+     "reason": "Dangerous rm operation on possibly-empty variable path: \"$STAGE\"/* (empty variable can remove everything) in `rm -rf \"$STAGE\"/*` (rewrite it as \"${STAGE:?}\"/* or use a literal path)",
+     "question": "Do you want to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "No",
+       "selected": false
+      }
+     ],
+     "fingerprint": "391e6b781fa44eeac1d8bbc5df9a25c3",
+     "topRuleFound": true,
+     "truncated": false,
+     "cut": false,
+     "bodyCut": false,
+     "active": true,
+     "commandBoxed": true
+    },
+    "answer": {
+     "answerable": true,
+     "choices": [
+      {
+       "key": "1",
+       "label": "Yes"
+      },
+      {
+       "key": "2",
+       "label": "No"
+      }
+     ]
+    },
+    "presses": [
+     {
+      "key": "1",
+      "decision": "approve",
+      "bytes": "1",
+      "win32Bytes": "1",
+      "onScreen": true
+     },
+     {
+      "key": "2",
+      "decision": "deny",
+      "bytes": "2",
+      "win32Bytes": "2",
+      "onScreen": true
+     }
+    ],
+    "tool": "Bash",
+    "unsandboxed": false,
+    "matchesBash": false,
+    "matchesOther": false,
+    "question": "changed"
+   },
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": {
+     "text": "Doyouwanttoproceed?",
+     "message": "Approval requested"
+    },
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {
+    "claude": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ],
+    "openclaude": [
+     {
+      "agent": "OpenClaude",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
+  },
+  "claude-dialogs/2.1.358/claude-agent-danger-down-60x40.json": {
+   "prompt": {
+    "parsed": {
+     "title": "Bash command · from the general-purpose agent",
+     "commandLines": [
+      "STAGE=$(cat .stage 2>/dev/null)",
+      "for part in cache logs reports; do",
+      "echo \"about to clear $part of the stage\"",
+      "du -sh \"$STAGE/$part\" 2>/dev/null | tail -n 1",
+      "done",
+      "rm -rf \"$STAGE\"/*",
+      "echo \"cleared the stage folder and everything that was",
+      "in it\""
+     ],
+     "commandRows": [
+      "STAGE=$(cat .stage 2>/dev/null)",
+      "for part in cache logs reports; do",
+      "echo \"about to clear $part of the stage\"",
+      "du -sh \"$STAGE/$part\" 2>/dev/null | tail -n 1",
+      "done",
+      "rm -rf \"$STAGE\"/*",
+      "echo \"cleared the stage folder and everything that was",
+      "in it\""
+     ],
+     "descriptionRows": [
+      "Clear the stage folder"
+     ],
+     "commandText": "STAGE=$(cat .stage 2>/dev/null) · for part in cache logs reports; do · echo \"about to clear $part of the stage\" · du -sh \"$STAGE/$part\" 2>/dev/null | tail -n 1 · done · rm -rf \"$STAGE\"/* · echo \"cleared the stage folder and everything that was · in it\"",
+     "commandFull": "STAGE=$(cat .stage 2>/dev/null) for part in cache logs reports; do echo \"about to clear $part of the stage\" du -sh \"$STAGE/$part\" 2>/dev/null | tail -n 1 done rm -rf \"$STAGE\"/* echo \"cleared the stage folder and everything that was in it\"",
+     "reason": "Dangerous rm operation on possibly-empty variable path: \"$STAGE\"/* (empty variable can remove everything) in `rm -rf \"$STAGE\"/*` (rewrite it as \"${STAGE:?}\"/* or use a literal path)",
+     "question": "Do you want to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "No",
+       "selected": false
+      }
+     ],
+     "fingerprint": "391e6b781fa44eeac1d8bbc5df9a25c3",
+     "topRuleFound": true,
+     "truncated": false,
+     "cut": false,
+     "bodyCut": false,
+     "active": true,
+     "commandBoxed": true
+    },
+    "answer": {
+     "answerable": true,
+     "choices": [
+      {
+       "key": "1",
+       "label": "Yes"
+      },
+      {
+       "key": "2",
+       "label": "No"
+      }
+     ]
+    },
+    "presses": [
+     {
+      "key": "1",
+      "decision": "approve",
+      "bytes": "1",
+      "win32Bytes": "1",
+      "onScreen": true
+     },
+     {
+      "key": "2",
+      "decision": "deny",
+      "bytes": "2",
+      "win32Bytes": "2",
+      "onScreen": true
+     }
+    ],
+    "tool": "Bash",
+    "unsandboxed": false,
+    "matchesBash": false,
+    "matchesOther": false,
+    "question": "changed"
+   },
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": {
+     "text": "Doyouwanttoproceed?",
+     "message": "Approval requested"
+    },
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {
+    "claude": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ],
+    "openclaude": [
+     {
+      "agent": "OpenClaude",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
+  },
+  "claude-dialogs/2.1.358/claude-agent-fetch-show-44x40.json": {
+   "prompt": {
+    "parsed": {
+     "title": "Fetch · from the general-purpose agent",
+     "commandLines": [
+      "url: https://example.com/a/page",
+      "prompt: Read the page and say what it is",
+      "about"
+     ],
+     "commandRows": [
+      "url: https://example.com/a/page",
+      "prompt: Read the page and say what it is",
+      "about"
+     ],
+     "descriptionRows": [
+      "Claude wants to fetch content from",
+      "example.com"
+     ],
+     "commandText": "url: https://example.com/a/page · prompt: Read the page and say what it is · about",
+     "commandFull": "url: https://example.com/a/page prompt: Read the page and say what it is about",
+     "question": "Do you want to allow Claude to fetch this content?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "Yes, and don't ask again for example.com",
+       "selected": false
+      },
+      {
+       "key": "3",
+       "label": "No, and tell Claude what to do differently",
+       "selected": false
+      }
+     ],
+     "fingerprint": "78a7a4d45451cfd3840d28e9f78d7888",
+     "topRuleFound": true,
+     "truncated": false,
+     "cut": false,
+     "bodyCut": false,
+     "active": true,
+     "commandBoxed": true
+    },
+    "answer": {
+     "answerable": true,
+     "choices": [
+      {
+       "key": "1",
+       "label": "Yes"
+      },
+      {
+       "key": "3",
+       "label": "No, and tell Claude what to do differently"
+      }
+     ]
+    },
+    "presses": [
+     {
+      "key": "1",
+      "decision": "approve",
+      "bytes": "1",
+      "win32Bytes": "1",
+      "onScreen": true
+     },
+     {
+      "key": "3",
+      "decision": "deny",
+      "bytes": "3",
+      "win32Bytes": "3",
+      "onScreen": true
+     }
+    ],
+    "tool": "WebFetch",
+    "unsandboxed": false,
+    "matchesBash": false,
+    "matchesOther": false,
+    "question": "changed"
+   },
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": {
+     "text": "DoyouwanttoallowClaudetofetchthiscontent?",
+     "message": "Approval requested"
+    },
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {
+    "claude": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
+  },
+  "claude-dialogs/2.1.358/claude-agent-search-show-44x40.json": {
+   "prompt": {
+    "parsed": {
+     "title": "Tool use · from the general-purpose agent",
+     "commandLines": [
+      "Web Search(\"how tall is a made up tower\")"
+     ],
+     "commandRows": [
+      "Web Search(\"how tall is a made up tower\")"
+     ],
+     "descriptionRows": [
+      "│ Claude wants to search the web for:",
+      "│ how tall is a made up tower"
+     ],
+     "commandText": "Web Search(\"how tall is a made up tower\")",
+     "commandFull": "Web Search(\"how tall is a made up tower\")",
+     "reason": "This tool: Web Search",
+     "question": "Do you want to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "Yes, and don't ask again for this tool in this project",
+       "selected": false
+      },
+      {
+       "key": "3",
+       "label": "No",
+       "selected": false
+      }
+     ],
+     "fingerprint": "faba80e3edae01f1abb075f065640da8",
+     "topRuleFound": true,
+     "truncated": false,
+     "cut": false,
+     "bodyCut": false,
+     "active": true,
+     "commandBoxed": true
+    },
+    "answer": {
+     "answerable": true,
+     "choices": [
+      {
+       "key": "1",
+       "label": "Yes"
+      }
+     ]
+    },
+    "presses": [
+     {
+      "key": "1",
+      "decision": "approve",
+      "bytes": "1",
+      "win32Bytes": "1",
+      "onScreen": true
+     }
+    ],
+    "tool": "WebSearch",
+    "unsandboxed": false,
+    "matchesBash": false,
+    "matchesOther": false,
+    "question": "changed"
+   },
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": {
+     "text": "Doyouwanttoproceed?",
+     "message": "Approval requested"
+    },
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {
+    "claude": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ],
+    "openclaude": [
+     {
+      "agent": "OpenClaude",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
+  },
+  "claude-dialogs/2.1.358/claude-agent-short-down-120x40.json": {
+   "prompt": {
+    "parsed": {
+     "title": "Bash command · from the general-purpose agent",
+     "commandLines": [
+      "npm publish --dry-run"
+     ],
+     "commandRows": [
+      "npm publish --dry-run"
+     ],
+     "descriptionRows": [
+      "Try the publish step"
+     ],
+     "commandText": "npm publish --dry-run",
+     "commandFull": "npm publish --dry-run",
+     "question": "Do you want to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "Yes, and don’t ask again for: npm publish *",
+       "selected": false
+      },
+      {
+       "key": "3",
+       "label": "Yes, and switch to auto mode · auto mode handles these prompts for you",
+       "selected": false
+      },
+      {
+       "key": "4",
+       "label": "No",
+       "selected": false
+      }
+     ],
+     "fingerprint": "18208478a2cf3585bd255c42693433e0",
+     "topRuleFound": true,
+     "truncated": false,
+     "cut": false,
+     "bodyCut": false,
+     "active": true,
+     "commandBoxed": true
+    },
+    "answer": {
+     "answerable": true,
+     "choices": [
+      {
+       "key": "1",
+       "label": "Yes"
+      },
+      {
+       "key": "4",
+       "label": "No"
+      }
+     ]
+    },
+    "presses": [
+     {
+      "key": "1",
+      "decision": "approve",
+      "bytes": "1",
+      "win32Bytes": "1",
+      "onScreen": true
+     },
+     {
+      "key": "4",
+      "decision": "deny",
+      "bytes": "4",
+      "win32Bytes": "4",
+      "onScreen": true
+     }
+    ],
+    "tool": "Bash",
+    "unsandboxed": false,
+    "matchesBash": true,
+    "matchesOther": false,
+    "question": "changed"
+   },
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": {
+     "text": "Doyouwanttoproceed?",
+     "message": "Approval requested"
+    },
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {
+    "claude": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ],
+    "openclaude": [
+     {
+      "agent": "OpenClaude",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
+  },
+  "claude-dialogs/2.1.358/claude-agent-short-down-44x40.json": {
+   "prompt": {
+    "parsed": {
+     "title": "Bash command · from the general-purpose agent",
+     "commandLines": [
+      "npm publish --dry-run"
+     ],
+     "commandRows": [
+      "npm publish --dry-run"
+     ],
+     "descriptionRows": [
+      "Try the publish step"
+     ],
+     "commandText": "npm publish --dry-run",
+     "commandFull": "npm publish --dry-run",
+     "question": "Do you want to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "Yes, and don’t ask again for: npm publish *",
+       "selected": false
+      },
+      {
+       "key": "3",
+       "label": "Yes, and switch to auto mode · auto mode handles these prompts for you",
+       "selected": false
+      },
+      {
+       "key": "4",
+       "label": "No",
+       "selected": false
+      }
+     ],
+     "fingerprint": "18208478a2cf3585bd255c42693433e0",
+     "topRuleFound": true,
+     "truncated": false,
+     "cut": false,
+     "bodyCut": false,
+     "active": true,
+     "commandBoxed": true
+    },
+    "answer": {
+     "answerable": true,
+     "choices": [
+      {
+       "key": "1",
+       "label": "Yes"
+      },
+      {
+       "key": "4",
+       "label": "No"
+      }
+     ]
+    },
+    "presses": [
+     {
+      "key": "1",
+      "decision": "approve",
+      "bytes": "1",
+      "win32Bytes": "1",
+      "onScreen": true
+     },
+     {
+      "key": "4",
+      "decision": "deny",
+      "bytes": "4",
+      "win32Bytes": "4",
+      "onScreen": true
+     }
+    ],
+    "tool": "Bash",
+    "unsandboxed": false,
+    "matchesBash": true,
+    "matchesOther": false,
+    "question": "changed"
+   },
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": {
+     "text": "Doyouwanttoproceed?",
+     "message": "Approval requested"
+    },
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {
+    "claude": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ],
+    "openclaude": [
+     {
+      "agent": "OpenClaude",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
+  },
+  "claude-dialogs/2.1.358/claude-agent-short-down-60x40.json": {
+   "prompt": {
+    "parsed": {
+     "title": "Bash command · from the general-purpose agent",
+     "commandLines": [
+      "npm publish --dry-run"
+     ],
+     "commandRows": [
+      "npm publish --dry-run"
+     ],
+     "descriptionRows": [
+      "Try the publish step"
+     ],
+     "commandText": "npm publish --dry-run",
+     "commandFull": "npm publish --dry-run",
+     "question": "Do you want to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "Yes, and don’t ask again for: npm publish *",
+       "selected": false
+      },
+      {
+       "key": "3",
+       "label": "Yes, and switch to auto mode · auto mode handles these prompts for you",
+       "selected": false
+      },
+      {
+       "key": "4",
+       "label": "No",
+       "selected": false
+      }
+     ],
+     "fingerprint": "18208478a2cf3585bd255c42693433e0",
+     "topRuleFound": true,
+     "truncated": false,
+     "cut": false,
+     "bodyCut": false,
+     "active": true,
+     "commandBoxed": true
+    },
+    "answer": {
+     "answerable": true,
+     "choices": [
+      {
+       "key": "1",
+       "label": "Yes"
+      },
+      {
+       "key": "4",
+       "label": "No"
+      }
+     ]
+    },
+    "presses": [
+     {
+      "key": "1",
+      "decision": "approve",
+      "bytes": "1",
+      "win32Bytes": "1",
+      "onScreen": true
+     },
+     {
+      "key": "4",
+      "decision": "deny",
+      "bytes": "4",
+      "win32Bytes": "4",
+      "onScreen": true
+     }
+    ],
+    "tool": "Bash",
+    "unsandboxed": false,
+    "matchesBash": true,
+    "matchesOther": false,
+    "question": "changed"
+   },
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": {
+     "text": "Doyouwanttoproceed?",
+     "message": "Approval requested"
+    },
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {
+    "claude": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ],
+    "openclaude": [
+     {
+      "agent": "OpenClaude",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
+  },
+  "claude-dialogs/2.1.358/claude-agent-tall-show-120x40.json": {
+   "prompt": {
+    "parsed": {
+     "commandLines": [
+      "echo \"step 71 of the made up list, with a few more words\"",
+      "echo \"step 72 of the made up list, with a few more words\"",
+      "echo \"step 73 of the made up list, with a few more words\"",
+      "echo \"step 74 of the made up list, with a few more words\"",
+      "echo \"step 75 of the made up list, with a few more words\"",
+      "echo \"step 76 of the made up list, with a few more words\"",
+      "echo \"step 77 of the made up list, with a few more words\"",
+      "echo \"step 78 of the made up list, with a few more words\"",
+      "echo \"step 79 of the made up list, with a few more words\"",
+      "echo \"step 80 of the made up list, with a few more words\"",
+      "echo \"step 81 of the made up list, with a few more words\"",
+      "echo \"step 82 of the made up list, with a few more words\""
+     ],
+     "commandRows": [
+      "echo \"step 71 of the made up list, with a few more words\"",
+      "echo \"step 72 of the made up list, with a few more words\"",
+      "echo \"step 73 of the made up list, with a few more words\"",
+      "echo \"step 74 of the made up list, with a few more words\"",
+      "echo \"step 75 of the made up list, with a few more words\"",
+      "echo \"step 76 of the made up list, with a few more words\"",
+      "echo \"step 77 of the made up list, with a few more words\"",
+      "echo \"step 78 of the made up list, with a few more words\"",
+      "echo \"step 79 of the made up list, with a few more words\"",
+      "echo \"step 80 of the made up list, with a few more words\"",
+      "echo \"step 81 of the made up list, with a few more words\"",
+      "echo \"step 82 of the made up list, with a few more words\"",
+      "echo \"step 83 of the made up list, with a few more words\"",
+      "echo \"step 84 of the made up list, with a few more words\"",
+      "echo \"step 85 of the made up list, with a few more words\"",
+      "echo \"step 86 of the made up list, with a few more words\"",
+      "echo \"step 87 of the made up list, with a few more words\"",
+      "echo \"step 88 of the made up list, with a few more words\"",
+      "echo \"step 89 of the made up list, with a few more words\"",
+      "echo \"step 90 of the made up list, with a few more words\"",
+      "echo \"step 91 of the made up list, with a few more words\"",
+      "echo \"step 92 of the made up list, with a few more words\"",
+      "echo \"step 93 of the made up list, with a few more words\"",
+      "echo \"step 94 of the made up list, with a few more words\"",
+      "echo \"step 95 of the made up list, with a few more words\"",
+      "echo \"step 96 of the made up list, with a few more words\"",
+      "echo \"step 97 of the made up list, with a few more words\"",
+      "echo \"step 98 of the made up list, with a few more words\"",
+      "echo \"step 99 of the made up list, with a few more words\"",
+      "rm -rf \"$STAGE\"/*"
+     ],
+     "descriptionRows": [],
+     "commandText": "echo \"step 71 of the made up list, with a few more words\" · echo \"step 72 of the made up list, with a few more words\" · echo \"step 73 of the made up list, with a few more words\" · echo \"step 74 of the made up list, with a few more words\" · echo \"step 75 of the made up list, with a few more words\" · echo \"step 76 of the made up list, with a few more words\" · echo \"step 77 of the made up list, with a few more words\" · echo \"step 78 of the made up list, with a few more words\" · echo \"step 79 of the made up list, with a few more words\" · echo \"step 80 of the made up list, with a few more words\" · echo \"step 81 of the made up list, with a few more words\" · echo \"step 82 of the made up list, with a few more words\" · echo \"step 83 of the made up list, with a few more words\" · echo \"step 84 of the made up list, with a few more words\" · echo \"step 85 of the made up list, with a few more words\" · echo \"step 86 of the made up list, with a few more words\" · echo \"step 87 of the made up list, with a few more words\" · echo \"step 88 of the made up list, with a few more words\" · echo \"step 89 of the made up list, with a few more words\" · echo \"step 90 of the made up list, with a few more words\" · echo \"step 91 of the made up list, with a few more words\" · echo \"step 92 of the made up list, with a few more words\" · echo \"step 93 of the made up list, with a few more words\" · echo \"step 94 of the made up list, with a few more words\" · echo \"step 95 of the made up list, with a few more words\" · echo \"step 96 of the made up list, with a few more words\" · echo \"step 97 of the made up list, with a few more words\" · echo \"step 98 of the made up list, with a few more words\" · echo \"step 99 of the made up list, with a few more words\" · rm -rf \"$STAGE\"/*",
+     "commandFull": "echo \"step 71 of the made up list, with a few more words\" echo \"step 72 of the made up list, with a few more words\" echo \"step 73 of the made up list, with a few more words\" echo \"step 74 of the made up list, with a few more words\" echo \"step 75 of the made up list, with a few more words\" echo \"step 76 of the made up list, with a few more words\" echo \"step 77 of the made up list, with a few more words\" echo \"step 78 of the made up list, with a few more words\" echo \"step 79 of the made up list, with a few more words\" echo \"step 80 of the made up list, with a few more words\" echo \"step 81 of the made up list, with a few more words\" echo \"step 82 of the made up list, with a few more words\" echo \"step 83 of the made up list, with a few more words\" echo \"step 84 of the made up list, with a few more words\" echo \"step 85 of the made up list, with a few more words\" echo \"step 86 of the made up list, with a few more words\" echo \"step 87 of the made up list, with a few more words\" echo \"step 88 of the made up list, with a few more words\" echo \"step 89 of the made up list, with a few more words\" echo \"step 90 of the made up list, with a few more words\" echo \"step 91 of the made up list, with a few more words\" echo \"step 92 of the made up list, with a few more words\" echo \"step 93 of the made up list, with a few more words\" echo \"step 94 of the made up list, with a few more words\" echo \"step 95 of the made up list, with a few more words\" echo \"step 96 of the made up list, with a few more words\" echo \"step 97 of the made up list, with a few more words\" echo \"step 98 of the made up list, with a few more words\" echo \"step 99 of the made up list, with a few more words\" rm -rf \"$STAGE\"/*",
+     "reason": "Dangerous rm operation on possibly-empty variable path: \"$STAGE\"/* (empty variable can remove everything) in `rm -rf \"$STAGE\"/*` (rewrite it as \"${STAGE:?}\"/* or use a literal path)",
+     "question": "Do you want to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "No",
+       "selected": false
+      }
+     ],
+     "fingerprint": "8c95e3cde55e4f77d089f0bb61e89a6e",
+     "topRuleFound": false,
+     "truncated": true,
+     "cut": false,
+     "bodyCut": false,
+     "active": true
+    },
+    "answer": {
+     "answerable": true,
+     "choices": [
+      {
+       "key": "1",
+       "label": "Yes"
+      },
+      {
+       "key": "2",
+       "label": "No"
+      }
+     ]
+    },
+    "presses": [
+     {
+      "key": "1",
+      "decision": "approve",
+      "bytes": "1",
+      "win32Bytes": "1",
+      "onScreen": true
+     },
+     {
+      "key": "2",
+      "decision": "deny",
+      "bytes": "2",
+      "win32Bytes": "2",
+      "onScreen": true
+     }
+    ],
+    "unsandboxed": false,
+    "matchesBash": false,
+    "matchesOther": false,
+    "question": "changed"
+   },
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": {
+     "text": "Doyouwanttoproceed?",
+     "message": "Approval requested"
+    },
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {
+    "claude": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ],
+    "openclaude": [
+     {
+      "agent": "OpenClaude",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
+  },
+  "claude-dialogs/2.1.358/claude-agent-tall-show-44x40.json": {
+   "prompt": {
+    "parsed": {
+     "commandLines": [
+      "echo \"step 87 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 88 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 89 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 90 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 91 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 92 of the made up list, with",
+      "a few more words\""
+     ],
+     "commandRows": [
+      "echo \"step 87 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 88 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 89 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 90 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 91 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 92 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 93 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 94 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 95 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 96 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 97 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 98 of the made up list, with",
+      "a few more words\"",
+      "echo \"step 99 of the made up list, with",
+      "a few more words\"",
+      "rm -rf \"$STAGE\"/*"
+     ],
+     "descriptionRows": [],
+     "commandText": "echo \"step 87 of the made up list, with · a few more words\" · echo \"step 88 of the made up list, with · a few more words\" · echo \"step 89 of the made up list, with · a few more words\" · echo \"step 90 of the made up list, with · a few more words\" · echo \"step 91 of the made up list, with · a few more words\" · echo \"step 92 of the made up list, with · a few more words\" · echo \"step 93 of the made up list, with · a few more words\" · echo \"step 94 of the made up list, with · a few more words\" · echo \"step 95 of the made up list, with · a few more words\" · echo \"step 96 of the made up list, with · a few more words\" · echo \"step 97 of the made up list, with · a few more words\" · echo \"step 98 of the made up list, with · a few more words\" · echo \"step 99 of the made up list, with · a few more words\" · rm -rf \"$STAGE\"/*",
+     "commandFull": "echo \"step 87 of the made up list, with a few more words\" echo \"step 88 of the made up list, with a few more words\" echo \"step 89 of the made up list, with a few more words\" echo \"step 90 of the made up list, with a few more words\" echo \"step 91 of the made up list, with a few more words\" echo \"step 92 of the made up list, with a few more words\" echo \"step 93 of the made up list, with a few more words\" echo \"step 94 of the made up list, with a few more words\" echo \"step 95 of the made up list, with a few more words\" echo \"step 96 of the made up list, with a few more words\" echo \"step 97 of the made up list, with a few more words\" echo \"step 98 of the made up list, with a few more words\" echo \"step 99 of the made up list, with a few more words\" rm -rf \"$STAGE\"/*",
+     "reason": "Dangerous rm operation on possibly-empty variable path: \"$STAGE\"/* (empty variable can remove everything) in `rm -rf \"$STAGE\"/*` (rewrite it as \"${STAGE:?}\"/* or use a literal path)",
+     "question": "Do you want to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "No",
+       "selected": false
+      }
+     ],
+     "fingerprint": "2b3ba338810e9b5a763ed403bdd8606d",
+     "topRuleFound": false,
+     "truncated": true,
+     "cut": false,
+     "bodyCut": false,
+     "active": true
+    },
+    "answer": {
+     "answerable": true,
+     "choices": [
+      {
+       "key": "1",
+       "label": "Yes"
+      },
+      {
+       "key": "2",
+       "label": "No"
+      }
+     ]
+    },
+    "presses": [
+     {
+      "key": "1",
+      "decision": "approve",
+      "bytes": "1",
+      "win32Bytes": "1",
+      "onScreen": true
+     },
+     {
+      "key": "2",
+      "decision": "deny",
+      "bytes": "2",
+      "win32Bytes": "2",
+      "onScreen": true
+     }
+    ],
+    "unsandboxed": false,
+    "matchesBash": false,
+    "matchesOther": false,
+    "question": "changed"
+   },
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": {
+     "text": "Doyouwanttoproceed?",
+     "message": "Approval requested"
+    },
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {
+    "claude": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ],
+    "openclaude": [
+     {
+      "agent": "OpenClaude",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
+  },
+  "claude-dialogs/2.1.358/claude-agent-tall-show-60x40.json": {
+   "prompt": {
+    "parsed": {
+     "commandLines": [
+      "words\"",
+      "echo \"step 87 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 88 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 89 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 90 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 91 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 92 of the made up list, with a few more"
+     ],
+     "commandRows": [
+      "words\"",
+      "echo \"step 87 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 88 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 89 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 90 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 91 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 92 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 93 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 94 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 95 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 96 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 97 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 98 of the made up list, with a few more",
+      "words\"",
+      "echo \"step 99 of the made up list, with a few more",
+      "words\"",
+      "rm -rf \"$STAGE\"/*"
+     ],
+     "descriptionRows": [],
+     "commandText": "words\" · echo \"step 87 of the made up list, with a few more · words\" · echo \"step 88 of the made up list, with a few more · words\" · echo \"step 89 of the made up list, with a few more · words\" · echo \"step 90 of the made up list, with a few more · words\" · echo \"step 91 of the made up list, with a few more · words\" · echo \"step 92 of the made up list, with a few more · words\" · echo \"step 93 of the made up list, with a few more · words\" · echo \"step 94 of the made up list, with a few more · words\" · echo \"step 95 of the made up list, with a few more · words\" · echo \"step 96 of the made up list, with a few more · words\" · echo \"step 97 of the made up list, with a few more · words\" · echo \"step 98 of the made up list, with a few more · words\" · echo \"step 99 of the made up list, with a few more · words\" · rm -rf \"$STAGE\"/*",
+     "commandFull": "words\" echo \"step 87 of the made up list, with a few more words\" echo \"step 88 of the made up list, with a few more words\" echo \"step 89 of the made up list, with a few more words\" echo \"step 90 of the made up list, with a few more words\" echo \"step 91 of the made up list, with a few more words\" echo \"step 92 of the made up list, with a few more words\" echo \"step 93 of the made up list, with a few more words\" echo \"step 94 of the made up list, with a few more words\" echo \"step 95 of the made up list, with a few more words\" echo \"step 96 of the made up list, with a few more words\" echo \"step 97 of the made up list, with a few more words\" echo \"step 98 of the made up list, with a few more words\" echo \"step 99 of the made up list, with a few more words\" rm -rf \"$STAGE\"/*",
+     "reason": "Dangerous rm operation on possibly-empty variable path: \"$STAGE\"/* (empty variable can remove everything) in `rm -rf \"$STAGE\"/*` (rewrite it as \"${STAGE:?}\"/* or use a literal path)",
+     "question": "Do you want to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "No",
+       "selected": false
+      }
+     ],
+     "fingerprint": "e90b3814f3364e3fc93490166829cc98",
+     "topRuleFound": false,
+     "truncated": true,
+     "cut": false,
+     "bodyCut": false,
+     "active": true
+    },
+    "answer": {
+     "answerable": true,
+     "choices": [
+      {
+       "key": "1",
+       "label": "Yes"
+      },
+      {
+       "key": "2",
+       "label": "No"
+      }
+     ]
+    },
+    "presses": [
+     {
+      "key": "1",
+      "decision": "approve",
+      "bytes": "1",
+      "win32Bytes": "1",
+      "onScreen": true
+     },
+     {
+      "key": "2",
+      "decision": "deny",
+      "bytes": "2",
+      "win32Bytes": "2",
+      "onScreen": true
+     }
+    ],
+    "unsandboxed": false,
+    "matchesBash": false,
+    "matchesOther": false,
+    "question": "changed"
+   },
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": {
+     "text": "Doyouwanttoproceed?",
+     "message": "Approval requested"
+    },
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {
+    "claude": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ],
+    "openclaude": [
+     {
+      "agent": "OpenClaude",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
+  },
   "claude-dialogs/2.1.358/claude-ask-header-all-44x40.json": {
    "prompt": null,
    "plan": null,
@@ -14512,6 +16141,151 @@
        "more": [
         "몇 분을 기다려도 알림이 오지 않아서 앱을 직접 열어",
         "혼자 글을 읽었어요"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "detector": {}
+  },
+  "claude-dialogs/2.1.358/claude-ask-lead-ask-digit-60x40.json": {
+   "prompt": null,
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": true,
+    "parsed": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
+       ]
+      },
+      {
+       "key": "4",
+       "label": "Type something else",
+       "cursor": false
+      }
+     ],
+     "multiSelect": false
+    }
+   },
+   "headless": {
+    "pickerId": "83e19026301810ae",
+    "optionCount": 3,
+    "question": {
+     "id": "q0",
+     "header": "Size",
+     "text": "Which size?",
+     "multiSelect": false,
+     "allowOther": true,
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "description": "Small size"
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "description": "Medium size"
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "description": "Large size"
+      }
+     ]
+    },
+    "screen": {
+     "view": "question",
+     "tabs": [
+      {
+       "label": "Size",
+       "answered": false
+      }
+     ],
+     "submitTab": false,
+     "askHeader": true,
+     "question": "Which size?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Small",
+       "cursor": true,
+       "more": [
+        "Small size"
+       ]
+      },
+      {
+       "key": "2",
+       "label": "Medium",
+       "cursor": false,
+       "more": [
+        "Medium size"
+       ]
+      },
+      {
+       "key": "3",
+       "label": "Large",
+       "cursor": false,
+       "more": [
+        "Large size"
        ]
       },
       {
@@ -17332,6 +19106,222 @@
      }
     ]
    }
+  },
+  "claude-dialogs/2.1.358/claude-lead-bash-show-60x40.json": {
+   "prompt": {
+    "parsed": {
+     "title": "Bash command",
+     "commandLines": [
+      "npm publish --dry-run"
+     ],
+     "commandRows": [
+      "npm publish --dry-run"
+     ],
+     "descriptionRows": [
+      "Try the publish step"
+     ],
+     "commandText": "npm publish --dry-run",
+     "commandFull": "npm publish --dry-run",
+     "question": "Do you want to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "Yes, and don’t ask again for: npm publish *",
+       "selected": false
+      },
+      {
+       "key": "3",
+       "label": "Yes, and switch to auto mode · auto mode handles these prompts for you",
+       "selected": false
+      },
+      {
+       "key": "4",
+       "label": "No",
+       "selected": false
+      }
+     ],
+     "fingerprint": "367f3a8ee1fb9397b4a02e6219fd97b8",
+     "topRuleFound": true,
+     "truncated": false,
+     "cut": false,
+     "bodyCut": false,
+     "active": true,
+     "commandBoxed": true
+    },
+    "answer": {
+     "answerable": true,
+     "choices": [
+      {
+       "key": "1",
+       "label": "Yes"
+      },
+      {
+       "key": "4",
+       "label": "No"
+      }
+     ]
+    },
+    "presses": [
+     {
+      "key": "1",
+      "decision": "approve",
+      "bytes": "1",
+      "win32Bytes": "1",
+      "onScreen": true
+     },
+     {
+      "key": "4",
+      "decision": "deny",
+      "bytes": "4",
+      "win32Bytes": "4",
+      "onScreen": true
+     }
+    ],
+    "tool": "Bash",
+    "unsandboxed": false,
+    "matchesBash": true,
+    "matchesOther": false,
+    "question": "changed"
+   },
+   "plan": null,
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": {
+     "text": "Doyouwanttoproceed?",
+     "message": "Approval requested"
+    },
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {
+    "claude": [
+     {
+      "agent": "Claude Code",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ],
+    "openclaude": [
+     {
+      "agent": "OpenClaude",
+      "status": "awaiting_input",
+      "message": "Approval requested"
+     }
+    ]
+   }
+  },
+  "claude-dialogs/2.1.358/claude-lead-plan-show-60x40.json": {
+   "prompt": null,
+   "plan": {
+    "parsed": {
+     "commandLines": [],
+     "commandRows": [],
+     "descriptionRows": [],
+     "commandText": "",
+     "commandFull": "",
+     "question": "Would you like to proceed?",
+     "options": [
+      {
+       "key": "1",
+       "label": "Yes, and use auto mode",
+       "selected": true
+      },
+      {
+       "key": "2",
+       "label": "Yes, manually approve edits",
+       "selected": false
+      },
+      {
+       "key": "3",
+       "label": "Tell Claude what to change",
+       "selected": false
+      }
+     ],
+     "fingerprint": "a5fb79eafb279ff81d74d147bd46cc7f",
+     "topRuleFound": true,
+     "truncated": false,
+     "cut": false,
+     "bodyCut": false,
+     "active": true,
+     "plan": {
+      "approve": {
+       "key": "2",
+       "label": "Yes, manually approve edits"
+      },
+      "feedback": {
+       "key": "3",
+       "label": "Tell Claude what to change"
+      },
+      "bypass": false,
+      "frameFingerprint": "b6fa6560241a58e92d77ced337eab328"
+     }
+    },
+    "answer": {
+     "answerable": false,
+     "choices": []
+    },
+    "presses": [],
+    "unsandboxed": false,
+    "matchesBash": false,
+    "matchesOther": false,
+    "question": "unprovable"
+   },
+   "keyRow": null,
+   "showsKeyRow": false,
+   "showsOpenKeyRow": false,
+   "approvalOnScreen": true,
+   "looksLikeApproval": true,
+   "folderTrust": null,
+   "screenApproval": {
+    "claude": null,
+    "agy": null,
+    "pi": null,
+    "qwen": null,
+    "codex": null,
+    "folderTrust": null,
+    "opencode": null
+   },
+   "chatGate": {
+    "blocksSend": true,
+    "agentDialog": true,
+    "activeDialog": true,
+    "permissionDialog": true
+   },
+   "askPicker": {
+    "onScreen": false,
+    "parsed": null
+   },
+   "headless": {
+    "refused": "no-picker"
+   },
+   "detector": {}
   },
   "claude-dialogs/2.1.358/claude-plan-editor-feedback-44x40.json": {
    "prompt": null,

@@ -31,6 +31,7 @@
 // key mean the item is gone, so Bots being off or a store still starting
 // never costs the owner a mark.
 
+import { withoutMessageLinks } from '../../shared/messageLink';
 import type { BotProfile } from '../../shared/bot';
 import type { LookSuggestion } from '../../shared/botLookAround';
 import { isNotStartedCard } from '../../shared/botRoutine';
@@ -57,7 +58,10 @@ export interface InboxSourcePorts {
 
 export { isNotStartedCard };
 
-const clip = (s: string): string => (s.length > INBOX_LIMITS.TITLE_MAX ? `${s.slice(0, INBOX_LIMITS.TITLE_MAX - 1)}…` : s);
+const clip = (title: string): string => {
+  const s = withoutMessageLinks(title);
+  return s.length > INBOX_LIMITS.TITLE_MAX ? `${s.slice(0, INBOX_LIMITS.TITLE_MAX - 1)}…` : s;
+};
 
 /** A work item as inbox news: waiting, or stale; never `needs_you`. Its
  *  time is when it last changed, or, once stale, when it went stale, so

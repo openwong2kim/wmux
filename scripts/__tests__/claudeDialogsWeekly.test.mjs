@@ -18,6 +18,7 @@ const ANSWERS = {
   'multi-other': [{ keys: ['1'], other: '배터리가 적을 때, 밤에는 빼고' }], 'wide-other': [{ keys: [], other: 'only what 급한 일 is about and never after six' }],
   'several-all': [{ keys: ['1'] }, { keys: ['1', '3'], other: '배터리가 적을 때, 밤에는 빼고' }, { keys: ['2'] }, { keys: ['2'] }],
   'two-all': [{ keys: ['2'] }, { keys: ['1'] }], 'header-all': [{ keys: ['1'] }, { keys: ['2'] }],
+  'lead-ask-digit': [{ keys: ['2'] }],
 };
 const run = (name) => ({
   ...JSON.parse(fs.readFileSync(path.join(DIR, `claude-${name}.json`), 'utf8')),
@@ -44,6 +45,8 @@ describe('judging a version', () => {
     ['a permission dialog with another key row', redrawn('bash-short-down-60x40', (r) => r.replace('tab to amend', 'a to amend')), 'not taken for an open dialog'],
     ['a command drawn another way', redrawn('bash-short-down-60x40', (r) => r.replace(' npm publish', ' $ npm publish')), 'does not match its own call'],
     ['a Yes in other words', redrawn('bash-short-down-60x40', (r) => r.replace('1. Yes', '1. Allow')), 'no plain Yes'],
+    ['an agent\'s dialog with another part in its key row', redrawn('agent-short-down-60x40', (r) => r.replace('ctrl+x ctrl+k twice', 'ctrl+k')), 'not taken for an open dialog'],
+    ['an agent\'s dialog that does not name it', redrawn('agent-short-down-60x40', (r) => r.replace(' · from the general-purpose agent', '')), 'does not say that an agent asks'],
     ['a countdown in other words', redrawn('bash-danger-down-60x40', (r) => r.replace('automatically block', 'automatically drop')), 'the countdown'],
     ['a plan with another key row', redrawn('plan-feedback-60x40', (r) => r.replace('esc to cancel', 'esc to leave')), 'the plan'],
     ['no dialog the script recognised', { case: 'read', cols: 60, calls: [], failed: 'dialog', called: true, answered: false, screen: ['something new'] }, 'no dialog was recognised'],

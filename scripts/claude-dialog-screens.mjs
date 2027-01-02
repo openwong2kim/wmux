@@ -17,7 +17,9 @@
 // A case: { questions, runs: { <run>: [key, …] }, answers: { <run>: what those
 // keys answer, as askPicker's AskAnswer[] }, minCols }, or { calls:
 // [{ tool, input }, …], files, args, env, runs } for other tools, files in its
-// folder, Claude's own arguments and its environment. Each run is a fresh
+// folder, Claude's own arguments and its environment. With `agent: [call, …]`
+// the case first starts a background agent that makes those calls and is then
+// still running (its next request is never answered). Each run is a fresh
 // Claude and one file: `frames` is the dialog as drawn, then after each key. A
 // run that failed has no frames but `failed`: `unfinished` (the script ended
 // before it), `start` (no input box), `dialog` (none appeared; `called` when the
@@ -184,7 +186,23 @@ const CASES = {
   plan: { calls: planCalls('1. Look at the folder\n2. Empty it'), args: ['--permission-mode', 'plan'], runs: { feedback: ['3', paste('also empty the second folder')] } },
   'plan-tall': { calls: planCalls(Array.from({ length: 50 }, (_, i) => `${i + 1}. Step ${i + 1} of the made up plan`).join('\n')), args: ['--permission-mode', 'plan'], runs: { feedback: ['3'] } },
   'plan-editor': { calls: planCalls('1. Look at the folder\n2. Empty it'), args: ['--permission-mode', 'plan'], env: { EDITOR: 'vim', VISUAL: 'vim' }, runs: { feedback: ['3'] } },
+
+  // A background agent's own dialog while the lead has nothing to do: its key
+  // hint has a part more, and a narrow pane draws its title in two columns.
+  'agent-short': { agent: [bash('npm publish --dry-run', 'Try the publish step')], calls: [], args: manual, runs: { down: [DOWN, DOWN, DOWN] } },
+  'agent-danger': { agent: [bash(dangerousRm, 'Clear the stage folder')], calls: [], files: stage, args: manual, runs: { down: [DOWN] } },
+  'agent-tall': { agent: [bash(tallCommand(100), 'Clear the stage folder')], calls: [], files: stage, args: manual, runs: { show: [] } },
+  'agent-fetch': { agent: [{ tool: 'WebFetch', input: { url: 'https://example.com/a/page', prompt: 'Read the page and say what it is about' } }], calls: [], args: manual, runs: { show: [] } },
+  'agent-search': { agent: [{ tool: 'WebSearch', input: { query: 'how tall is a made up tower' } }], calls: [], args: manual, runs: { show: [] } },
+  // The lead's own dialogs while a background agent runs.
+  'lead-ask': { agent: [], questions: [size], args: manual, runs: { digit: ['2'] }, answers: { digit: [{ keys: ['2'] }] } },
+  'lead-bash': { agent: [], calls: [bash('npm publish --dry-run', 'Try the publish step')], args: manual, runs: { show: [] } },
+  // Without that setting the plan mode first asks whether the agent may start.
+  'lead-plan': { agent: [], calls: planCalls('1. Look at the folder\n2. Empty it'), args: ['--permission-mode', 'plan', '--settings', '{"useAutoModeDuringPlan":false}'], runs: { show: [] } },
 };
+
+/** The call that starts a case's background agent; its prompt is how the stand-in knows that agent's requests. */
+const background = (name) => ({ tool: 'Agent', input: { description: 'Look after the made up work', prompt: `agent of ${name}`, subagent_type: 'general-purpose', run_in_background: true } });
 
 /** One Messages API answer as the stream Claude Code reads. */
 function sse(res, model, blocks) {
@@ -224,13 +242,18 @@ function startStandIn(cases, seen, talk) {
       const content = (body.messages ?? []).filter((m) => m.role === 'user')
         .flatMap((m) => (typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content));
       const results = content.filter((b) => b.type === 'tool_result').map((b) => (typeof b.content === 'string' ? b.content : JSON.stringify(b.content)));
-      if (results.length > 0) seen.push(results.at(-1));
-      const name = content.map((b) => /^case (\S+)$/m.exec(b.text ?? '')?.[1]).find(Boolean);
-      const { questions, calls = [{ tool: 'AskUserQuestion', input: { questions } }] } = cases[name] ?? {};
+      const [, who, name] = content.map((b) => /^(case|agent of) (\S+)$/m.exec(b.text ?? '')).find(Boolean) ?? [];
+      const { questions, agent, calls: own = [{ tool: 'AskUserQuestion', input: { questions } }] } = cases[name] ?? {};
+      const calls = who === 'agent of' ? agent : agent ? [background(name), ...own] : own;
       const call = calls[results.length];
       const asks = name && call && body.tools?.length > 0; // the request for a title has no tools
-      if (asks && results.length === calls.length - 1) talk.called = true;
-      if (name && results.length >= calls.length) talk.answered = true;
+      const drawsIt = name && (who === 'agent of') === (agent?.length > 0); // whose call the case is about
+      if (drawsIt && asks && results.length === calls.length - 1) talk.called = true;
+      if (drawsIt && results.length > 0 && results.length >= calls.length) {
+        talk.answered = true;
+        seen.push(results.at(-1));
+      }
+      if (who === 'agent of' && !call) return; // no answer: this agent goes on running
       // `<plan file>`: the path Claude names when it finds no plan to show.
       const plan = results.map((text) => /no file at (\S+\.md)/.exec(text)?.[1]).find(Boolean);
       const input = JSON.parse(JSON.stringify(call?.input ?? null).replaceAll('<plan file>', plan ?? ''));

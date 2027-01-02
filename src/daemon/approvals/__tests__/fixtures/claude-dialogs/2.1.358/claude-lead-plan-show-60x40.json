@@ -1,0 +1,74 @@
+{
+ "version": "Claude Code 2.1.358",
+ "cols": 60,
+ "rows": 40,
+ "case": "lead-plan",
+ "run": "show",
+ "agent": [],
+ "calls": [
+  {
+   "tool": "ExitPlanMode",
+   "input": {
+    "plan": "x"
+   }
+  },
+  {
+   "tool": "Write",
+   "input": {
+    "file_path": "<plan file>",
+    "content": "# Tidy the cache\n\n1. Look at the folder\n2. Empty it\n"
+   }
+  },
+  {
+   "tool": "ExitPlanMode",
+   "input": {}
+  }
+ ],
+ "buffer": "alternate",
+ "frames": [
+  {
+   "screen": [
+    "",
+    "● One moment.",
+    "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔",
+    "   Ready to code?",
+    "   Here is Claude's plan:",
+    "",
+    "  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "   Tidy the cache",
+    "",
+    "   1. Look at the folder",
+    "   2. Empty it",
+    "  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "  ────────────────────────────────────────────────────────",
+    "   Would you like to proceed?",
+    "",
+    "   ❯ 1. Yes, and use auto mode",
+    "     2. Yes, manually approve edits",
+    "     3. Tell Claude what to change",
+    "        shift+tab to approve with this feedback",
+    "  ",
+    "   esc to cancel"
+   ]
+  }
+ ]
+}
