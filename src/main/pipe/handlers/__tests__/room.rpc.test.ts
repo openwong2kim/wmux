@@ -1355,6 +1355,7 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       expect(handleRoomRead({ threadId: 'general' }, asBot(b), s.deps)).toMatchObject({ ok: true, cards: [{ title: 'What the page said' }] });
       expect(conversationMarks(b.id)).toEqual(clean);
       // The bot itself, in a new conversation, is marked by reading or finding it.
+      setConversationMarkSaver(async () => undefined);
       for (const read of [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'page', outside: true }, asBot(a), s.deps)]) {
         endConversation(a.id);
         startConversation(a.id, clean, { fresh: true });
@@ -1402,6 +1403,7 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       expect(await twice()).toMatchObject({ duplicate: true });
       expect(conversationMarks(a.id)).toEqual({ tainted: true, signedIn: true });
     } finally {
+      setConversationMarkSaver(null);
       __resetConversationMarksForTesting();
     }
   });
