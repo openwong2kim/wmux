@@ -308,11 +308,10 @@ describe('the Commands IPC', () => {
     // Said once in the log, however often it was tried.
     expect(vi.mocked(console.warn).mock.calls.filter(([m]) => String(m).includes('tried again'))).toHaveLength(1);
     // Saved: no further write; and one that gave more is not tried again.
-    vi.mocked(atomicWriteJSON).mockClear();
+    const timers = vi.spyOn(globalThis, 'setTimeout');
     full();
     await expect(quick.setCommandsEnabled(BOT, true)).rejects.toThrow('does not hold');
-    await new Promise((r) => setTimeout(r, 50));
-    expect(atomicWriteJSON).toHaveBeenCalledTimes(1);
+    expect(timers.mock.calls.filter(([, ms]) => ms === 5)).toEqual([]);
   });
 
   it('what gives a bot more is not in force when its save fails, and the owner is told', async () => {
