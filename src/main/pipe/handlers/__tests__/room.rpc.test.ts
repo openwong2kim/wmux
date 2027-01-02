@@ -2211,6 +2211,43 @@ describe('room.search', () => {
     }
   });
 
+  it('the words wait for the mark on disk: when a new conversation began meanwhile, they go to none', async () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const clean = { tainted: false, signedIn: false };
+    s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: 'bot-0000cafe' }, title: 'plum from a page', clean: false });
+    const find = () => handleRoomSearch({ query: 'plum', outside: true }, asBot(a), s.deps);
+    try {
+      startConversation(a.id, clean, { fresh: true });
+      setConversationMarkSaver(async () => undefined);
+      expect(await find()).toMatchObject({ ok: true, hits: [{ title: 'plum from a page' }] });
+      startConversation(a.id, clean, { fresh: true });
+      setConversationMarkSaver(async () => { startConversation(a.id, clean, { fresh: true }); });
+      const got = await find();
+      expect(got).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('has ended') });
+      expect(JSON.stringify(got)).not.toContain('from a page');
+    } finally {
+      setConversationMarkSaver(null);
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('says how many older cards with the words as typed stand at the end of a page', () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const say = (title: string) => s.writer.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title });
+    const find = (query: string) => handleRoomSearch({ query, limit: 2 }, asBot(a), s.deps) as { hits: Array<{ title: string }>; note?: string };
+    say('오가은 대리');
+    for (let i = 0; i < 4; i += 1) say(`오가윤 대리 ${i}`);
+    expect(find('오가은')).toMatchObject({ hits: [{}, {}, { title: '오가은 대리' }], note: expect.stringContaining('The last hit is an older one that holds your words exactly as typed: it comes again in its own place') });
+    say('오가은 과장');
+    for (let i = 0; i < 4; i += 1) say(`오가윤 과장 ${i}`);
+    const two = find('오가은');
+    expect(two).toMatchObject({ hits: [{}, {}, { title: '오가은 과장' }, { title: '오가은 대리' }], note: expect.stringContaining('The last 2 hits are older ones that hold your words exactly as typed: they come again in their own place') });
+    expect(two).not.toHaveProperty('further');
+    expect(find('오가윤')).not.toHaveProperty('note');
+  });
+
   it('a question of words that only ask finds the cards that hold them, or is told why it finds none', () => {
     const a = bot('ws1', 'lead');
     const s = setup([a]);

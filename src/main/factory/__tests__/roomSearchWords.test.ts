@@ -4,7 +4,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ROOM_LIMITS } from '../../../shared/room';
 import { RoomWriter, type RoomSearchPage } from '../roomWriter';
 import { __resetRedactedSecretsForTesting, setRedactedSecrets } from '../secretRedaction';
 import { searchWords, wordStem } from '../roomSearchWords';
@@ -86,6 +89,50 @@ it('cuts an ending only where two syllables are left', () => {
   expect(Object.fromEntries(['서버에서는', '서버', '회의', '나이', '배포했습니다', '확정된', '김하늘님', 'servers', 'class', 'bus', '3월에', 'api를', 'deploy했어', '30만', '180도', 'v5.3.7은'].map((w) => [w, wordStem(w)]))).toEqual({
     서버에서는: '서버', 서버: '서버', 회의: '회의', 나이: '나이', 배포했습니다: '배포', 확정된: '확정', 김하늘님: '김하늘', servers: 'server', class: 'class', bus: 'bus', '3월에': '3월', 'api를': 'api', 'deploy했어': 'deploy', '30만': '30만', '180도': '180도', 'v5.3.7은': 'v5.3.7',
   });
+});
+
+describe('no query holds the main process', () => {
+  /** What `fn` gives; a run without an end is cut off and throws. */
+  const within = <T,>(ms: number, fn: () => T): T => runInNewContext('fn()', { fn }, { timeout: ms }) as T;
+  const file = path.join(__dirname, '..', 'roomSearchWords.ts');
+  const patterns: RegExp[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isRegularExpressionLiteral(node)) {
+      const [, body, flags] = /^\/(.*)\/([a-z]*)$/s.exec(node.text)!;
+      patterns.push(new RegExp(body, flags));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true));
+
+  it('the cut itself works', () => {
+    expect(() => within(200, () => /^(?:a|a)*$/.test(`${'a'.repeat(60)}x`))).toThrow(/timed out/);
+    expect(patterns.length).toBeGreaterThan(10);
+  });
+
+  it.each(patterns.map((p) => [p.source.slice(0, 40), p] as const))('%s', (_name, pattern) => {
+    // Its own endings and marks, each repeated up to the longest query, behind
+    // each other one, with a letter at the end that is none of them.
+    const pieces = [...new Set([...(pattern.source.match(/[가-힣]+|[a-z]+|[^\sA-Za-z가-힣]/g) ?? []), 'a', '1', ',', ' ', '가'])];
+    within(5000, () => {
+      for (const lead of ['', ...pieces]) {
+        for (const piece of pieces) {
+          const long = (lead + piece.repeat(ROOM_LIMITS.SEARCH_QUERY_MAX)).slice(0, ROOM_LIMITS.SEARCH_QUERY_MAX - 1);
+          long.search(pattern);
+          `${long}x`.search(pattern);
+          `${long}뷁`.search(pattern);
+        }
+      }
+    });
+  }, 30_000);
+
+  it('a whole query, and a long message with its words', () => {
+    for (const query of [`누구${'에서'.repeat(40)}x`, `누구${'에게서'.repeat(40)}x`, '가'.repeat(200), `${'1'.repeat(199)}원`, '은'.repeat(200), `${'하시'.repeat(99)}x`]) {
+      within(5000, () => {
+        for (const text of ['가 '.repeat(4096), '1,'.repeat(4096), query.slice(0, -1).repeat(40)]) for (const w of searchWords(query)) { w.near(text); w.typed(text); }
+      });
+    }
+  }, 60_000);
 });
 
 it('a name whose last syllable looks like a particle: who was asked for is among the hits, also from beyond the page', () => {
@@ -175,6 +222,36 @@ describe('time', () => {
     for (let i = 0; i < 2; i += 1) say(`가마는 ${i}`);
     const last = run('가마에', { clock: clock(3), limit: 2 });
     expect([last.hits.length, last.hasMore, last.nextBefore]).toEqual([2, true, last.hits[1].seq]);
+  });
+
+  it('only its own work counts toward its time, and the whole has an end as well', () => {
+    say('plum first');
+    for (let i = 0; i < 180; i += 1) say(`message ${i}`);
+    /** Each look at the clock is 3 ms of its own work, each pause `others` ms of theirs. */
+    const busy = (others: number): RoomSearchPage => {
+      let t = 0;
+      const scan = writer.searchFor(BOT, WS, searchWords('plum'), { clock: () => (t += 3) });
+      for (;;) {
+        const r = scan.next();
+        if (r.done) return r.value;
+        t += others;
+      }
+    };
+    expect(busy(40)).toMatchObject({ hits: [{ title: 'plum first' }], hasMore: false });
+    expect(busy(400)).toMatchObject({ hits: [], hasMore: true, reached: expect.any(Number) });
+  });
+
+  it('gets on with each page, however slow', () => {
+    const cards = Array.from({ length: 60 }, (_, i) => say(`plum ${i}`));
+    const seen: number[] = [];
+    for (let before = Infinity; ;) {
+      const page = run('plum', { clock: clock(100), limit: 50, ...(before === Infinity ? {} : { before }) });
+      seen.push(...page.hits.map((h) => h.seq));
+      if (!page.hasMore) break;
+      expect(page.nextBefore).toBeLessThan(before);
+      before = page.nextBefore;
+    }
+    expect(seen).toEqual(cards.map((c) => c.seq).reverse());
   });
 
   it('finds a card wherever the time runs out', () => {
