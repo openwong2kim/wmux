@@ -66,6 +66,29 @@ async function world(name, act) {
     await new Promise((r, j) => { s.once('connect', r); s.once('error', j); });
     s.on('data', (d) => { const t = d.toString('latin1').replace(/WMUX_FLUSH_DONE:[0-9a-f]+(?:\r?\n)?/, ''); v.live += t; term.write(Buffer.from(t, 'latin1')); });
     s.write(`${read('daemon-auth-token')}\n`);
+    return looks(v, term);
+  };
+  /** The phone's own stream of the pane. */
+  const phoneView = async () => {
+    const { body } = await phone('POST', '/api/stream-ticket'); const stop = new AbortController();
+    const term = new Terminal({ cols: COLS, rows: ROWS, scrollback: 5000, allowProposedApi: true }); term.loadAddon(new Unicode11Addon()); term.unicode.activeVersion = '11';
+    const v = { term, live: '', events: {} };
+    const res = await fetch(`${base}/api/stream?session=pane&ticket=${encodeURIComponent(body.ticket)}`, { headers: { accept: 'text/event-stream' }, signal: stop.signal });
+    (async () => {
+      let t = ''; const d = new TextDecoder();
+      for await (const c of res.body) {
+        t += d.decode(c, { stream: true });
+        for (let i; (i = t.indexOf('\n\n')) >= 0; t = t.slice(i + 2)) {
+          const e = /^event: (.*)$/m.exec(t.slice(0, i))?.[1]; const data = /^data: (.*)$/m.exec(t.slice(0, i))?.[1];
+          v.events[e] = (v.events[e] ?? 0) + 1;
+          if (e === 'snapshot' || e === 'data') { const b = Buffer.from(data, 'base64'); v.live += b.toString('latin1'); term.write(b); }
+        }
+      }
+    })().catch(() => null);
+    sockets.push({ destroy: () => stop.abort() });
+    return looks(v, term);
+  };
+  const looks = (v, term) => {
     // Every painted state: a flicker would be a state that is neither the one before nor the one after.
     v.states = []; term.onWriteParsed(() => { if (term.modes.synchronizedOutputMode) return; const x = v.grid().join('\n'); if (x !== v.states.at(-1)) v.states.push(x); });
     v.cells = () => { const b = term.buffer.active; const o = []; for (let y = 0; y < term.rows; y++) { const l = b.getLine(b.baseY + y); for (let x = 0; x < COLS; x++) { const c = l?.getCell(x); o.push(c ? [c.getChars(), c.getFgColor(), c.getBgColor(), c.isBold(), c.isDim(), c.isInverse()].join() : ''); } } return o.join('|'); };
@@ -86,7 +109,7 @@ async function world(name, act) {
   const card = async () => { const b = (await phone('GET', '/api/approvals')).body; const all = b?.pending ?? b?.approvals ?? b; return (Array.isArray(all) ? all : []).find((a) => a.kind === 'terminal_prompt' && a.state !== 'resolved'); };
   const log = () => { try { return fs.readdirSync(wmux, { recursive: true }).filter((f) => /\.log$/.test(f)).map((f) => fs.readFileSync(path.join(wmux, f), 'utf8')).join('\n'); } catch { return ''; } };
   try {
-    await act({ home, wmux, proj, rpc, daemon, first, viewer, phone, card, log, start, bundle, env, daemons, base });
+    await act({ phoneView, home, wmux, proj, rpc, daemon, first, viewer, phone, card, log, start, bundle, env, daemons, base });
   } catch (e) {
     say(name, 'FAILED', e.message, '\n' + (views.at(-1)?.grid().join('\n') ?? '') + '\n' + log().split('\n').filter((l) => /approval|error|warn/i.test(l)).slice(-25).join('\n'));
     process.exitCode = 1;
@@ -113,14 +136,14 @@ function sizes(pid) {
 }
 const looksOf = (seen) => seen.flatMap((s, i) => (s.size === `${COLS}x1000` && seen[i + 1] ? [Math.round(seen[i + 1].at - s.at)] : []));
 
-async function begin(w, name) {
+async function begin(w, name, exec = 'exec ') {
   await w.rpc('daemon.createSession', { id: 'pane', cmd: '/bin/sh', cwd: w.proj, cols: COLS, rows: ROWS });
   const v = await w.viewer();
   await until('shell', () => v.grid().some((r) => r.trim()));
   // A history of its own, so that a line more or less shows.
   v.s.write(`i=0; while [ $i -lt 120 ]; do echo "history line $i"; i=$((i+1)); done\r`);
   await until('history', () => v.grid().some((r) => r.includes('history line 119')));
-  v.s.write(`exec '${w.start}'\r`);
+  v.s.write(`${exec}'${w.start}'\r`);
   await until('box', () => v.grid().some((r) => /^[❯>]/.test(r)) && v.grid().some((r) => /Claude Code/.test(r)));
   await sleep(1500);
   v.s.write(`case ${name}`); await until('typed', () => v.grid().some((r) => r.includes(`case ${name}`))); await sleep(1000); v.s.write('\r');
@@ -134,21 +157,27 @@ const trials = {
   /** Five tall dialogs allowed one after the other: ten looks. */
   ...Object.fromEntries(['lead', 'agent'].map((name) => [name, async (w) => {
     const { v, pid } = await begin(w, name);
+    const ph = await w.phoneView(); await sleep(1500); const phBefore = ph.history(); say(name, 'phone at first: same cells as the app', ph.cells() === v.cells());
     const before = v.history(); const s = sizes(pid); const all = [];
     for (const tag of tags) {
       await until(`dialog ${tag}`, () => v.grid().some((r) => r.includes(`${tag} step 99`)) && v.grid().some((r) => /esc to cancel/i.test(r)));
-      const shown = v.grid().join('\n'); v.states.length = 0;
+      const shown = v.grid().join('\n'); v.states.length = 0; await sleep(50); const phShown = ph.grid().join('\n'); ph.states.length = 0;
       const c = await offered(w); await sleep(300);
       const same = v.grid().join('\n') === shown; const states = v.states.filter((x) => x !== shown).length;
+      if (ph.grid().join('\n') !== shown) diff(name, `phone while ${tag} waits`, shown, ph.grid().join('\n'));
+      const phStates = ph.states.filter((x) => x !== phShown).length;
       if (states) diff(name, `state while ${tag} waits`, shown, v.states.find((x) => x !== shown));
       const r = await allow(w, c);
-      all.push({ tag, same, otherStates: states, status: r.status, body: r.body?.error });
+      all.push({ tag, same, otherStates: states, phoneSame: ph.grid().join('\n') === phShown && phShown === shown, phoneOther: phStates, status: r.status, body: r.body?.error });
       await until(`ran ${tag}`, () => fs.existsSync(path.join(w.proj, `made-${tag}`)));
     }
     await sleep(1500); s.stop();
     const after = v.history();
     say(name, 'answers', all); say(name, 'ms at the tall size', looksOf(s.seen), 'sizes', [...new Set(s.seen.map((x) => x.size))]);
     say(name, 'history before/after', { ...before, lines: undefined }, { ...after, lines: undefined }, 'same lines', before.lines === after.lines);
+    const phAfter = ph.history();
+    say(name, 'phone: history before/after', phBefore.normal, phAfter.normal, 'same lines', phBefore.lines === phAfter.lines, 'same cells as the app', ph.cells() === v.cells(), 'tall text', ph.live.includes('\x1b[1000;1H'), ph.events);
+    const ph2 = await w.phoneView(); await sleep(1500); say(name, 'phone opened anew: history', ph2.history().normal, 'same screen', ph2.grid().join('\n') === v.grid().join('\n'));
     const again = await w.viewer(); await sleep(1500);
     say(name, 'a new viewer: same screen', again.grid().join('\n') === v.grid().join('\n'), 'same cells', again.cells() === v.cells(), 'normal buffer', again.history().normal, 'same lines', again.history().lines === after.lines);
     fs.writeFileSync(path.join(out, `${name}.live`), v.live, 'latin1'); fs.writeFileSync(path.join(out, `${name}.again`), again.live, 'latin1');
@@ -185,7 +214,45 @@ const trials = {
     const meta = (await w.rpc('daemon.listSessions')).find((x) => x.id === 'pane');
     say('crash', 'pane after the restart', meta && { state: meta.state, cols: meta.cols, rows: meta.rows });
   },
+  /** A restart that restores the pane from disk, after looks. */
+  restart: async (w) => {
+    const { v, pid } = await begin(w, 'agent'); const s = sizes(pid);
+    for (const tag of ['a', 'b']) { await until(`dialog ${tag}`, () => v.grid().some((r) => r.includes(`${tag} step 99`)) && v.grid().some((r) => /esc to cancel/i.test(r))); await allow(w, await offered(w)); await until(`ran ${tag}`, () => fs.existsSync(path.join(w.proj, `made-${tag}`))); }
+    await until('dialog c', () => v.grid().some((r) => r.includes('c step 99'))); await offered(w); await sleep(500); s.stop();
+    const before = v.history(); const screen = v.grid().join('\n');
+    await w.rpc('daemon.shutdown').catch(() => null); await until('end', () => w.first.exitCode !== null || w.first.signalCode !== null);
+    await w.daemon(); await sleep(1000); const again = await w.viewer(); await sleep(3000);
+    const all = again.history(); const lines = all.lines.split('\n'); const count = (re) => lines.filter((l) => re.test(l)).length;
+    say('restart', 'looks', looksOf(s.seen).length, 'history before', before.normal, 'after', all.normal, all.type, 'each old line once', Array.from({ length: 119 }, (_, i) => count(new RegExp(`^history line ${i}$`))).every((n) => n === 1), 'dialog rows in it', count(/step 99/), 'titles in it', count(/Bash command/), 'header rows', count(/Claude Code v/), 'screen had', screen.split('\n').filter((l) => /step 99/.test(l)).length);
+    fs.writeFileSync(path.join(out, 'restart.txt'), all.lines);
+  },
   /** Programs that listen to their size, one with a permission dialog's very text and a hook that names the pane. */
+  /** An editor in the pane beside, and one opened over Claude's dialog while the request is pending. */
+  over: async (w) => {
+    const have = ['vim', 'vi', 'less'].filter((x) => { try { execFileSync('/bin/sh', ['-c', `command -v ${x}`]); return true; } catch { return false; } });
+    const text = path.join(w.home, 'dialog.txt'); fs.writeFileSync(text, JSON.parse(fs.readFileSync(path.join(out, 'agent-60.json'), 'utf8')).small.slice(2).map((x) => x.trimEnd()).join('\n'));
+    const beside = [];
+    for (const prog of have) { await w.rpc('daemon.createSession', { id: `side-${prog}`, cmd: '/bin/sh', cwd: w.proj, cols: COLS, rows: ROWS, exec: { command: `${prog} '${text}'` } }); const p = (await w.rpc('daemon.listSessions')).find((x) => x.id === `side-${prog}`).pid; beside.push([prog, sizes(p)]); }
+    const { v, pid } = await begin(w, 'agent', ''); const s = sizes(pid); await allow(w, await offered(w)); await until('dialog b', () => v.grid().some((r) => /b step 99/.test(r)));
+    // Over the dialog at once, before its look: the program is stopped and an editor takes the terminal.
+    v.s.write('\x1a'); await sleep(700); const stopped = execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim();
+    const at = s.seen.length;
+    for (const prog of have) { v.s.write(`${prog} '${text}'\r`); await sleep(9_000); say('over', prog, 'claude is', stopped, 'shows the dialog', v.grid().some((r) => /step 99/.test(r)), 'sizes since', s.seen.slice(at).map((x) => x.size)); v.s.write(prog === 'less' ? 'q' : '\x1b:q!\r'); await sleep(700); }
+    for (const [prog, x] of beside) { x.stop(); say('over', 'beside', prog, x.seen.map((y) => y.size)); }
+    v.s.write('fg\r'); await sleep(4_000); const c = await w.card(); say('over', 'back: dialog', v.grid().some((r) => /esc to cancel/i.test(r)), 'card', c ? c.choices?.length ?? 0 : null, 'all sizes', s.seen.map((x) => x.size)); s.stop();
+  },
+  editors: async (w) => {
+    await w.rpc('daemon.createSession', { id: 'pane', cmd: '/bin/sh', cwd: w.proj, cols: COLS, rows: ROWS });
+    const v = await w.viewer(); await until('shell', () => v.grid().some((r) => r.trim()));
+    const text = path.join(w.home, 'dialog.txt'); fs.writeFileSync(text, JSON.parse(fs.readFileSync(path.join(out, 'agent-60.json'), 'utf8')).small.slice(2).map((x) => x.trimEnd()).join('\n'));
+    const input = JSON.parse(fs.readFileSync(path.join(out, 'agent-60.json'), 'utf8')).call.input; const pid = (await w.rpc('daemon.listSessions')).find((x) => x.id === 'pane').pid;
+    for (const prog of ['vim', 'less', 'nano', 'top', 'tmux'].filter((x) => { try { execFileSync('/bin/sh', ['-c', `command -v ${x}`]); return true; } catch { return false; } })) {
+      v.s.write(`${prog}${/top|tmux/.test(prog) ? '' : ` '${text}'`}\r`); await sleep(1500); const s = sizes(pid);
+      for (const kind of ['agent.session_start', 'agent.user_prompt_submit', 'agent.awaiting_input']) await w.rpc('daemon.hooks.signal', { kind, agent: 'claude', ptyId: 'pane', cwd: w.proj, ts: Date.now(), agentSessionId: '3d0c9b8e-5a41-4f7e-9b2d-6c1e8f0a7b25', payload: { hook_event_name: kind === 'agent.awaiting_input' ? 'PermissionRequest' : 'x', tool_name: 'Bash', tool_input: input, session_id: '3d0c9b8e-5a41-4f7e-9b2d-6c1e8f0a7b25', agent_id: 'a1b2c3d4e5f6a7b8c', permission_mode: 'default' } });
+      await sleep(8_000); s.stop(); say('editors', prog, 'sizes', s.seen.map((x) => x.size), 'shows the dialog', v.grid().some((r) => /step 99/.test(r)));
+      v.s.write({ vim: '\x1b:q!\r', less: 'q', nano: '\x18', top: 'q', tmux: 'exit\r' }[prog]); await sleep(800);
+    }
+  },
   others: async (w) => {
     const prog = path.join(w.home, 'listens.cjs'); const heard = path.join(w.home, 'heard');
     fs.writeFileSync(prog, `const fs=require('fs');const d=JSON.parse(fs.readFileSync('${path.join(out, 'agent-60.json')}','utf8'));process.stdout.write('\\x1b[?1049h\\x1b[2J\\x1b[H'+d.small.map(x=>x.trimEnd()).join('\\r\\n'));process.stdout.on('resize',()=>fs.appendFileSync('${heard}',process.stdout.rows+'\\n'));setInterval(()=>{},1000);`);
