@@ -5,7 +5,7 @@ import type { CardKind, RoomCard } from '../../../../shared/room';
 import { SKILL_CARD_LINES } from '../../../../shared/botSkill';
 import { PAGE_CARD_WORDS, PAGE_STUCK, PAGE_TROUBLES, PAGE_UNTOLD, routineTexts, type BotRoutine, type RoutineSchedule } from '../../../../shared/botRoutine';
 import { FILES_MAY, FILES_STOPS, PAGE_MAY, scheduleLabel } from '../../../../main/factory/routines';
-import { tellOfPage } from '../../../../main/factory/pageCards';
+import { tellNothing, tellOfPage } from '../../../../main/factory/pageCards';
 import { ownerAskedLines, routineCardLines } from '../../../../main/factory/approvals';
 import { routineStateText } from '../../Schedules/BotRoutines';
 import { loadLocale, setLocale, t as i18nT } from '../../../i18n';
@@ -142,7 +142,9 @@ describe('owner text', () => {
     for (const why of PAGE_STUCK) tellOfPage(writer, routine({}), 'Dev', { kind: 'stuck', at: 1, why });
     for (const why of PAGE_UNTOLD) tellOfPage(writer, routine({}), 'Dev', { kind: 'untold', at: 1, why, some: [evil] });
     tellOfPage(writer, routine({}), 'Dev', { kind: 'untold', at: 1, why: 'silent', some: [evil], more: 7 });
-    expect(posted).toHaveLength(32);
+    const run = { routineId: 'r-page0001', wakeId: 'w', title: 'Notices', dueAt: 1 };
+    for (const more of [0, 7]) tellNothing(writer, { workspaceId: 'w1', botId: 'bot-0000000a' }, run, 'Only\n\na date.', { url: 'https://example.com/a', some: [evil], ...(more ? { more } : {}) });
+    expect(posted).toHaveLength(34);
     for (const locale of ['en', 'ko', 'pl', 'zh'] as const) {
       setLocale(locale);
       for (const card of posted) {
@@ -151,7 +153,8 @@ describe('owner text', () => {
         // The English card says the same as the English words.
         if (locale === 'en') expect([said.title, said.body]).toEqual([card.title, card.body]);
         else expect(said.title).not.toBe(card.title);
-        if (card.notice?.code === 'page.untold') expect(said.body).toContain(`\n\n\`\`\`\`\nhttps://example.com/a\n\n${evil}\n\`\`\`\``);
+        if (card.notice?.code === 'page.nothing') expect(said.body.startsWith('```\nOnly a date.\n```\n\n')).toBe(true);
+        if (card.notice?.code === 'page.untold' || card.notice?.code === 'page.nothing') expect(said.body).toContain(`\n\n\`\`\`\`\nhttps://example.com/a\n\n${evil}\n\`\`\`\``);
         if (card.notice?.code === 'page.first') expect(said.body).toContain(`\n\n\`\`\`\`\n${evil}\n\`\`\`\``);
       }
     }

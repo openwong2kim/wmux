@@ -32,6 +32,12 @@ export type WebPageCode = 'elsewhere' | 'redirects' | 'sign_in' | 'missing' | 's
 
 const HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 
+/** The same site: the same name, or one below the other. */
+export function sameSite(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((url) => new URL(url).hostname.replace(/^www\./, ''));
+  return x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`);
+}
+
 /** An address as it is opened: https (an http one is rewritten), the default
  *  port, a public-looking host name, no user name, no fragment. Or null. Pure. */
 export function webAddress(raw: unknown, base?: string): string | null {

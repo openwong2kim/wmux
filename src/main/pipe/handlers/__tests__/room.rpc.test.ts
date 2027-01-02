@@ -1108,10 +1108,11 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
     }
   });
 
-  it('nothing for the owner in a changed page: one quiet notice of wmux for the run, with the bot\'s line; refused in any other turn', async () => {
+  it('nothing for the owner in a changed page: one quiet notice of wmux for the run, with the bot\'s line and what changed; refused in any other turn, for a word, and when that cannot be shown', async () => {
     const mine = bot('ws1', 'lead');
     const s = setup([mine]);
-    const clean = { ...s.deps, signedIn: () => false };
+    let change: Record<string, unknown> | null = null;
+    const clean = { ...s.deps, signedIn: () => false, pageChange: (id: string, dueAt: number) => (id === 'r-1' && dueAt === 7 ? change : null) as never };
     const dm = `dm:${mine.id}`;
     s.wake.thread = dm;
     s.wake.id = { wakeId: 'w-page', attempt: 1 };
@@ -1123,10 +1124,17 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
     setRoutineRunProbe(() => ({ routineId: 'r-1', wakeId: 'w-page', title: 'Notices', dueAt: 7 }));
     try {
       expect(await handleRoomPost({ ...nothing, body: 'more' }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'invalid' });
+      expect(await handleRoomPost({ ...nothing, title: '\u200b' }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'invalid' });
       expect(await handleRoomPost({ ...nothing, nothing: 'yes' as never }, asBot(mine), clean)).toMatchObject({ ok: false, code: 'invalid' });
-      const first = await handleRoomPost(nothing, asBot(mine), clean) as { card: RoomCard };
-      expect(first).toMatchObject({ ok: true, card: { threadId: dm, kind: 'status', actor: { kind: 'system' }, title: 'Nothing for you: Notices', notice: { code: 'page.nothing', args: { routine: 'Notices' } }, refs: { routineId: 'r-1', botId: mine.id } } });
-      expect(first.card.body).toBe('```\nOnly the date changed\n```');
+      expect(await handleRoomPost(nothing, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('one report') });
+      change = { url: 'https://example.com/', some: ['x'], word: 'Sold out' };
+      expect(await handleRoomPost(nothing, asBot(mine), clean)).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('"Sold out"') });
+      expect(s.writer.ownerCards('ws1', () => true).cards).toEqual([]);
+      change = { url: 'https://example.com/', some: ['Car park closed', 'for a day'], more: 2 };
+      const first = await handleRoomPost({ ...nothing, title: 'Only the\n\ndate changed' }, asBot(mine), clean) as { card: RoomCard };
+      expect(first).toMatchObject({ ok: true, card: { threadId: dm, kind: 'status', actor: { kind: 'system' }, title: 'Nothing for you: Notices', notice: { code: 'page.nothing', args: { routine: 'Notices', more: 2 } }, refs: { routineId: 'r-1', botId: mine.id } } });
+      expect(first.card.body).toBe('```\nOnly the date changed\n```\n\nWhat changed on the page, with 2 more lines not shown:\n\n```\nhttps://example.com/\n\nCar park closed\nfor a day\n```');
+      change = null;
       expect(s.writer.ownerCards('ws1', () => true).cards[0].routineRun).toMatchObject({ routineId: 'r-1', dueAt: 7 });
       expect(await handleRoomPost({ ...nothing, title: 'Again' }, asBot(mine), clean)).toMatchObject({ ok: true, duplicate: true, card: { id: first.card.id } });
     } finally {

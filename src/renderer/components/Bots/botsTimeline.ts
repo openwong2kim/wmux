@@ -26,7 +26,7 @@
 // (botsWork.ts).
 //
 // Pure; times are local.
-import { isNothingNotice, isOwnerOnlyCard, isQuietNotice, type RoomCard, type ThreadId } from '../../../shared/room';
+import { isAddedNotice, isNothingNotice, isOwnerOnlyCard, isQuietNotice, type RoomCard, type ThreadId } from '../../../shared/room';
 import { isAppReply } from '../../../shared/connectApp';
 import type { RoomEntry } from './botsModel';
 import type { TaskReport } from './botsReport';
@@ -162,7 +162,8 @@ export function buildTimeline(entries: readonly RoomEntry[], opts: {
     // or a folder change, which holds the owner's answers.
     if (card.actor.kind === 'system' && card.kind !== 'guest' && !isOwnerOnlyCard(card)) {
       const thread = opts.threads?.get(card.id);
-      if (prev?.kind === 'system' && prev.cards[0].threadId === card.threadId && prev.cards[0].workspaceId === card.workspaceId) {
+      // What the bot added may be the news: it stands alone, never behind another.
+      if (prev?.kind === 'system' && !isAddedNotice(card) && !isAddedNotice(prev.cards[0]) && prev.cards[0].threadId === card.threadId && prev.cards[0].workspaceId === card.workspaceId) {
         prev.cards.push(...quiet.get(card.id) ?? [card]);
         prev.key = `system:${prev.cards[0].id}`;
         if (thread) prev.thread = thread;
@@ -186,16 +187,16 @@ export function buildTimeline(entries: readonly RoomEntry[], opts: {
 }
 
 /** Changes of a page with nothing for the owner that follow each other in a
- *  thread, hours and days apart, with what the bot added to each: the newest
- *  carries them all, the others none. Pure. */
+ *  thread, hours and days apart: the newest carries them all, the others none.
+ *  Pure. */
 function foldNothing(cards: readonly RoomCard[]): Map<string, RoomCard[]> {
   const out = new Map<string, RoomCard[]>();
   let run: RoomCard[] = [];
   cards.forEach((c, i) => {
-    if (!isNothingNotice(c) && !(run.length > 0 && isQuietNotice(c))) return;
+    if (!isNothingNotice(c)) return;
     run.push(c);
     const next = cards[i + 1];
-    const goesOn = next !== undefined && isQuietNotice(next) && next.threadId === c.threadId && next.workspaceId === c.workspaceId;
+    const goesOn = next !== undefined && isNothingNotice(next) && next.threadId === c.threadId && next.workspaceId === c.workspaceId;
     out.set(c.id, goesOn ? [] : run);
     if (!goesOn) run = [];
   });
@@ -248,10 +249,10 @@ export function mainEvent(cards: readonly RoomCard[]): RoomCard {
 }
 
 /** The line of a folded run in which a bot found nothing for the owner, or null
- *  when the run holds anything else. Pure. */
+ *  when the run holds anything else, as words it added. Pure. */
 export function nothingLine(cards: readonly RoomCard[], t: T): string | null {
-  if (!cards.every(isQuietNotice) || !cards[0] || !isNothingNotice(cards[0])) return null;
-  const count = cards.filter(isNothingNotice).length;
+  if (!cards[0] || !cards.every(isNothingNotice)) return null;
+  const count = cards.length;
   if (count === 1) return t('botsPage.notice.page.nothing', { routine: cards[0].notice?.args?.routine ?? '' });
   const one = new Set(cards.map((c) => c.refs?.routineId)).size === 1 ? cards[cards.length - 1]?.notice?.args?.routine : undefined;
   return one === undefined ? t('botsPage.chat.nothing.all', { count }) : t('botsPage.chat.nothing.one', { routine: one, count });

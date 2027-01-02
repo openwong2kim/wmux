@@ -1831,7 +1831,8 @@ export class BotRuntime {
       console.warn(`[factory] wake context for ${item.id} could not be read: ${String(err)}`);
     }
     let roster: WakeRosterEntry[] = [];
-    try {
+    // A changed page's run gives work to nobody, and its prompt says nothing of them.
+    if (!page) try {
       roster = this.deps.store.list({ workspaceId: profile.workspaceId })
         .filter((b) => b.enabled && b.id !== profile.id)
         .map((b) => rosterEntry(b));
