@@ -2077,7 +2077,7 @@ describe('room.search', () => {
       s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'plum old from a page', marks: { botId: a.id, conversation: 'x', tainted: true } });
       s.writer.append({ workspaceId: 'ws1', kind: 'status', actor: { kind: 'bot', workspaceId: 'ws1', botId: a.id }, title: 'plum old from a guest', origin: 'guest' });
       s.writer.append({ workspaceId: 'ws1', kind: 'fact', actor: { kind: 'system' }, title: 'plum old pull request', notice: { code: 'pr.merged' } });
-      writeFactCards(s.writer, { id: 'f-1', seq: 1, dedupeKey: 'f-1', at: Date.now(), workspaceId: 'ws1', kind: 'handoff.sent', ref: { handoffId: 'h-1', botId: a.id }, actor: { kind: 'human' }, payload: { handoffKind: 'answer', title: 'Which plum database?', answer: 'Postgres 16', toWorkspaceId: 'ws1' } } as never, s.ports.bots, () => ({ kind: 'answer', clean: false, payload: { title: 'Which plum database?', body: 'Postgres 16' } }) as never);
+      writeFactCards(s.writer, { id: 'f-1', seq: 1, dedupeKey: 'f-1', at: Date.now(), workspaceId: 'ws1', kind: 'handoff.received', ref: { handoffId: 'h-1', botId: a.id }, actor: { kind: 'human' }, payload: { handoffKind: 'answer', title: 'Which plum database?', answer: 'Postgres 16', toWorkspaceId: 'ws1' } } as never, s.ports.bots, () => ({ kind: 'answer', clean: false, payload: { title: 'Which plum database?', body: 'Postgres 16' } }) as never);
       expect(s.writer.find('ws1', (c) => c.body === 'Postgres 16')).toMatchObject({ actor: { kind: 'system' }, notice: { code: 'handoff.sent', args: { hop: 'answer' } }, clean: false });
       older();
       // The owner answers an old plan now: its title is as old.
