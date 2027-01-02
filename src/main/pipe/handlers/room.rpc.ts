@@ -107,6 +107,8 @@ import {
   setRoomWriter,
   wakeReplyTo,
   isReadBack,
+  botReadsEveryRoom,
+  readsGroupChat,
   readBackKey,
   writeFactCards,
   writeBotHookCard,
@@ -158,26 +160,7 @@ export function botHasTool(bot: BotBinding, tool: BotToolName): boolean {
   return isBotRole(bot.role) && SHARED_SURFACE.tools.has(tool);
 }
 
-/** The bot reads other workspaces' rooms: its live profile is a
- *  Coordinator's (never the role tag). Unknown bot or no directory: no. */
-export function botReadsEveryRoom(ports: Partial<FactoryRoomPorts>, botId: string): boolean {
-  try {
-    return isCoordinatorBot(ports.bots?.get(botId));
-  } catch {
-    return false;
-  }
-}
-
-/** Whether a bot reads the group chat living in a thread of a room: one of
- *  its members now, or a Coordinator, which reads every room; one that a
- *  repair left without bots is read by none. A group chat that was
- *  deleted is read by none, in `general` what was said up to then
- *  (`at`, default now); a `general` that never was one by every bot. */
-export function readsGroupChat(ports: Partial<FactoryRoomPorts>, workspaceId: string, threadId: ThreadId, botId: string, at = Infinity): boolean {
-  const group = ports.groups?.byThread(workspaceId, threadId);
-  if (!group) return threadId === GENERAL_THREAD && at > (ports.groups?.roomGroupUntil?.(workspaceId) ?? -Infinity);
-  return group.memberIds.includes(botId) || (!group.repaired && botReadsEveryRoom(ports, botId));
-}
+export { botReadsEveryRoom, readsGroupChat };
 
 type HopRecord = Pick<Handoff, 'from' | 'to' | 'status' | 'opensThread' | 'openedIn' | 'threadId' | 'replyTo' | 'forHop' | 'turnHop' | 'askedAt'> & Partial<Pick<Handoff, 'attribution'>>;
 type WorkPorts = { task: (id: string) => Pick<LedgerEntry, 'dispatch' | 'ownerWorkspaceId'> | null | undefined; handoff: (id: string) => HopRecord | null | undefined; /** What a card in General kept of it. */ kept?: (threadId: ThreadId) => WorkRecord | undefined };
@@ -546,6 +529,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       const change = (deps.pageChange ?? pageChangeShown)(routineRun.routineId, routineRun.dueAt);
       if (!change) return refusal('not_now', 'wmux cannot show the owner what changed beside this: post one report that says it');
       if (change.word !== undefined) return refusal('not_now', `the owner waits for ${JSON.stringify(change.word)} on this page and nothing else, so this is for them: post one report that says it`);
+      if (change.unseen) return refusal('not_now', 'not all of what changed was shown to you, so you cannot tell that nothing is for the owner: post one report that says what you saw, and that there is more');
       const r = tellNothing(writer, bot, routineRun, p.title, change, { marks: cardMarksAfter(bot.botId, asked) ?? null, origin: fromGuest ? 'guest' : 'clean' });
       if (!r) return refusal('not_now', 'this run has no change to answer');
       return r.ok ? { ...r, card: cardForBot(r.card) } : r;

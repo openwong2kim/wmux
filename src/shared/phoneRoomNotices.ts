@@ -168,11 +168,11 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'page.busyAll': bodied('page.busyAll', { bot: 'string' }),
   'page.anew': bodied('page.anew', { routine: 'string' }),
   // In this change the bot found nothing for the owner; its line and what changed are the body.
-  'page.nothing': titled('page.nothing', { routine: 'string', more: 'number' }, ['changed', 'changedMore'].map((w) => `room.notice.page.untold.${w}`)),
+  'page.nothing': titled('page.nothing', { routine: 'string', more: 'number', pushed: 'number' }, ['changed', 'changedMore', 'pushed'].map((w) => `room.notice.page.untold.${w}`)),
   // What it wrote after its report, whole in the body.
   'page.added': titled('page.added', { routine: 'string', line: 'string' }),
   'page.stuck': titled('page.stuck', { routine: 'string', why: 'string' }, PAGE_STUCK.map((w) => `room.notice.page.stuck.${w}`)),
-  'page.untold': titled('page.untold', { routine: 'string', why: 'string', more: 'number' }, [...PAGE_UNTOLD, 'changed', 'changedMore'].map((w) => `room.notice.page.untold.${w}`)),
+  'page.untold': titled('page.untold', { routine: 'string', why: 'string', more: 'number', pushed: 'number' }, [...PAGE_UNTOLD, 'changed', 'changedMore', 'pushed'].map((w) => `room.notice.page.untold.${w}`)),
   'task.failed': titled('task.failed', { title: 'string' }),
   'task.cancelled': titled('task.cancelled', { title: 'string' }),
   'task.stoppedByOwner': titled('task.stoppedByOwner', { title: 'string' }),

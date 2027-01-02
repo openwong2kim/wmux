@@ -12,7 +12,7 @@ import { BotRuntime, BotSessionStore, botSessionsPath, setBotRuntimePorts, __res
 import { BotStore, botsFilePath } from '../botStore';
 import { __resetConversationMarksForTesting, cardMarkNews, conversationMarks, startConversation } from '../conversationMarks';
 import { DEFAULT_FACTORY_SETTINGS } from '../factorySettings';
-import { tellNothing, tellOfPage } from '../pageCards';
+import { nothingLines, tellNothing, tellOfPage } from '../pageCards';
 import { PAGE_WATCH, PageWatch } from '../pageWatch';
 import { RoomWriter, routineRunNow, setRoutineRunProbe } from '../roomWriter';
 import { RoutineStore, routinesMorePath, routinesPath, scheduleLabel } from '../routines';
@@ -447,7 +447,7 @@ describe('a routine that a changed page starts', () => {
       await r.live(2 * HOUR, 30 * MIN);
       return { card: r.cards().find((c) => c.notice?.code === 'page.untold')!.body!, prompt: r.prompts[0] };
     };
-    const marks = (text: string): string[] => text.split('\n').filter((l) => /^[+\u2212] /.test(l)).map((l) => l.slice(0, 8));
+    const marks = (text: string): string[] => text.split('\n').filter((l) => /^[+\u2212\u2193] /.test(l)).map((l) => l.slice(0, 8));
     const added = (lines: string[]): string[] => [lines[0], 'Lamp', ...lines.slice(1)];
     // Past the characters that are told, and past the lines that are watched.
     for (const [name, rows] of [['told', 28], ['watched', 60]] as const) {
@@ -457,6 +457,12 @@ describe('a routine that a changed page starts', () => {
     }
     const went = await see('went', 60, (lines) => lines.filter((l) => !l.startsWith('Row ac')));
     expect([marks(went.card), marks(went.prompt)]).toEqual([['\u2212 Row ac'], ['\u2212 Row ac']]);
+    // The last ones of the part are others now: of those before, nobody can say.
+    const end = await see('end', 60, (lines) => lines.map((l, i) => (i === 29 ? 'Lamp' : l)));
+    expect([marks(end.card), marks(end.prompt)]).toEqual([['\u2193 Row bc', '+ Lamp'], ['\u2193 Row bc', '+ Lamp']]);
+    expect(end.card).toContain('no longer in the section wmux looks at');
+    expect(end.prompt).toContain('may still be on the page');
+    expect(went.card).not.toContain('no longer in the section wmux looks at');
     // A value that stands elsewhere in the part too, and paragraphs, which are
     // told by their sentences: more pieces than lines are watched.
     const swapped = await see('swapped', 0, () => ['Prices', 'Size S', 'In stock', 'Size M', 'Sold out', 'Size L', 'Sold out'], ['Prices', 'Size S', 'In stock', 'Size M', 'Sold out', 'Size L', 'In stock']);
@@ -465,7 +471,7 @@ describe('a routine that a changed page starts', () => {
     const paragraphs = ['Prices', ...Array.from({ length: 10 }, (_, i) => long(`Par${String.fromCharCode(97 + i)}`))];
     const appended = await see('appended', 0, (lines) => [...lines, long('New')], paragraphs);
     expect([marks(appended.card), marks(appended.prompt)]).toEqual([Array(4).fill('+ New').map((m, i) => `${m} ${['one', 'two', 'three', 'four'][i]}`.slice(0, 8)), ['+ New on', '+ New tw', '+ New th', '+ New fo']]);
-    expect(appended.prompt).not.toContain('gone again');
+    expect(appended.prompt).not.toContain('any more:');
     const last = await see('last', 5, (lines) => lines.slice(0, -1));
     expect(marks(last.card)).toEqual(['\u2212 Row ae']);
   });
@@ -549,6 +555,8 @@ describe('a routine that a changed page starts', () => {
     expect([r.turns(), r.heard()]).toEqual([2, ['nothing', 'nothing']]);
     expect(r.routines.get(id)?.page?.waiting).toBeUndefined();
     expect(r.cards().filter((c) => c.notice?.code === 'page.nothing').map((c) => c.body)).toEqual([1, 2].map((i) => `\`\`\`\nChange ${i}\n\`\`\`\n\nWhat changed on the page:\n\n\`\`\`\n${URL_}\n\n${i === 1 ? 'News' : 'Other news'}\n\`\`\``));
+    expect(nothingLines(r.rooms, r.routines.get(id)!).map((l) => l.line)).toEqual(['Change 2', 'Change 1']);
+    expect(nothingLines(null, r.routines.get(id)!)).toEqual([]);
     expect(r.prompts[0]).toContain('nothing: true');
     expect(r.rooms.summary('ws-1', dmThreadId(r.routines.get(id)!.botId)).unread ?? 0).toBe(0);
   });

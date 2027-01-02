@@ -26,7 +26,9 @@ describe('factory module order', () => {
     const upTo = imports.indexOf('./factory/modules');
     expect(upTo).toBeGreaterThan(0);
     for (const spec of imports.slice(0, upTo)) await import(/* @vite-ignore */ path.resolve(MAIN, spec));
-    // What makes this more than a test of modules.ts.
+    // What makes this more than a test of modules.ts. None of these brings the
+    // rooms in: started before the facts, they would hear of none.
+    expect(registeredFactoryModules()).not.toContain('rooms');
     expect(registeredFactoryModules()).toContain('work-items');
     await import('../modules');
     const order = registeredFactoryModules();
