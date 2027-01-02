@@ -7,6 +7,7 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { atomicWriteJSON } from '../../../daemon/util/atomicWrite';
 import { GroupStore, groupsFilePath, type GroupBotRef } from '../groupStore';
+import { persisterWritesSettled } from '../versionedFile';
 
 // The real write, watched.
 vi.mock('../../../daemon/util/atomicWrite', async (importOriginal) => {
@@ -121,10 +122,9 @@ describe('GroupStore', () => {
     await r.store.flush();
     vi.mocked(atomicWriteJSON).mockClear();
     r.store.update(made.group.id, { memberIds: [A, B] });
-    await r.store.flush();
-    const saves = vi.mocked(atomicWriteJSON).mock.calls.filter(([file]) => file === r.file);
-    expect(saves.length).toBeGreaterThan(0);
-    expect(saves.map(([, , opts]) => opts)).toEqual(saves.map(() => ({ durable: true })));
+    // The save the change asked for, and no other.
+    await persisterWritesSettled();
+    expect(vi.mocked(atomicWriteJSON).mock.calls.map(([file, , opts]) => [file, opts])).toEqual([[r.file, { durable: true }]]);
   });
 
   it('reads members that are bots of the workspace now; a deleted bot drops out', () => {
