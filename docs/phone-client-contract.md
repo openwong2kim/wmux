@@ -1379,18 +1379,21 @@ this holds when it is created:
   - for a subagent's dialog (its title ends in `· from the <name> agent`), by
     that subagent's own transcript: the pane's ONLY pending PermissionRequest
     carries its `agent_id`, exactly one call with the hook's tool and whole
-    input waits there, BY ITS ID, and no other call waiting in the session, the
-    lead's or another subagent's, fits the rows on screen (the title gives a name
-    or a type, which two may share). A transcript without the call binds nothing;
-    only where that subagent has no transcript at all does the hook bind it, as
-    above. The rows are matched against the
+    input waits there, BY ITS ID, and every other call waiting in the session, the
+    lead's or another subagent's, is proven not to be this dialog's (the title
+    gives a name or a type, which two may share; with no title on screen only a
+    shell call can be ruled out, by its text). A transcript without the call, or
+    any one that cannot be read whole, binds nothing; only where that subagent
+    has no transcript at all does the hook bind it, as above. The rows are matched against the
   call's WHOLE command, including where the TUI broke a row inside a word (a
   long path) and the `│` gutter newer Claude Code builds draw left of it; a
   wrapped option label is one option;
 - **either** the whole dialog is on screen (its top rule, a full-width rule row
   at column 0, and its title), **or** its top scrolled off a short pane and
-  then: the PermissionRequest hook fired for exactly that call (an unanswered
-  `tool_use` is also what a RUNNING tool looks like, and its output can print a
+  then: the PermissionRequest hook fired for exactly that The
+  question must then be `Do you want to proceed?`, and no call waiting anywhere
+  else in the session may be this dialog's. A subagent's call, bound by its own
+  transcript as above, must also be the only one that subagent waits for. also what a RUNNING tool looks like, and its output can print a
   look-alike dialog), it is provably the ONLY unanswered call (no parallel
   calls, and the transcript window read shows where the batch starts), at
   least one command row is still on screen and is the tail of that

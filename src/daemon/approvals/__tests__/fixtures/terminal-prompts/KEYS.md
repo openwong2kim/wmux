@@ -117,6 +117,12 @@ to the lead's transcript within a second of the hook, not yet when the hook
 runs. The lead's Stop lists the agents that still run in `background_tasks`; it
 can come with an agent's dialog up, and does each time another agent ends.
 
+With a `permissions.ask` rule that names it, any tool asks, also those that
+otherwise never do: `Agent`, `ToolSearch` and `Skill` were drawn, each with `Do you
+want to proceed?`. So no waiting call can be ruled out by its tool alone. An
+`Agent` call has its result as soon as the agent runs, with and without
+`run_in_background`.
+
 The plan shown is the plan file's text, whatever `plan` the call itself carries
 (measured on 2.1.283, 2.1.311, 2.1.339 and 2.1.358 with another text and with
 none). The PermissionRequest hook and the transcript's `tool_use` both carry the
