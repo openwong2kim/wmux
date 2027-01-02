@@ -22,7 +22,7 @@ import { DISMISSED_ANSWER, getHandoffRouter, isSameAnswer, summarizeHandoff } fr
 import { humanCardIdOfRun } from './humanMessage';
 import { getRoomWriter, type RoomWriter } from './roomWriter';
 import { currentWakeItem, getWakeQueue } from './wakeQueue';
-import { cardWakes, cardWords } from './webAddresses';
+import { cardWakes, cardWords, ownerAddresses } from './webAddresses';
 
 /** The longest piece of the owner's message a card quotes. */
 export const OWNER_EXCERPT_MAX = 200;
@@ -41,6 +41,19 @@ export interface OwnerCardProof {
 export function ownerExcerpt(card: Pick<RoomCard, 'title' | 'body'>): string {
   const text = (card.body?.trim() ? card.body : card.title).replace(/\s+/g, ' ').trim();
   return text.length > OWNER_EXCERPT_MAX ? `${text.slice(0, OWNER_EXCERPT_MAX - 1)}…` : text;
+}
+
+/** The start of a long message and the words around the address `url` in it, on
+ *  one line; null: it is not in it, or the message is short enough to be quoted
+ *  whole. Pure. */
+export function excerptAround(words: string, url: string): string | null {
+  const text = words.replace(/\s+/g, ' ').trim();
+  if (text.length <= OWNER_EXCERPT_MAX) return null;
+  const word = [...text.matchAll(/\S+/g)].find((m) => ownerAddresses(m[0]).urls.includes(url));
+  if (!word) return null;
+  const from = Math.max(0, Math.min(word.index - Math.max(0, Math.floor((OWNER_EXCERPT_MAX - word[0].length) / 2)), text.length - OWNER_EXCERPT_MAX));
+  const end = from + OWNER_EXCERPT_MAX;
+  return `${from > 0 ? `${text.slice(0, Math.min(from, OWNER_EXCERPT_MAX / 4))}… ` : ''}${text.slice(from, end)}${end < text.length ? '…' : ''}`;
 }
 
 /** The owner's `human` card wake `item` runs on, or null: none named, not

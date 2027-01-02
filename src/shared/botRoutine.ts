@@ -225,7 +225,7 @@ export interface BotRoutine {
   author?: 'owner';
   /** Main-written: the sites and addresses the owner had named when it was
    *  set; its runs may open them (main/factory/webAddresses.ts). */
-  web?: { hosts: string[]; urls: string[] };
+  web?: { hosts: string[]; urls: string[]; own?: string[] };
   /** The apps it reads (ConnectorService ids, one vendor). Main then answers
    *  the prompt from them by itself (main/factory/appRoutines.ts): the bot is
    *  not woken, and the report is the owner's, in the 1:1. An older build

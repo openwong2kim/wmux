@@ -454,7 +454,7 @@ function publicCopy(r: StoredRoutine): BotRoutine {
     ...(r.quietHours ? { quietHours: { ...r.quietHours } } : {}),
     ...(r.paused ? { paused: { ...r.paused } } : {}),
     ...(r.done ? { done: { ...r.done } } : {}),
-    ...(r.web ? { web: { hosts: [...r.web.hosts], urls: [...r.web.urls] } } : {}),
+    ...(r.web ? { web: { hosts: [...r.web.hosts], urls: [...r.web.urls], ...(r.web.own ? { own: [...r.web.own] } : {}) } } : {}),
     ...(r.apps ? { apps: [...r.apps] } : {}),
     ...(r.lastRun ? { lastRun: { ...r.lastRun } } : {}),
   };

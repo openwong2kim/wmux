@@ -22,7 +22,7 @@ import { conversationId } from './conversationMarks';
 import { webAddress } from './webPage';
 
 /** The owner's addresses as kept with a routine (BotRoutine.web). */
-export interface OwnerAddresses { hosts: string[]; urls: string[] }
+export interface OwnerAddresses { hosts: string[]; urls: string[]; /** Of `urls`, those in the owner's own words (ownAddresses): of a page's routine. */ own?: string[] }
 /** What a routine is to keep, or why it cannot. */
 export type RoutineWeb = OwnerAddresses | { tooMany: string } | undefined;
 
@@ -169,7 +169,7 @@ export function noteOwnerAddresses(botId: string, from: string | OwnerAddresses)
   const a = typeof from === 'string' ? ownerAddresses(from) : from;
   add(b.hosts, a.hosts, WEB_ADDRESS_LIMITS.OWNER);
   add(b.urls, a.urls, WEB_ADDRESS_LIMITS.OWNER);
-  if (typeof from === 'string') add(b.own, ownAddresses(from), WEB_ADDRESS_LIMITS.OWNER);
+  add(b.own, typeof from === 'string' ? ownAddresses(from) : from.own ?? [], WEB_ADDRESS_LIMITS.OWNER);
 }
 
 /** What the wakes of an owner's card say of it: `own` words, or drafted from
@@ -209,10 +209,11 @@ export function noteChatRead(botId: string): void {
 }
 /** Whether such a turn may open an address it knows. Which of a page's links it
  *  picks can tell that page what the bot has read: once that is a chat, only
- *  addresses that no page chose are left. */
+ *  addresses that no page, and nobody whose mail the owner pasted, chose are
+ *  left. */
 export function pageMayOpen(botId: string, url: string): boolean {
   const b = book(botId);
-  return !!b && (!b.chat || url === b.watched || b.urls.has(url));
+  return !!b && (!b.chat || url === b.watched || b.own.has(url));
 }
 
 /** A page main fetched for the bot, opened as `how`: its address and links. */
@@ -257,14 +258,15 @@ export function mayFollow(botId: string, how: 'listed' | 'site', start: string, 
 
 /** What to keep with a routine the bot sets now: the owner's addresses of
  *  this conversation that the routine's own text names, and all those in the
- *  message it is set from. `had`: a changed routine keeps its own. */
-export function routineAddresses(botId: string, text: string, message: string, had?: OwnerAddresses): RoutineWeb {
+ *  message it is set from. `had`: a changed routine keeps its own. `page`: with
+ *  which of them are in the owner's own words. */
+export function routineAddresses(botId: string, text: string, message: string, had?: OwnerAddresses, page = false): RoutineWeb {
   const b = book(botId);
   const named = addressesIn(text);
   const said = ownerAddresses(message);
   const pick = (own: Set<string> | undefined, names: string[], words: string[], old: string[] = []): string[] =>
     [...new Set([...old, ...words, ...names.filter((n) => own?.has(n))])];
-  return routineWeb({ hosts: pick(b?.hosts, named.map((a) => a.host), said.hosts, had?.hosts), urls: pick(b?.urls, named.map((a) => a.url), said.urls, had?.urls) });
+  return routineWeb({ hosts: pick(b?.hosts, named.map((a) => a.host), said.hosts, had?.hosts), urls: pick(b?.urls, named.map((a) => a.url), said.urls, had?.urls), ...(page ? { own: pick(b?.own, named.map((a) => a.url), ownAddresses(message), had?.own) } : {}) });
 }
 
 /** `out` to keep with a routine: refused whole over the limit, never cut. */
@@ -282,7 +284,8 @@ export function parseOwnerAddresses(raw: unknown): OwnerAddresses | undefined {
   if (!r) return undefined;
   const hosts = list(r.hosts).filter((h) => !h.includes('/') && webAddress(`https://${h}/`) === `https://${h}/` && bare(h) === h);
   const urls = list(r.urls).filter((u) => webAddress(u) === u);
-  return hosts.length + urls.length > 0 ? { hosts, urls } : undefined;
+  const own = list(r.own).filter((u) => urls.includes(u));
+  return hosts.length + urls.length > 0 ? { hosts, urls, ...(own.length > 0 ? { own } : {}) } : undefined;
 }
 
 /** Test-only. */

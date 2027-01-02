@@ -68,7 +68,7 @@ import { TAINTED_CONVERSATION_SAVES_NOTHING, conversationNoted, conversationSign
 import { getSavedFrom, savingFromConversation } from '../../factory/savedFrom';
 import { sameRequestBefore } from '../../factory/earlierRuns';
 import { getApprovalService, type ApprovalRoutineHost, type ApprovalService } from '../../factory/approvals';
-import { runningOwnerCardProof, runningOwnerWords, turnOnOwnerWords, type OwnerCardProof } from '../../factory/ownerAsked';
+import { excerptAround, runningOwnerCardProof, runningOwnerWords, turnOnOwnerWords, type OwnerCardProof } from '../../factory/ownerAsked';
 import { getAppRoutines } from '../../factory/appRoutines';
 import { TICK_MIN_MS, RoutineStore, getRoutineStore, routinesPath, scheduleLabel, setRoutineStore } from '../../factory/routines';
 import { getBotDirectory, getBotStore } from '../../factory/botStore';
@@ -82,7 +82,7 @@ import { getFolderChanges, onFolderClosed } from '../../factory/folderChanges';
 import { getWakeQueue, onWakeDropped } from '../../factory/wakeQueue';
 import { getFactLog } from '../../factory/factLog';
 import { botThreadRefusal, getRoomWriter, oneLine, resolveRoomPorts, runningWake, wakeOrdinals, wakeReplyTo, type RoomWriter } from '../../factory/roomWriter';
-import { cardWords, ownerAddresses, routineAddresses, routineWeb, whoWrote } from '../../factory/webAddresses';
+import { cardWords, ownAddresses, ownerAddresses, routineAddresses, routineWeb, whoWrote } from '../../factory/webAddresses';
 import { getFactorySettings, getFactorySettingsStore, onFactorySettingsChanged } from '../../factory/factorySettings';
 import { setBotRuntimePorts, type BotLifecycleEvent } from '../../factory/BotRuntime';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, runningWakeTainted, type GuestProvenance } from '../../factory/wakeTaint';
@@ -208,7 +208,7 @@ export function registerRoutineHandlers(router: Pick<FactoryRouter, 'register'>,
     }
     if (address) return proposeRoutine(bot, store, p, deps, address, true);
     return answerBot(store.set({ botId: bot.botId, workspaceId: bot.workspaceId }, { ...(p as RoutineSetParams), ...(key ? { clientRoutineId: key } : {}) },
-      (f, had) => routineAddresses(bot.botId, `${f.title}\n${f.prompt}`, (deps.ownerSaid ?? runningOwnerWords)(bot.botId), had)));
+      (f, had) => routineAddresses(bot.botId, `${f.title}\n${f.prompt}`, (deps.ownerSaid ?? runningOwnerWords)(bot.botId), had, f.schedule.kind === 'page')));
   });
 
   router.register(ROUTINE_RPC.list, async (raw, ctx?: RpcContext) => {
@@ -370,7 +370,9 @@ function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<Routine
     if (!checked.ok) return checked;
     const service = (deps.approvals ?? getApprovalService)();
     if (!service) return refuse('not_started', 'approvals are not running yet, so this routine cannot be put to the owner; ask again later');
-    const asked = service.proposeOwnerAsked(bot, { action: 'routine', routine: checked.fields, ...(address ? { address } : {}) }, proof);
+    // The words around an address the owner may have pasted say what it is for.
+    const around = address === 'pasted' ? excerptAround((deps.ownerSaid ?? runningOwnerWords)(bot.botId), watchedUrl(p.schedule) ?? '') : null;
+    const asked = service.proposeOwnerAsked(bot, { action: 'routine', routine: checked.fields, ...(address ? { address } : {}) }, around ? { ...proof, excerpt: around } : proof);
     if (!asked.ok) return { ok: false, code: asked.code === 'invalid' ? 'invalid_argument' : asked.code === 'too_many' || asked.code === 'not_started' ? asked.code : 'not_authorized', message: asked.message };
     return { ok: true, pending: true, approvalId: asked.request.requestId, message: address ? ROUTINE_ADDRESS_PENDING : ROUTINE_PENDING };
   } catch {
@@ -392,7 +394,7 @@ export function routineApprovalHost(store: () => RoutineStore | null, cards: () 
         // address the approved card shows, that address only.
         const card = r.ownerCardId ? cards()?.get(r.workspaceId, r.ownerCardId) : null;
         const said = ownerAddresses(card ? cardWords(card) : '');
-        return routineWeb({ hosts: said.hosts, urls: [...new Set([...said.urls, ...ownerAddresses(`${f.title}\n${f.prompt}`).urls])] });
+        return routineWeb({ hosts: said.hosts, urls: [...new Set([...said.urls, ...ownerAddresses(`${f.title}\n${f.prompt}`).urls])], ...(f.schedule.kind === 'page' ? { own: ownAddresses(card ? cardWords(card) : '') } : {}) });
       });
       return res.ok ? null : res.message;
     },
@@ -571,7 +573,7 @@ export function createRoutineModule(deps: Pick<FactoryHostDeps, 'wmuxDir' | 'get
                 ...(r.author ? { author: r.author } : {}),
                 ...(r.threadId ? { threadId: r.threadId } : {}),
                 // Its runs may open the page itself, whoever gave the address.
-                ...(r.schedule.kind === 'page' ? { web: { hosts: r.web?.hosts ?? [], urls: [...new Set([...(r.web?.urls ?? []), r.schedule.url])] } } : r.web ? { web: r.web } : {}),
+                ...(r.schedule.kind === 'page' ? { web: { hosts: r.web?.hosts ?? [], urls: [...new Set([...(r.web?.urls ?? []), r.schedule.url])], own: r.web?.own ?? [] } } : r.web ? { web: r.web } : {}),
               }
             : null;
         },

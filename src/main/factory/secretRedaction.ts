@@ -294,8 +294,9 @@ export function __resetRedactedSecretsForTesting(): void {
 }
 
 /** Whether an address holds a stored secret: as written, or with each valid
- *  percent-code read (one bad code hides no other), `+` as itself or a space. */
+ *  percent-code read (one bad code hides no other), `+` as itself or, as a form
+ *  writes it, a space: that before the codes, where %2B is a plus. */
 export function holdsSecret(url: string): boolean {
-  const plain = url.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ''), 'hex').toString('utf8'));
-  return [url, plain, plain.replace(/\+/g, ' ')].some((t) => redactStoredSecrets(t) !== t);
+  const plain = (s: string): string => s.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ''), 'hex').toString('utf8'));
+  return [url, plain(url), plain(url.replace(/\+/g, ' '))].some((t) => redactStoredSecrets(t) !== t);
 }
