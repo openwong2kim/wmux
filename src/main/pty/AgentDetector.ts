@@ -2330,22 +2330,13 @@ export class AgentDetector {
         }
 
         if (mayContainPrompt) {
-          const promptStart = lower.lastIndexOf('ask');
-          const compactPrompt = promptStart >= 0
-            ? lower.slice(promptStart, promptStart + 96).replace(/\s+/g, '')
-            : '';
-          const promptMatch = normalized.match(KIRO_PROMPT_LINE);
-          if (
-            promptMatch ||
-            compactPrompt.includes('askaquestionordescribeatask')
-          ) {
+          // A repaint can put a hint before the composer on the same row.
+          // Match from the prompt glyph to the end so quoted text stays out.
+          const start = Math.max(0, normalized.lastIndexOf('▸'), normalized.lastIndexOf('>'), normalized.lastIndexOf('❯'));
+          const promptMatch = normalized.slice(start).match(KIRO_PROMPT_LINE);
+          if (promptMatch) {
             this.kiroPromptSeen = true;
-            // When this is a normal complete line, retain the exact value the
-            // ordinary pattern pass will see so its same-frame dedup hits. The
-            // canonical fallback is only for cursor-concatenated evidence that
-            // cannot match the line pattern later in processLine.
-            this.kiroPromptEvidence = promptMatch?.[0]
-              ?? 'ask a question or describe a task';
+            this.kiroPromptEvidence = promptMatch[0];
           }
         }
       }
