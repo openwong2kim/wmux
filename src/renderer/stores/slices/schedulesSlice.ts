@@ -8,6 +8,7 @@
  * (a reloaded renderer must not wait for the next reconnect). Transient UI
  * state — never persisted.
  */
+import type { BotRoutine } from '../../../shared/botRoutine';
 import type { StateCreator } from 'zustand';
 import type { StoreState } from '../index';
 import type { Automation, AutomationRun } from '../../../shared/automation';
@@ -38,6 +39,9 @@ export interface SchedulesSlice {
   /** The form for a routine that new files start is asked for, with this bot
    *  and folder; the page takes it up and clears it. */
   schedulesNewFiles: { botId: string; folder: string } | null;
+  /** What was typed into the form for a web page when its owner left it for a
+   *  bot's settings: the page opens with it once. */
+  schedulesPageDraft: PageRoutineDraft | null;
   /** The last stretch the system slept through (main's powerMonitor), for selectMissedWhileAsleep. */
   sleepWindow: SleepWindow | null;
   /** The missed-while-asleep notice for `sleepWindow` was answered (Run now or Skip). */
@@ -58,6 +62,18 @@ export interface SchedulesSlice {
   openRoutineInSchedules: (routineId: string) => void;
   /** Open the Schedules page with that form (null: it was taken up). */
   openNewFilesRoutine: (at: { botId: string; folder: string } | null) => void;
+  keepPageDraft: (draft: PageRoutineDraft | null) => void;
+}
+
+export interface PageRoutineDraft {
+  original: BotRoutine | null;
+  botId: string;
+  address: string;
+  counts: 'new' | 'part' | 'comes' | 'gone';
+  words: string;
+  everyMs: number;
+  prompt: string;
+  name: string | null;
 }
 
 function upsertRun(runs: AutomationRun[], run: AutomationRun): AutomationRun[] {
@@ -82,6 +98,7 @@ export const createSchedulesSlice: StateCreator<
   schedulesSelectedId: null,
   schedulesRoutineId: null,
   schedulesNewFiles: null,
+  schedulesPageDraft: null,
   sleepWindow: null,
   sleepNoticeDismissed: false,
 
@@ -172,6 +189,7 @@ export const createSchedulesSlice: StateCreator<
     if (automationId !== undefined) {
       state.schedulesSelectedId = automationId;
       state.schedulesRoutineId = null;
+      state.schedulesPageDraft = null;
     }
   }),
 
@@ -202,6 +220,8 @@ export const createSchedulesSlice: StateCreator<
     set((state) => {
       state.schedulesRoutineId = routineId;
       state.schedulesSelectedId = null;
+      // What is asked for shows, not a form left half filled.
+      state.schedulesPageDraft = null;
     });
   },
 
@@ -211,4 +231,6 @@ export const createSchedulesSlice: StateCreator<
     if (at) get().setAppRoute('schedules');
     set((state) => { state.schedulesNewFiles = at; });
   },
+
+  keepPageDraft: (draft) => set((state) => { state.schedulesPageDraft = draft; }),
 });

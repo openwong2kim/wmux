@@ -991,18 +991,26 @@ export function FactoryTab({ settingsPort, botPort, pickFolder, claudeAuthPort }
     return () => { live = false; };
   }, [sPort]);
 
+  const newest = useRef(0);
   const patch = async (p: Partial<FactorySettingsView>) => {
     setError(null);
+    // Shown at once, as the save may take a moment; taken back when it fails.
+    // A newer change's own answer says it all: an older one's is not shown.
+    const change = ++newest.current;
+    const show = (s: FactorySettingsView | null) => { if (s && change === newest.current) setSettings(s); };
+    const before = settings;
+    show(before && { ...before, ...p });
     try {
       const next = await sPort.set(p);
-      if (next) setSettings(next);
-      else setError(t('settings.factory.notStarted'));
+      if (!next) throw new Error(t('settings.factory.notStarted'));
+      show(next);
       // Off stops the bots' running work too: main says what it stopped.
       if (p.enabled === false) toastStoppedWork(next, t, useStore.getState(), botsStopPort(bPort));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      show(before);
       // Main may hold the change though it did not reach the disk: show what is so.
-      void sPort.get().then((s) => { if (s) setSettings(s); }, () => undefined);
+      void sPort.get().then(show, () => undefined);
     }
     if ('enabled' in p) void refreshRoomStatus();
   };

@@ -106,6 +106,12 @@ describe('delegationsFromHandoffs', () => {
     expect(rows[0]).toEqual({ taskId: 'h-open', workspaceId: 'ws-1', agentName: 'Lead', title: 'Fix the flaky test', state: 'working', since: NOW - 10 });
   });
 
+  it('a title holds the label of a link to a message, also where the link is longer than the title may be', () => {
+    const title = `Redo what we settled on [2 Dec](wmux:message/c-${'a'.repeat(50)}), then tell me`;
+    const [row] = delegationsFromHandoffs([handoff({ id: 'h-1', updatedAt: NOW, payload: { title } as never })], bot, () => false, NOW);
+    expect(row.title).toBe('Redo what we settled on 2 Dec, then tell me');
+  });
+
   it('an unknown bot reads as "Bot", and the list is bounded', () => {
     const many = Array.from({ length: 30 }, (_, i) => handoff({ id: `h-${i}`, to: { kind: 'bot', workspaceId: 'ws-1', botId: 'bot-gone' }, updatedAt: NOW - i }));
     const rows = delegationsFromHandoffs(many, bot, () => false, NOW);

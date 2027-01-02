@@ -15,7 +15,7 @@ import { conversationMaybeSignedIn, conversationNoted, markConversationSaved, no
 import type { RoomWriter } from './roomWriter';
 import { redactStoredSecrets } from './secretRedaction';
 import { noteSeenAddresses } from './webAddresses';
-import { guestGateProvenance, lookGate, routineHoldsBoth } from './wakeTaint';
+import { guestGateProvenance, lookGate, pageTurn, routineHoldsBoth } from './wakeTaint';
 
 export const BOT_WEB_SEARCH_TOOL = 'WebSearch';
 
@@ -55,6 +55,9 @@ export interface BotWebGateDeps {
   /** Default: conversationMarks.ts, the tainted mark. */
   mark?: (botId: string) => Promise<void>;
 }
+
+/** What a search engine may take as "only from there". */
+const NAMES_SITE = /(?:^|[^\p{L}\p{N}])(?:all)?(?:in)?(?:site|url|host|domain)\s*:/iu;
 
 /** A host name with a dot: labels of at most 63 letters, digits and hyphens. */
 const HOST_NAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
@@ -190,6 +193,8 @@ export class BotWebGate {
   private async first(raw: unknown): Promise<BotWebDecision> {
     const checked = checkWebSearchInput(raw);
     if (!checked.ok) return checked;
+    // Whoever wrote the page could have the bot choose among their other ones.
+    if (pageTurn(this.botId) && (checked.input.allowed_domains !== undefined || NAMES_SITE.test(String(checked.input.query).normalize('NFKC')))) return { ok: false, reason: 'a changed page started this turn, so a search names no site (no allowed_domains, no site:)' };
     // Asked before the mark too: a search the limits refuse marks nothing.
     const full = this.full(true);
     if (full) return { ok: false, reason: full };

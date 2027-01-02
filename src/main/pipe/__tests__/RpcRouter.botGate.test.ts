@@ -6,7 +6,7 @@
 // tokens keep their existing behaviour.
 
 import { startConversation } from '../../factory/conversationMarks';
-import { pageMayOpen } from '../../factory/webAddresses';
+import { pageBars } from '../../factory/webAddresses';
 import { BOT_TOOL_RPC, PAGE_TURN_TOOLS, SHARED_SURFACE_TOOLS } from '../../../shared/botSurface';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -411,7 +411,7 @@ describe('the look gate: a look around reaches only LOOK_SAFE_RPC', () => {
             router.register(method, async () => ({ ok: true }));
             await call(method, token);
           }
-          if (!pageMayOpen(VERIFIER.botId, 'https://found.example/')) closes.push(tool);
+          if (pageBars(VERIFIER.botId, 'https://found.example/')) closes.push(tool);
         }
       } finally {
         revokeCommanderToken(token);

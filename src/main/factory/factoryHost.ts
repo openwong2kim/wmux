@@ -21,6 +21,7 @@ import type { FanOutService } from '../worktask/FanOutService';
 import { FACTORY_RPC_METHODS, factoryNotImplemented } from '../../shared/botSurface';
 import type { ClaudeUsageCache } from './botQuota';
 import { runFactoryMigrations } from './migrate';
+import { persisterWritesSettled } from './versionedFile';
 
 /** What main hands every factory module. Over-provided on purpose: index.ts
  *  is not edited again, so a module takes what it needs from here or imports
@@ -173,6 +174,8 @@ export function registerFactoryRpc(router: RpcRouter, deps: FactoryHostDeps): Fa
           logError(`module ${name} failed to dispose`, err);
         }
       }
+      // A store's save still under way lands (main bounds the whole wait).
+      await persisterWritesSettled();
     },
   };
 }
