@@ -242,19 +242,55 @@ const trials = {
     const node = path.join(w.home, 'show.cjs'); const heard = path.join(w.home, 'heard');
     // Stands for the worst editor: it shows the dialog row by row, on the alternate screen, and notes each size it hears of.
     fs.writeFileSync(node, `const fs=require('fs');process.stdin.setRawMode?.(true);process.stdin.resume();process.stdin.on('data',d=>{if(String(d).includes('Q')){process.stdout.write('\\x1b[?1049l');process.exit()}});process.stdout.write('\\x1b[?1049h\\x1b[2J\\x1b[H'+fs.readFileSync('${text}','utf8').split('\\n').join('\\r\\n'));process.stdout.on('resize',()=>fs.appendFileSync('${heard}',process.stdout.rows+'\\n'));setInterval(()=>{},1000);`);
+    // The very screen the agent's dialog will have.
+    { const { v } = await begin(w, 'agent'); await sleep(1000); fs.writeFileSync(text, v.grid().join('\n')); }
     for (const mode of ['plain', 'shows the dialog']) {
       if (mode === 'plain' && !ed) { say('ctrlg', 'no vim here'); continue; }
       fs.writeFileSync(path.join(w.home, 'editor.sh'), mode === 'plain' ? `#!/bin/sh\nexec ${ed} "$@"\n` : `#!/bin/sh\nexec '${process.execPath}' '${node}'\n`, { mode: 0o755 });
-      fs.writeFileSync(text, fs.existsSync(path.join(out, 'real-dialog.txt')) ? fs.readFileSync(path.join(out, 'real-dialog.txt')) : '');
       await w.rpc('daemon.destroySession', { id: 'pane' }).catch(() => null); await sleep(500); for (const f of fs.readdirSync(w.proj)) fs.rmSync(path.join(w.proj, f), { force: true });
-      const { v, pid } = await begin(w, 'late', 'exec ', false); await until('at rest', () => v.grid().some((r) => /Waiting for 1 background|background agent/.test(r))); await sleep(500);
+      const { v, pid } = await begin(w, 'late', 'exec ', false); await sleep(500); await until('at rest', () => v.grid().some((r) => /Waiting for 1 background|background agent/.test(r))); await sleep(500);
       const s = sizes(pid); v.s.write('some words'); await sleep(300); v.s.write('\x07'); await sleep(3000);
       const opened = v.grid().slice(0, 3).join(' / '); await sleep(16_000); const screen = v.grid().join('\n'); const c = await w.card();
       const group = execFileSync('ps', ['-axo', 'pid=,pgid=,tpgid=,command='], { encoding: 'utf8' }).split('\n').filter((l) => / (vim?|.*show\.cjs)/.test(l) && !/start\.sh|ps -ax/.test(l)).map((l) => l.trim().split(/\s+/).slice(0, 3).join(':'));
-      say('ctrlg', mode, 'claude', pid, 'editor pid:pgid:tpgid', group, 'screen', opened, 'ends', screen.split('\n').slice(-3), 'asked', /PermissionRequest|terminal prompt/.test(w.log()), 'card', c ? c.choices?.length ?? 0 : null, 'sizes', s.seen.map((x) => x.size), 'heard', fs.existsSync(heard) ? fs.readFileSync(heard, 'utf8') : '');
+      say('ctrlg', mode, 'claude', pid, 'editor pid:pgid:tpgid', group, 'screen', opened, 'ends', screen.split('\n').slice(-3), 'asked', (w.log().match(/terminal prompt screen shape[^\n]{0,80}/g) ?? []).length, 'card', c ? c.choices?.length ?? 0 : null, 'sizes', s.seen.map((x) => x.size), 'heard', fs.existsSync(heard) ? fs.readFileSync(heard, 'utf8') : '');
       v.s.write(mode === 'plain' ? '\x1b:q!\r' : 'Q'); await sleep(1500); await until('dialog after it', () => v.grid().some((r) => /esc to cancel/i.test(r)), 15_000).catch(() => null);
-      if (!fs.existsSync(path.join(out, 'real-dialog.txt'))) fs.writeFileSync(path.join(out, 'real-dialog.txt'), v.grid().join('\n'));
+      if (!v.grid().some((r) => /esc to cancel/i.test(r))) say('ctrlg', 'screen', v.grid().filter((r) => r.trim()));
       const later = await until('its card', async () => (await w.card())?.choices, 20_000).catch(() => null); say('ctrlg', mode, 'after the editor: dialog', v.grid().some((r) => /esc to cancel/i.test(r)), 'Allow', !!later, 'sizes', s.seen.map((x) => x.size)); s.stop();
+    }
+  },
+  /** Claude drawing in the main buffer: nothing is resized, and the lead's dialog goes by the part on screen. */
+  mainbuffer: async (w0) => {
+    const start = path.join(w0.home, 'start-main.sh');
+    fs.writeFileSync(start, fs.readFileSync(w0.start, 'utf8').replace('export HOME', 'export CLAUDE_CODE_NO_FLICKER=0 HOME'), { mode: 0o755 });
+    const w = Object.create(w0, { start: { value: start } });
+    for (const name of ['lead', 'agent']) {
+      await w.rpc('daemon.destroySession', { id: 'pane' }).catch(() => null); await sleep(500); for (const f of fs.readdirSync(w.proj)) fs.rmSync(path.join(w.proj, f), { force: true });
+      const { v, pid } = await begin(w, name); const s = sizes(pid);
+      const c = await until('card with Allow', async () => { const x = await w.card(); return x?.choices ? x : null; }, name === 'lead' ? 20_000 : 12_000).catch(() => null);
+      say('mainbuffer', name, 'buffer', v.history().type, 'Allow', !!c, 'card', !!(await w.card()), 'sizes', s.seen.map((x) => x.size), 'log', [...new Set(w.log().match(/screen shape outcome=\S+/g) ?? [])]);
+      if (c) { const r = await allow(w, c); await until('ran', () => fs.existsSync(path.join(w.proj, 'made-a')), 10_000).catch(() => null); say('mainbuffer', name, 'allowed', r.status, 'ran', fs.existsSync(path.join(w.proj, 'made-a')), 'sizes', s.seen.map((x) => x.size)); await until('dialog b', () => v.grid().some((r) => /b step 99/.test(r)), 10_000).catch(() => null); await sleep(1500); }
+      // What a look would do there: the same two sizes, by hand.
+      const before = v.history(); await w.rpc('daemon.resizeSession', { id: 'pane', cols: COLS, rows: 1000 }); await sleep(400); await w.rpc('daemon.resizeSession', { id: 'pane', cols: COLS, rows: ROWS }); await sleep(1500);
+      const after = v.history(); const times = (h) => h.lines.split('\n').filter((l) => l.includes('history line 119')).length; const steps = (h) => h.lines.split('\n').filter((l) => /step 99/.test(l)).length;
+      say('mainbuffer', name, 'by hand: lines of history', before.normal, after.normal, 'history line 119', times(before), times(after), 'step 99', steps(before), steps(after), 'dialog', v.grid().some((r) => /esc to cancel/i.test(r))); s.stop();
+    }
+  },
+  /** The request waits behind a typed message, and the editor is opened for that message (Ctrl+G). */
+  ctrlgasked: async (w) => {
+    const text = path.join(w.home, 'dialog.txt'); const ed = ['vim', 'vi'].find((x) => { try { execFileSync('/bin/sh', ['-c', `command -v ${x}`]); return true; } catch { return false; } });
+    const node = path.join(w.home, 'show.cjs'); const heard = path.join(w.home, 'heard');
+    const show = (body) => fs.writeFileSync(node, `const fs=require('fs');process.stdin.setRawMode?.(true);process.stdin.resume();process.stdin.on('data',d=>{if(String(d).includes('Q')){process.stdout.write('\\x1b[?1049l');process.exit()}});process.stdout.write('\\x1b[?1049h\\x1b[2J\\x1b[H'+${body}.split('\\n').join('\\r\\n'));process.stdout.on('resize',()=>fs.appendFileSync('${heard}',process.stdout.rows+'\\n'));setInterval(()=>{},1000);`);
+    { const { v } = await begin(w, 'agent'); await sleep(1000); fs.writeFileSync(text, v.grid().join('\n')); }
+    for (const mode of [...(ed ? [ed] : []), 'an editor with the message', 'an editor that shows the very dialog']) {
+      if (mode !== ed) show(mode.endsWith('dialog') ? `fs.readFileSync('${text}','utf8')` : `fs.readFileSync(process.argv[2],'utf8')`);
+      fs.writeFileSync(path.join(w.home, 'editor.sh'), mode === ed ? `#!/bin/sh\nexec ${ed} "$@"\n` : `#!/bin/sh\nexec '${process.execPath}' '${node}' "$@"\n`, { mode: 0o755 });
+      await w.rpc('daemon.destroySession', { id: 'pane' }).catch(() => null); await sleep(500); for (const f of fs.readdirSync(w.proj)) fs.rmSync(path.join(w.proj, f), { force: true }); fs.writeFileSync(heard, '');
+      const { v, pid } = await begin(w, 'late', 'exec ', false); await sleep(1500); const s = sizes(pid); v.s.write('some words');
+      await until('the request behind the message', () => v.grid().some((r) => /Send or clear your message/i.test(r)), 40_000); await sleep(1500);
+      const c0 = await w.card(); const n0 = s.seen.length; const key = v.grid().join('\n');
+      v.s.write('\x07'); await sleep(15_000); const c = await w.card();
+      say('ctrlgasked', mode, 'before: card', !!c0, 'Allow', !!c0?.choices, 'opened', v.grid().join('\n') !== key, 'screen', v.grid().filter((r) => r.trim()).slice(0, 2), 'with it open: card', !!c, 'Allow', !!c?.choices, 'sizes before', s.seen.slice(0, n0).map((x) => x.size), 'since', s.seen.slice(n0).map((x) => x.size), 'the editor heard', fs.readFileSync(heard, 'utf8').split('\n').filter(Boolean));
+      v.s.write(mode === ed ? '\x1b:q!\r' : 'Q'); await sleep(1500); s.stop();
     }
   },
   /** An editor in the pane beside, and one opened over Claude's dialog while the request is pending. */

@@ -42,7 +42,7 @@ jobs:
             W="$PWD"; cd "$RUNNER_TEMP/cc"; rm -rf package ./*.tgz
             npm pack --silent --ignore-scripts --cache "$RUNNER_TEMP/cc/cache" "@anthropic-ai/claude-code-darwin-arm64@$v" > /dev/null; tar xzf ./*.tgz; chmod +x package/claude; cd "$W"
             echo "REAL version $v on $(sw_vers -productVersion)"
-            node scripts/scratch/real-look.mjs --claude "$RUNNER_TEMP/cc/package/claude" --repo "$W" --out "$OUT" || echo "REAL failed"
+            node scripts/scratch/real-look.mjs --claude "$RUNNER_TEMP/cc/package/claude" --repo "$W" --out "$OUT" --only mainbuffer,ctrlgasked,agent,lead,move || echo "REAL failed"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
