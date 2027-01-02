@@ -116,6 +116,8 @@ describe('one file', () => {
     const c = card('a', 1, { body: 'all quiet', routineRun: { routineId: 'r1', wakeId: 'w', title: 'Morning report' } });
     const ref = { kind: 'report' as const, workspaceId: 'ws', cardId: 'a' };
     expect(readBotFile(ref, { ...none, card: () => c })).toMatchObject({ ok: true, text: 'a\n\nall quiet', file: { name: 'Morning report', mediaType: 'text/markdown' } });
+    // A link to a message opens in the chat alone: a file has its label.
+    expect(readBotFile(ref, { ...none, card: () => ({ ...c, body: 'as said on [2 Dec](wmux:message/c-1)' }) })).toMatchObject({ text: 'a\n\nas said on 2 Dec' });
     expect(readBotFile(ref, { ...none, card: () => ({ ...c, title: 'Hi', body: '## Hi\n\nall quiet' }) })).toMatchObject({ ok: true, text: '## Hi\n\nall quiet' });
     expect(readBotFile(ref, { ...none, card: () => ({ ...c, body: undefined, title: 'All fine' }) })).toMatchObject({ ok: true, text: 'All fine' });
     expect(readBotFile(ref, { ...none, card: () => ({ ...c, routineRun: undefined }) })).toMatchObject({ ok: false });

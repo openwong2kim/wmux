@@ -20,6 +20,7 @@ import type { BrowserWindow, OpenDialogOptions, SaveDialogOptions } from 'electr
 import { isMainWindowSender } from '../mainWindowSender';
 import { dialog, ipcMain } from 'electron';
 import { IPC } from '../../../shared/constants';
+import { linkedCardId, messageLink } from '../../../shared/messageLink';
 import type { BotProfile, BotRole, RemovedBot } from '../../../shared/bot';
 import { getBotStore } from '../../factory/botStore';
 import type { RoomCard } from '../../../shared/room';
@@ -149,7 +150,7 @@ export function registerRoomIpcHandlers(getWindow: () => BrowserWindow | null, p
   };
   const bots = ports.bots ?? (() => getBotStore()?.list() ?? []);
   const removedBots = ports.removedBots ?? (() => getBotStore()?.listRemoved() ?? []);
-  const channels = [IPC.ROOM_STATUS, IPC.ROOM_READ, IPC.ROOM_THREADS, IPC.ROOM_SEARCH_CONVERSATIONS, IPC.ROOM_POST, IPC.ROOM_RESOLVE, IPC.ROOM_DECISION, IPC.ROOM_ACTORS, IPC.ROOM_ATTACHMENT, IPC.ROOM_PICK_ATTACHMENTS, IPC.ROOM_FILE_READ, IPC.ROOM_FILE_SAVE];
+  const channels = [IPC.ROOM_STATUS, IPC.ROOM_READ, IPC.ROOM_THREADS, IPC.ROOM_SEARCH_CONVERSATIONS, IPC.ROOM_MESSAGE, IPC.ROOM_POST, IPC.ROOM_RESOLVE, IPC.ROOM_DECISION, IPC.ROOM_ACTORS, IPC.ROOM_ATTACHMENT, IPC.ROOM_PICK_ATTACHMENTS, IPC.ROOM_FILE_READ, IPC.ROOM_FILE_SAVE];
   for (const c of channels) ipcMain.removeHandler(c);
 
   // Every channel acts with the operator's authority, so every one checks
@@ -166,6 +167,8 @@ export function registerRoomIpcHandlers(getWindow: () => BrowserWindow | null, p
   ipcMain.handle(IPC.ROOM_THREADS, wrapHandler(IPC.ROOM_THREADS, operatorOnly((raw) => call(ROOM_RPC.threads, raw))));
   const searchScope = ports.searchScope ?? storeSearchScope;
   ipcMain.handle(IPC.ROOM_SEARCH_CONVERSATIONS, wrapHandler(IPC.ROOM_SEARCH_CONVERSATIONS, operatorOnly((raw) => searchConversations(raw, writer(), searchScope()))));
+  // By IPC alone: no pipe method, so no bot, guest or phone reaches it.
+  ipcMain.handle(IPC.ROOM_MESSAGE, wrapHandler(IPC.ROOM_MESSAGE, operatorOnly((raw) => linkedMessage(raw, writer(), searchScope()))));
   // The owner posts human cards only; the kind is fixed here.
   // Photos: the paths the owner picked are copied into the room's store
   // here, and only the stored records go on to room.post (postWithPhotos).
@@ -253,6 +256,29 @@ function storeSearchScope(): ConversationSearchScope {
   };
 }
 
+type ConversationRef = Pick<ConversationMatch, 'kind' | 'id'>;
+
+/** Which conversation a thread of a room belongs to; null: none. Each thread is
+ *  looked up once. */
+function chatsOf(ws: string, writer: RoomWriter, scope: ConversationSearchScope): (threadId: ThreadId) => ConversationRef | null {
+  const owners = new Map<ThreadId, ConversationRef | null>();
+  const ownerOf = (threadId: ThreadId) => {
+    if (owners.has(threadId)) return owners.get(threadId) ?? null;
+    const s = writer.summary(ws, threadId);
+    let owner: ConversationRef | null = null;
+    if (s.dmBotId) owner = { kind: 'bot', id: s.dmBotId };
+    else if (s.groupId) owner = { kind: 'group', id: s.groupId };
+    else {
+      const group = scope.generalGroup(ws);
+      const bot = group ? null : scope.soleBot(ws);
+      owner = group ? { kind: 'group', id: group } : bot ? { kind: 'bot', id: bot } : null;
+    }
+    owners.set(threadId, owner);
+    return owner;
+  };
+  return ownerOf;
+}
+
 /** ROOM_SEARCH_CONVERSATIONS: the conversations whose messages hold every
  *  word of `query`, newest match first, one per conversation. Owner's view
  *  (guests and owner-only cards included); an empty query matches nothing. */
@@ -270,21 +296,7 @@ export function searchConversations(raw: unknown, writer: RoomWriter | null, sco
   const found = new Map<string, ConversationMatch & { at: number }>();
   for (const ws of scope.workspaceIds) {
     if (!isRoomWorkspaceId(ws)) continue;
-    const owners = new Map<ThreadId, Pick<ConversationMatch, 'kind' | 'id'> | null>();
-    const ownerOf = (threadId: ThreadId) => {
-      if (owners.has(threadId)) return owners.get(threadId) ?? null;
-      const s = writer.summary(ws, threadId);
-      let owner: Pick<ConversationMatch, 'kind' | 'id'> | null = null;
-      if (s.dmBotId) owner = { kind: 'bot', id: s.dmBotId };
-      else if (s.groupId) owner = { kind: 'group', id: s.groupId };
-      else {
-        const group = scope.generalGroup(ws);
-        const bot = group ? null : scope.soleBot(ws);
-        owner = group ? { kind: 'group', id: group } : bot ? { kind: 'bot', id: bot } : null;
-      }
-      owners.set(threadId, owner);
-      return owner;
-    };
+    const ownerOf = chatsOf(ws, writer, scope);
     let before: number | undefined;
     for (let page = 0; page < SEARCH_PAGES; page += 1) {
       const r = writer.search(ws, terms, { limit: ROOM_LIMITS.SEARCH_MAX, guests: true, owner: true, ...(before !== undefined ? { before } : {}) });
@@ -302,6 +314,33 @@ export function searchConversations(raw: unknown, writer: RoomWriter | null, sco
   }
   const matches = [...found.values()].sort((a, b) => b.at - a.at).map(({ kind, id, snippet }) => ({ kind, id, snippet }));
   return { ok: true, matches };
+}
+
+// ── One message ─────────────────────────────────────────────────────────────
+
+/** Messages shown before and after the one a link leads to. */
+const LINKED_MESSAGE_AROUND = 5;
+
+/** ROOM_MESSAGE answer: the message a link names (shared/messageLink.ts) among
+ *  those around it in its thread, and the conversation it belongs to (null:
+ *  none). `gone`: no longer kept. */
+export type LinkedMessageResult =
+  | { ok: true; conversation: ConversationRef | null; threadId: ThreadId; cardId: string; cards: RoomCard[]; earlier: boolean; later: boolean }
+  | RoomRefusal;
+
+export function linkedMessage(raw: unknown, writer: RoomWriter | null, scope: ConversationSearchScope): LinkedMessageResult {
+  const { workspaceId, cardId } = obj(raw);
+  if (!isRoomWorkspaceId(workspaceId) || typeof cardId !== 'string' || linkedCardId(messageLink(cardId)) === null) return { ok: false, code: 'invalid', message: 'a message is named by its workspace and its id' };
+  if (!writer) return { ok: false, code: 'not_started', message: 'the rooms have not started yet' };
+  const found = writer.around(workspaceId, cardId, LINKED_MESSAGE_AROUND);
+  if (found === 'unreadable') return { ok: false, code: 'unreadable', message: 'the saved chat could not be read' };
+  const card = found?.cards.find((c) => c.id === cardId);
+  if (!found || !card) return { ok: false, code: 'gone', message: 'this message is no longer kept' };
+  // With several bots and no group chat in the room, what was said in it stands
+  // in the 1:1 of the bot that said it, or that it was for (botsModel.ts).
+  const botId = scope.generalGroup(workspaceId) ? undefined : card.actor.kind === 'bot' ? card.actor.botId : card.refs?.botId;
+  const conversation = chatsOf(workspaceId, writer, scope)(card.threadId) ?? (botId ? { kind: 'bot' as const, id: botId } : null);
+  return { ok: true, conversation, threadId: card.threadId, cardId, ...found };
 }
 
 // ── Photos ─────────────────────────────────────────────────────────────────
