@@ -400,7 +400,7 @@ describe('a routine that a changed page starts', () => {
 
   it('a Coordinator is told of no other bot in such a run, and for a word it is not offered to say nothing', async () => {
     const site: Site = { text: 'A\nB' };
-    const r = await boot(path.join(dir, 'home'), site);
+    const r = await boot(path.join(dir, 'home'), site, { during: (o) => o.say('It is sold out') });
     const other = r.bots.create({ workspaceId: 'ws-1', template: 'developer', name: 'Zelda' });
     if (!other.ok) throw new Error(other.message);
     r.bots.update(other.bot.id, { job: 'Keeps the takeover plans.' });
@@ -473,7 +473,7 @@ describe('a routine that a changed page starts', () => {
     site.text = 'A\nB\nNews';
     await r.live(2 * HOUR, 30 * MIN);
     expect(r.prompts[0]).not.toContain('4711');
-    expect(r.prompts[0]).toContain('once you have read a chat, web_read opens only');
+    expect(r.prompts[0]).toContain('once you have read one of these three, web_read opens only');
   });
 
   it('set in a group chat its bot is taken out of between the change and the turn: told in the 1:1 as always, and nothing of a move', async () => {
