@@ -164,5 +164,27 @@ describe('time', () => {
     for (let i = 0; i < 400; i += 1) say(`서버는 ${i}`);
     const page = run('서버에', { clock: clock(3), limit: 2 });
     expect([page.hits.length, page.hasMore, 'reached' in page, page.nextBefore]).toEqual([2, true, false, page.hits[1].seq]);
+    // Also where it had found no other yet.
+    for (let i = 0; i < 300; i += 1) say(`message ${i}`);
+    for (let i = 0; i < 2; i += 1) say(`가마는 ${i}`);
+    const last = run('가마에', { clock: clock(3), limit: 2 });
+    expect([last.hits.length, last.hasMore, last.nextBefore]).toEqual([2, true, last.hits[1].seq]);
+  });
+
+  it('finds a card wherever the time runs out', () => {
+    for (let hidden = 0; hidden < 16; hidden += 1) {
+      const query = `plum${hidden}x`;
+      const card = say(query);
+      for (let i = 0; i < hidden; i += 1) writer.append({ workspaceId: WS, threadId: 'dm:bot-0000000b', kind: 'human', actor: { kind: 'human' }, title: 'of another' });
+      let before: number | undefined;
+      const seen: number[] = [];
+      for (let n = 0; n < 60; n += 1) {
+        const page = run(query, { clock: clock(50), ...(before === undefined ? {} : { before }) });
+        seen.push(...page.hits.map((h) => h.seq));
+        if (!page.hasMore) break;
+        before = page.nextBefore;
+      }
+      expect(seen, String(hidden)).toEqual([card.seq]);
+    }
   });
 });

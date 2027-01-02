@@ -2186,9 +2186,11 @@ describe('room.search', () => {
       startConversation(a.id, clean, { fresh: true });
       expect(await old).toMatchObject({ ok: false, code: 'not_now', message: expect.stringContaining('has ended') });
       // The second waits for the first.
-      const order: number[] = [];
-      await Promise.all([find().then(() => order.push(1)), Promise.resolve(find({ query: 'early', limit: 1 })).then(() => order.push(2))]);
-      expect(order).toEqual([1, 2]);
+      const scans = vi.spyOn(s.writer, 'searchFor');
+      const both = [find(), find({ query: 'early' })];
+      expect(scans).toHaveBeenCalledTimes(1);
+      expect((await Promise.all(both)).map(names)).toEqual([['plum early'], ['plum early']]);
+      expect(scans).toHaveBeenCalledTimes(2);
       // Out of time: how far it got, and how to go on.
       now.mockImplementation(() => (t += 30));
       const short = await find();
