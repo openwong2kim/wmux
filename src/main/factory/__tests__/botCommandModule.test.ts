@@ -381,6 +381,24 @@ describe('the Commands IPC', () => {
     expect(rules.rulesFor(BOT)).toEqual([{ argv: ['make'] }]);
   });
 
+  it('a rule taken away is told as gone when its save fails, also with another one taken away meanwhile or one added with it', async () => {
+    const [make, deploy, lint] = [{ argv: ['make'] }, { argv: ['deploy'] }, { argv: ['lint'] }];
+    const saved = () => new BotCommandRulesStore(botCommandRulesPath(dir)).rulesFor(BOT);
+    const h = handlers();
+    await rules.setRules(BOT, [make, deploy, lint]);
+    let second: Promise<unknown> = Promise.resolve();
+    fullAfter(() => { second = h.removeRule(OWNER, { botId: BOT, index: 1, text: 'lint' }); });
+    expect(await h.removeRule(OWNER, { botId: BOT, index: 1, text: 'deploy' })).toMatchObject({ ok: false, error: expect.stringContaining('The rule no longer holds') });
+    expect(await second).toEqual({ ok: true });
+    expect([rules.rulesFor(BOT), saved()]).toEqual([[make], [make]]);
+    // One list that takes one away and adds another: neither holds, and that is saved again.
+    const quick = new BotCommandRulesStore(botCommandRulesPath(dir), 5);
+    full();
+    await expect(quick.setRules(BOT, [deploy])).rejects.toThrow('What was taken away no longer holds, and what was added does not hold');
+    expect([quick.rulesFor(BOT), saved()]).toEqual([[], [make]]);
+    await vi.waitFor(() => expect(saved()).toEqual([]), { timeout: 5_000 });
+  });
+
   it('a change made while an earlier save fails is kept', async () => {
     let later: Promise<void> | null = null;
     vi.mocked(atomicWriteJSON).mockImplementationOnce(async () => {
