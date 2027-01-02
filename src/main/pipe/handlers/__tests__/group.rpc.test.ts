@@ -290,6 +290,17 @@ describe('repair of a damaged list', () => {
     expect(shown(store)).toEqual([['talked', 'own', 'Ship now', 0], ['talked', 'own', 'New', 0], ['talked', 'general', '', 0]]);
   });
 
+  it('changes nothing when the backup the list was read from cannot be copied aside', async () => {
+    const bak = `${groupsFilePath(dir)}.bak`;
+    const text = JSON.stringify({ version: 1, migrated: true, groups: [{ ...SHIP, name: 7 }] });
+    broken('', text);
+    fs.rmSync(groupsFilePath(dir));
+    const store = rig().store;
+    fs.writeFileSync(path.join(dir, 'factory', 'corrupted'), '');
+    expect(await repair(store)).toMatchObject({ ok: false, code: 'error', message: expect.stringMatching(/groups\.json\.bak could not be copied aside, so nothing was changed/) });
+    expect([store.damaged(), store.list(), fs.readFileSync(bak, 'utf8')]).toEqual([true, [], text]);
+  });
+
   it('a change that could not be saved is not dropped by reading the file again', async () => {
     const store = broken({ version: 1, migrated: true, groups: [{ ...SHIP, name: 7 }] });
     const write = vi.spyOn(fs.promises, 'rename').mockRejectedValue(Object.assign(new Error('the disk is full'), { code: 'ENOSPC' }));
