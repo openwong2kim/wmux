@@ -1414,17 +1414,25 @@ function BotsThreadPanel({ conversation, cards, workspaceId, threadId, at, ctx: 
   const wanted = useRef(at ?? null);
   const isRead = useStore((s) => { const tl = s.roomTimelines[timelineKey(workspaceId, threadId)]; return !!tl && isTimelineLoaded(tl) && !tl.hasMore; });
   const wasRead = useRef(false);
+  const newest = useRef(0);
   useEffect(() => {
-    const el = wanted.current ? cardIn(scrollRef.current, wanted.current) : null;
-    if (!el) return;
-    wanted.current = null;
-    showLinked(el);
+    if (!at) return;
+    const el = cardIn(scrollRef.current, at);
+    // Read again from its first page, it may be gone for a moment.
+    if (!el) wanted.current = at;
+    else if (wanted.current) {
+      wanted.current = null;
+      showLinked(el);
+    }
   }, [cards.length, lastId]);
   useEffect(() => {
     const el = scrollRef.current;
+    const last = cards[cards.length - 1]?.seq ?? 0;
+    const added = wasRead.current && last > newest.current;
+    newest.current = Math.max(newest.current, last);
     // One opened at a card stays there while the rest of it is read; then a new
     // card leads to the end as in any other.
-    if (!el || (at && !wasRead.current)) return;
+    if (!el || (at && !added)) return;
     if (document.visibilityState === 'hidden') missedPin.current = true;
     else el.scrollTop = el.scrollHeight;
   }, [lastId]);
@@ -2870,9 +2878,8 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   /** The chat took `workAsk`: a later mount must not take it again. */
   onWorkAskTaken?: () => void;
   /** A link to a message this chat does not have loaded: opens it where it
-   *  stands, or says why not. null: one was shown here, so an answer still to
-   *  come for an earlier link moves nobody. */
-  onMessage?: (to: { workspaceId: string; cardId: string } | null) => void;
+   *  stands, or says why not. */
+  onMessage?: (to: { workspaceId: string; cardId: string }) => void;
   /** The message such a link led here to; a new nonce shows it again. */
   messageAsk?: { workspaceId: string; found: LinkedMessage; nonce: number };
   /** The chat took `messageAsk`: a later mount must not take it again. */
@@ -3435,6 +3442,9 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
   const showMessage = (cardId: string): boolean => {
     linked.current = cardId;
     const shownHere = showCard(cardId);
+    // Not at its end any more, before the scroll event says so: what is read in
+    // meanwhile would lead back there.
+    if (shownHere && scrollRef.current) atBottom.current = atEnd(scrollRef.current);
     if (!shownHere) linked.current = null;
     // In a narrow window a side panel lies over the chat.
     else if ([...(areaRef.current?.querySelectorAll('.wmux-bots-side, .wmux-bots-worker') ?? [])].some((el) => getComputedStyle(el).position === 'absolute')) {
@@ -3445,7 +3455,7 @@ export function BotsChat({ conversation, roomCards, bots, title, t, onBack, api,
     }
     return shownHere;
   };
-  openMessageRef.current = (workspaceId, cardId) => onMessage?.(showMessage(cardId) ? null : { workspaceId, cardId });
+  openMessageRef.current = (workspaceId, cardId) => { if (!showMessage(cardId)) onMessage?.({ workspaceId, cardId }); };
   const messageNonce = messageAsk?.nonce;
   useEffect(() => {
     if (!messageAsk) return;

@@ -820,14 +820,13 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   // where the message stands, and its chat shows it (BotsChat). An answer that
   // comes after another click, or after the owner went elsewhere, opens nothing.
   const [messageAsk, setMessageAsk] = useState<{ conversationId: string; workspaceId: string; found: LinkedMessage; nonce: number } | null>(null);
+  /** Every click on the page, whatever it was on. */
   const clicks = useRef(0);
   const atNow = useRef({ conversations: model.conversations, place: '' });
   atNow.current = { conversations: model.conversations, place: `${selectedId} ${view} ${settingsBotId}` };
   useEffect(() => () => { clicks.current += 1; }, []);
-  const openMessage = (to: { workspaceId: string; cardId: string } | null) => {
-    const click = ++clicks.current;
-    if (!to) return;
-    const { workspaceId, cardId } = to;
+  const openMessage = ({ workspaceId, cardId }: { workspaceId: string; cardId: string }) => {
+    const click = clicks.current;
     const { place } = atNow.current;
     const gone = () => click !== clicks.current || place !== atNow.current.place;
     const say = (key: string) => useStore.getState().pushToast({ message: t(key), level: 'info' });
@@ -1475,7 +1474,7 @@ export default function BotsPage({ onAddBot, port, api, now, settings, stop, eng
   }
 
   return (
-    <div className="wmux-bots" data-bots-page data-view={view}>
+    <div className="wmux-bots" data-bots-page data-view={view} onClickCapture={() => { clicks.current += 1; }}>
       {body}
       {adding && (
         <Dialog onClose={() => setAdding(false)} width={520} data-testid="bots-add-bot">
