@@ -388,7 +388,7 @@ function inDate(base: PageBase, at: number): PageBase {
 /** A change on its way to the bot. `dueAt` is its wake's (0: none yet, and what
  *  is new meanwhile is added to it); `handed`: that of each wake it was handed
  *  to, which stands on what their turns post; `given`: its turn has the words. */
-export interface PageChange { dueAt: number; handed?: number[]; fresh: string[]; more?: number; before?: string[]; now?: string[]; given?: true; tries?: number; /** The owner stopped its turn. */ stopped?: true; /** A turn had it and told nothing. */ silent?: true }
+export interface PageChange { dueAt: number; handed?: number[]; fresh: string[]; more?: number; /** Of a part, whole: as it was before, and is now. */ before?: string[]; now?: string[]; given?: true; tries?: number; /** The owner stopped its turn. */ stopped?: true; /** A turn had it and told nothing. */ silent?: true }
 
 /** One change for both: each line once, the first ones when not all fit, as
  *  the later ones are still on the page. */
@@ -400,12 +400,23 @@ function together(had: PageChange | undefined, next: PageChange): PageChange {
   return { dueAt: 0, fresh, ...(more > 0 ? { more } : {}), ...(next.now ? { before: had.before ?? next.before, now: next.now } : {}), ...(had.tries ? { tries: had.tries } : {}), ...(had.silent ? { silent: true as const } : {}) };
 }
 
+/** What went from a part and what came to it. A part is watched up to so many
+ *  lines: what a new line pushed past its end has not gone, and what came up into
+ *  it when one went is not new. */
+function partDiffers(before: readonly string[], now: readonly string[]): string[] {
+  const full = (lines: readonly string[]): boolean => lines.length >= PAGE_WATCH.PART_LINES || lines.reduce((n, l) => n + l.length + 1, 0) > PAGE_WATCH.PART_CHARS - 2_001;
+  const [i, j] = common(before, now).pop() ?? [-1, -1];
+  const went = full(now) && j === now.length - 1 ? before.slice(0, i + 1) : before;
+  const came = full(before) && i === before.length - 1 ? now.slice(0, j + 1) : now;
+  const [had, has] = [new Set(before), new Set(now)];
+  return [...went.filter((l) => !has.has(l)).map((l) => `\u2212 ${l}`), ...came.filter((l) => !had.has(l)).map((l) => `+ ${l}`)];
+}
+
 /** A change as lines for the owner: what is new, of a part what differs, or the
  *  word that came or went. */
 function changed(c: PageChange, rule: PageRule): string[] {
   if (c.now) {
-    const [had, has] = [new Set(c.before), new Set(c.now)];
-    const differs = [...(c.before ?? []).filter((l) => !has.has(l)).map((l) => `\u2212 ${l}`), ...c.now.filter((l) => !had.has(l)).map((l) => `+ ${l}`)];
+    const differs = partDiffers(c.before ?? [], c.now);
     // The same lines in another order.
     return differs.length > 0 ? differs : c.now;
   }
@@ -491,7 +502,7 @@ export interface WatchedPage { id: string; botId: string; rule: PageRule; quietH
 
 /** What a wake of such a routine tells the bot. Not ok: no turn. `back`: the
  *  word is as before again by now. */
-export type PageForWake = { ok: true; url: string; word?: string; gone?: true; back?: true } & Pick<PageChange, 'fresh' | 'more' | 'before' | 'now'> | { ok: false };
+export type PageForWake = { ok: true; url: string; word?: string; gone?: true; back?: true } & Pick<PageChange, 'fresh' | 'more' | 'now'> & { /** Of a part: what went and came; how many lines of it, and of `now`, are not in it. */ differs?: string[]; differsMore?: number; nowMore?: number } | { ok: false };
 
 /** What the owner is told. `at`: the same when it is told again after a quit.
  *  `untold`: a change the bot did not tell, with its lines.
@@ -694,7 +705,9 @@ export class PageWatch {
       this.changed();
     }
     const { fresh, more, before, now } = s.change;
-    return { ok: true, url: s.rule.url, fresh: [...fresh], ...(more ? { more } : {}), ...(before ? { before: [...before] } : {}), ...(now ? { now: [...now] } : {}), ...(s.rule.word !== undefined ? { word: s.rule.word } : {}), ...(s.rule.gone ? { gone: true as const } : {}), ...(s.rule.word !== undefined && s.base?.word === (s.rule.gone === true) ? { back: true as const } : {}) };
+    const differs = now ? partDiffers(before ?? [], now) : [];
+    const [told, stands] = [fitting(differs), fitting(now ?? [])];
+    return { ok: true, url: s.rule.url, fresh: [...fresh], ...(more ? { more } : {}), ...(now ? { differs: told, ...(differs.length > told.length ? { differsMore: differs.length - told.length } : {}), now: stands, ...(now.length > stands.length ? { nowMore: now.length - stands.length } : {}) } : {}), ...(s.rule.word !== undefined ? { word: s.rule.word } : {}), ...(s.rule.gone ? { gone: true as const } : {}), ...(s.rule.word !== undefined && s.base?.word === (s.rule.gone === true) ? { back: true as const } : {}) };
   }
 
   /** The turn of the wake `dueAt` did not run, whatever an earlier try of it was
@@ -1082,7 +1095,7 @@ export class PageWatch {
     }
     const all = [...sure.fresh.values()].map((f) => f.line);
     const fresh = fitting(all);
-    return { dueAt: 0, fresh, ...(all.length > fresh.length ? { more: all.length - fresh.length } : {}), ...(s.rule.part !== undefined ? { before: fitting(s.base?.part ?? []), now: fitting(lines) } : {}) };
+    return { dueAt: 0, fresh, ...(all.length > fresh.length ? { more: all.length - fresh.length } : {}), ...(s.rule.part !== undefined ? { before: [...(s.base?.part ?? [])], now: [...lines] } : {}) };
   }
 
   private wakeOf(r: WatchedPage, dueAt: number): WakeItem | undefined {
@@ -1107,7 +1120,7 @@ export class PageWatch {
     if (change.stopped || change.silent) {
       const all = changed(change, s.rule);
       const some = fitting(all);
-      const more = (change.more ?? 0) + all.length - some.length;
+      const more = (change.now ? 0 : change.more ?? 0) + all.length - some.length;
       this.toSay(r.id, s, { kind: 'untold', at: change.dueAt, why: change.stopped ? 'stopped' : 'silent', some, ...(more > 0 ? { more } : {}) });
       this.drop(r.id, s);
     } else {

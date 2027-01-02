@@ -30,7 +30,7 @@ export const WEB_ADDRESS_LIMITS = { SEEN: 2_000, OWNER: 200, ROUTINE: 20, CUT: 3
 
 /** `own`: of `urls`, those in the owner's own words. `near`: same-site links on
  *  a page whose path the bot composed. */
-interface Book { hosts: Set<string>; urls: Set<string>; own: Set<string>; seen: Set<string>; near: Set<string>; cut: Set<string> }
+interface Book { hosts: Set<string>; urls: Set<string>; own: Set<string>; seen: Set<string>; near: Set<string>; cut: Set<string>; /** The page a changed page's run is about. */ watched?: string; /** Such a run has read a chat. */ chat?: true }
 const books = new Map<string, Book>();
 
 const bare = (host: string): string => host.replace(/^www\./, '');
@@ -124,12 +124,12 @@ const MAIL = /^\s*(?:from|sent|to|cc|subject|date|\ubcf4\ub0b8 ?\uc0ac\ub78c|\ub
 /** The addresses a message names in the owner's own words: what they quote or
  *  paste may be somebody else's, who wants it opened. Nothing tells a paste for
  *  sure, so only a short message of a few lines counts, with no mail in it, and
- *  of it the first line, or a line that is the address alone. Pure. */
+ *  of it the first line. Pure. */
 export function ownAddresses(text: string): string[] {
   const at = text.split('\n').findIndex((l) => l.trim());
   if (text.length >= OWN_WORDS.CHARS || text.split('\n').filter((l) => l.trim()).length > OWN_WORDS.LINES || /^\s*[>|]/m.test(text) || MAIL.test(text)) return [];
   const lines = text.replace(QUOTED, (quoted) => quoted.replace(/[^\n]/g, ' ')).split('\n');
-  return [...new Set(lines.flatMap((l, i) => (i === at || /^\s*\S+\s*$/.test(l) ? addressesIn(l).map((a) => a.url) : [])))];
+  return [...new Set(addressesIn(lines[at] ?? '').map((a) => a.url))];
 }
 
 /** Who wrote an address in the bot's conversation, `message` being what the turn
@@ -193,6 +193,26 @@ export function noteOwnerCards(botId: string, cards: readonly RoomCard[], wakes:
 export function noteSeenAddresses(botId: string, raw: readonly string[]): void {
   const b = book(botId);
   if (b) add(b.seen, raw.flatMap((r) => webAddress(r) ?? []), WEB_ADDRESS_LIMITS.SEEN);
+}
+
+/** The page that the running turn is about (a changed page started it). */
+export function notePage(botId: string, url: string): void {
+  const b = book(botId);
+  if (!b) return;
+  b.watched = url;
+  add(b.seen, [url], WEB_ADDRESS_LIMITS.SEEN);
+}
+/** Such a turn reads a chat now (PAGE_TURN_TOOLS `chat`). */
+export function noteChatRead(botId: string): void {
+  const b = book(botId);
+  if (b) b.chat = true;
+}
+/** Whether such a turn may open an address it knows. Which of a page's links it
+ *  picks can tell that page what the bot has read: once that is a chat, only
+ *  addresses that no page chose are left. */
+export function pageMayOpen(botId: string, url: string): boolean {
+  const b = book(botId);
+  return !!b && (!b.chat || url === b.watched || b.urls.has(url));
 }
 
 /** A page main fetched for the bot, opened as `how`: its address and links. */

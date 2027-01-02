@@ -13,7 +13,7 @@ import { conversationId, conversationTainted } from './conversationMarks';
 import { registerFactoryRpcModule, type FactoryRouter } from './factoryHost';
 import { isWakeStoppedByOwner } from './factoryStop';
 import { holdsSecret } from './secretRedaction';
-import { mayFollow, mayOpen, noteCutPage, notePageAddresses } from './webAddresses';
+import { mayFollow, mayOpen, noteCutPage, notePageAddresses, pageMayOpen } from './webAddresses';
 import { conversationHoldsBoth, pageTurn } from './wakeTaint';
 import { fetchWebPage, webAddress, type WebLink } from './webPage';
 
@@ -65,6 +65,7 @@ export function registerWebReadRpc(router: Pick<FactoryRouter, 'register'>, deps
     if (!how) return refuse('not_authorized', 'it opens an address a search found, a link on a page you read with it, an address the owner wrote, or a page of a site the owner named alone in a short message (without a query), and this is none of these. Search for it, or ask the owner for the address');
     // What a page asks for could send along what the bot's chats say.
     if (how === 'site' && pageTurn(bot.botId)) return refuse('not_authorized', 'a changed page started this turn, so it opens no address the bot put together itself: only the page it is about, one the owner wrote in full, one a search found, or a link on such a page');
+    if (pageTurn(bot.botId) && !pageMayOpen(bot.botId, url)) return refuse('not_authorized', 'this run has read a chat, and which link it opens next could tell that site what stands there. So it opens only the page it is about and addresses the owner wrote in full. Say what you found; in the next run read pages first and chats last');
     // The bot put a `site` address together itself: with outside text and a
     // connected folder in the conversation, it could carry what the folder held.
     const heldOutside = conversationTainted(bot.botId);

@@ -89,7 +89,7 @@ import { redactStoredSecrets } from './secretRedaction';
 import { noteFilesTurn, ownerRoutineWakeClean, runningWakeAttended, wakeTaintExpected } from './wakeTaint';
 import { ownHermesPrompt, ownHermesWakeRefusal, type OwnHermesRefusalCode } from './myHermesTurn';
 import { endHandsOnLifecycle } from './handGrants';
-import { WEB_ADDRESS_LIMITS, cutPages, noteCutPage, noteOwnerAddresses, noteOwnerCards, noteSeenAddresses } from './webAddresses';
+import { WEB_ADDRESS_LIMITS, cutPages, noteCutPage, noteOwnerAddresses, noteOwnerCards, notePage } from './webAddresses';
 import { clearSources } from './botWeb';
 import { bringsFolders, readNoSearch, noteFoldersShown, saveConversationNotes, savedConversationFolders, answerWithoutQuestion, cardMarkNews, conversationId, conversationMarks, conversationMaybeSignedIn, conversationNoted, conversationNotes, endConversation, heldBack, holdSignedInForWake, inRoutineOwn, markConversation, markConversationSaved, maybeSignedInNoted, maybeSignedInWords, noteConversationSaved, noteMarkRefusal, noteWordsShown, releaseWakeHold, routineWords, setConversationMarkListener, setConversationMarkSaver, startConversation, takeMarkRefusals, type ConversationMarks, type ConversationNote, type HeldBack } from './conversationMarks';
 import type { FilesForWake } from './fileWatch';
@@ -1777,7 +1777,9 @@ export class BotRuntime {
       // A mail or calendar wake is shown none of the 1:1 it lands in: its
       // turn starts from someone else's words. A check-back carries only
       // its numbers and sentence: it posts to the 1:1 but reads none of it.
-      if (item.threadId && !this.googleWake(item) && r.kind !== 'checkback') {
+      // Nor is a changed page's: a run that has read a chat follows no link
+      // (webAddresses.ts pageMayOpen).
+      if (item.threadId && !this.googleWake(item) && r.kind !== 'checkback' && !page) {
         // Only a guest-sourced wake sees guest cards in its thread.
         const tail = ports.readThreadTail?.(item.workspaceId, item.threadId, WAKE_THREAD_TAIL_CARDS, { guests: this.wakeGuest(item) === true, dmReader: profile.id });
         // What this conversation has not taken in stays out of it; the owner's
@@ -2100,7 +2102,7 @@ export class BotRuntime {
         }
         page = got;
         // Whoever wrote it: it is the page the owner has watched.
-        noteSeenAddresses(botId, [got.url]);
+        notePage(botId, got.url);
       }
       // What a signed-in task's worker read reaches this conversation now,
       // a guest's conversation of its own included (a wake of unknown

@@ -479,7 +479,9 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     const newFiles = filesTurn(bot.botId);
     const by = newFiles ? 'new files' : pageTurn(bot.botId) ? 'a changed page' : null;
     // Nor does it put a page's words to the owner as something to approve.
-    if (by === 'a changed page' && p.kind !== 'status' && p.kind !== 'report') return refusal('card_kind', 'in a turn that a changed page started you post status and report cards only; the owner can ask you for more in your chat');
+    // A card before the end would count as the news (pageToldBy).
+    if (by === 'a changed page' && p.kind !== 'report' && p.nothing !== true) return refusal('card_kind', 'in a turn that a changed page started you post one report, at the end, with what changed (or nothing: true when none of it is for the owner); the owner can ask you for more in your chat');
+    if (by === 'a changed page' && Array.isArray(filePaths) && filePaths.length > 0) return refusal('not_now', 'in a turn that a changed page started a card takes no files: say it in the card; the owner can ask you for a file in your chat');
     if (by) {
       if (threadId !== dmThreadId(bot.botId)) return refusal('not_now', `in a turn that ${by} started you post only in your 1:1 with the owner (thread_id "dm:${bot.botId}")`);
       if (mentions?.some((m) => m !== bot.botId)) return refusal('not_now', `in a turn that ${by} started you mention no other bot`);
@@ -619,7 +621,7 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
  *  rest the body, capped as a card's. Call it while the wake still runs. */
 export async function postTurnText(
   profile: Pick<BotProfile, 'id' | 'workspaceId' | 'role'>,
-  item: Pick<WakeItem, 'id'>,
+  item: Pick<WakeItem, 'id'> & Partial<Pick<WakeItem, 'reason'>>,
   text: string,
   since: number,
   deps: RoomHandlerDeps,
@@ -641,10 +643,15 @@ export async function postTurnText(
   // retried room_post returns that card), already answered: nothing more.
   // The instruction said back is no answer.
   const attemptKey = `wake:${item.id}:`;
-  // So did wmux's notice that it found nothing for the owner.
+  // So did wmux's notice that it found nothing for the owner. In the run of a
+  // changed page a card may have come before the news: only one that says these
+  // words answers.
+  const ofPage = item.reason?.kind === 'routine' && item.reason.page === true;
+  const plain = (t: string): string => t.replace(/\s+/g, ' ');
   const own = writer.find(profile.workspaceId, (c) => c.threadId === threadId && ((isNothingNotice(c) && c.routineRun?.wakeId === item.id)
     || (c.actor.kind === 'bot' && c.actor.botId === profile.id
-    && !isReadBack(c) && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true))), { guests: true });
+    && !isReadBack(c) && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true)
+    && (!ofPage || plain(`${c.title}\n${c.body ?? ''}`).includes(plain(trimmed))))), { guests: true });
   if (own) return null;
   const nl = trimmed.indexOf('\n');
   const first = nl < 0 ? trimmed : trimmed.slice(0, nl);
@@ -654,7 +661,7 @@ export async function postTurnText(
   // A first line longer than a title keeps the whole text in the body.
   const body = line.length > title.length ? trimmed : (nl < 0 ? '' : trimmed.slice(nl + 1).trim());
   return handleRoomPost(
-    { kind: 'status', title, ...(body ? { body } : {}), ...(signedIn || addedIn ? { threadId } : {}), clientPostId: `wake:${item.id}:text` },
+    { kind: ofPage ? 'report' : 'status', title, ...(body ? { body } : {}), ...(signedIn || addedIn ? { threadId } : {}), clientPostId: `wake:${item.id}:text` },
     { origin: 'local', bot: { workspaceId: profile.workspaceId, botId: profile.id, role: profile.role } },
     deps,
   );

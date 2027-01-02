@@ -8,7 +8,7 @@
 
 import type { BotRoutine, PAGE_FIRSTS, PAGE_UNTOLD, RoutinePageStuck, RoutinePageTrouble } from '../../shared/botRoutine';
 import { withoutHiddenText } from '../../shared/botTextScan';
-import { PAGE_NOTHING, dmThreadId, type CardRoutineRun, type RoomCard } from '../../shared/room';
+import { PAGE_NOTHING, ROOM_LIMITS, dmThreadId, type CardRoutineRun, type RoomCard } from '../../shared/room';
 import type { PageTold } from './pageWatch';
 import type { RoomWriter } from './roomWriter';
 import { fenceData } from './wakePrompt';
@@ -98,7 +98,7 @@ export function tellOfPage(writer: Pick<RoomWriter, 'post'> | null, r: BotRoutin
       case 'stuck': return { title: `The page is not watched now: ${routine}`, body: PAGE_STUCK_WHY[what.why], notice: { code: 'page.stuck', args: { routine, why: what.why } } };
       case 'untold': return {
         title: `Not told by the bot: ${routine}`,
-        body: `${PAGE_UNTOLD_WHY[what.why]} ${what.more ? PAGE_CHANGED.more.replace('{count}', String(what.more)) : PAGE_CHANGED.all}\n\n${fenceData([...(r.schedule.kind === 'page' ? [r.schedule.url] : []), '', ...what.some].join('\n'), '')}`,
+        body: `${PAGE_UNTOLD_WHY[what.why]} ${what.more ? PAGE_CHANGED.more.replace('{count}', String(what.more)) : PAGE_CHANGED.all}\n\n${fenceData([...(r.schedule.kind === 'page' ? [r.schedule.url] : []), '', ...what.some].join('\n'), '', ROOM_LIMITS.CARD_BODY_MAX)}`,
         notice: { code: 'page.untold', args: { routine, why: what.why, more: what.more ?? 0 } },
       };
       case 'first': {
