@@ -1475,7 +1475,14 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         note.packageCheckPending?.catch(() => undefined),
       ]);
       if (packageCheck) note = { ...note, packageCheck };
-      const binding = this.bindingFor(sessionId, note, read?.parsed ?? null);
+      let binding = this.bindingFor(sessionId, note, read?.parsed ?? null);
+      // A subagent's call is written to its transcript a moment after the hook.
+      const delay = this.deps.promptReadDelay
+        ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); }));
+      for (let attempt = 1; attempt < TERMINAL_PROMPT_CREATE_READS && binding?.agentId && binding.unbindable; attempt++) {
+        await delay(TERMINAL_PROMPT_CREATE_READ_GAP_MS);
+        binding = this.bindingFor(sessionId, note, read?.parsed ?? null);
+      }
       // The question must be proven gone from the screen, not just outlived by
       // a hook: a subagent's permission request can arrive while the lead
       // turn's question is still up.

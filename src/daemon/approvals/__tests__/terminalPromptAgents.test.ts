@@ -198,6 +198,15 @@ describe('a background agent\'s dialog is answered from the phone', () => {
     }
   });
 
+  it('on its first card, though its transcript has the call only a moment after the hook', async () => {
+    const t = make(TALL);
+    const { own } = t.h.transcript!;
+    let looks = 0;
+    Object.defineProperty(t.h.transcript, 'own', { get: () => (++looks < 2 ? [] : own) });
+    await t.hook();
+    expect(t.pending()).toMatchObject({ id: 'req-1', choices: [{ key: '1' }, { key: '2' }] });
+  });
+
   it('by its hook alone when its title is on screen and its transcript is not there', async () => {
     const t = make(run('agent-short-down-44x40'));
     t.h.transcript = null;
