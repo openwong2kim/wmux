@@ -11,6 +11,7 @@
 // botsTimeline.ts, botsWork.ts re-export these) and the phone's Bots list
 // (shared/phoneBots.ts phoneConversationWork) derive it with the same
 // functions, so both read one thread as the same work card.
+import { plainMessageLinks } from './messageLink';
 import { dmThreadBot, groupThreadGroup, groupThreadId, type RoomCard, type ThreadId, type ThreadSummary } from './room';
 import type { BotTaskView } from './botTask';
 
@@ -333,7 +334,7 @@ export function workView(work: WorkThread, opts: {
   const delegateId = workDelegate(work.all, opts.delegatorId);
   return {
     delegateId,
-    title: workTitle(work.all, work.threadId, opts.requestTitle),
+    title: plainMessageLinks(workTitle(work.all, work.threadId, opts.requestTitle)),
     latest: workLatest(work.all, delegateId, opts.delegatorId),
     state: workState(work.all, opts.waits, opts.tasks),
     lastAt: work.all.reduce((m, c) => Math.max(m, c.at), 0),

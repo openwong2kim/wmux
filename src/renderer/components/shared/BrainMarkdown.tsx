@@ -6,6 +6,7 @@ import { toPlatformClipboardText } from '../../../shared/clipboardText';
 import SandboxedHtmlFrame, { sandboxedHtmlDocument } from './SandboxedHtml';
 import SegmentedControl from '../ui/SegmentedControl';
 import { CHAT_URL } from '../../../shared/chatLinks';
+import { linkedCardId } from '../../../shared/messageLink';
 
 // ─── Command Deck — orchestrator prose markdown (dep-free subset) ────────────
 //
@@ -49,6 +50,9 @@ export interface MarkdownOptions {
   /** Draw a link as something else (the Bots chat's PR and issue chips);
    *  null keeps the plain link. Only with `links`. */
   linkChip?: (url: string, label: string | null) => React.ReactNode | null;
+  /** Draw a link to a message of the rooms (shared/messageLink.ts), in its
+   *  exact form, as something that opens it. Absent: it stays inert. */
+  messageLink?: (cardId: string, label: string) => React.ReactNode;
   /** Draw `@Name` mentions in plain text as something else (the Bots chat's
    *  bot marks). `pattern` matches the whole mention, group 1 the name. */
   mention?: { pattern: RegExp; render: (name: string, key: string) => React.ReactNode };
@@ -415,6 +419,8 @@ function renderInline(raw: string, keyPrefix: string, opts: MarkdownOptions = {}
       if (link && opts.links && HTTP_URL.test(link[2].trim())) {
         const chip = opts.linkChip?.(link[2].trim(), link[1]);
         parts.push(chip ? <Fragment key={`${keyPrefix}l${match.index}`}>{chip}</Fragment> : <ExternalLink key={`${keyPrefix}l${match.index}`} url={link[2].trim()}>{link[1]}</ExternalLink>);
+      } else if (link && opts.messageLink && linkedCardId(link[2])) {
+        parts.push(<Fragment key={`${keyPrefix}l${match.index}`}>{opts.messageLink(linkedCardId(link[2])!, link[1])}</Fragment>);
       } else if (link) {
         // Inert by convention (FileTreePanel does the same): the URL shows on
         // hover, and the deck never navigates on click.
