@@ -71,6 +71,7 @@ import {
   parsePlanPrompt,
   parseTerminalPrompt,
   terminalPromptAnswerability,
+  hasKnownDialog,
   titleFromSubagent,
   titleSaysUnsandboxed,
   toolOfDialog,
@@ -2046,7 +2047,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const { parsed, mark } = read;
     const asked = this.askedNow(sessionId);
     if (!this.deps.readTallPrompt || parsed.plan || parsed.topRuleFound
-      || !(this.permissionEvidence.get(sessionId) ?? []).some((e) => dialogCallOf(e.name, e.input))) return read;
+      || !(this.permissionEvidence.get(sessionId) ?? []).some((e) => hasKnownDialog(e.name))) return read;
     const of = [parsed.fingerprint, mark.incarnation, read.cols, read.height, asked].join('|');
     let known = this.tallReads.get(sessionId);
     if (known?.of !== of) {
