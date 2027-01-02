@@ -65,7 +65,8 @@ describe('the key hint while a background agent runs', () => {
     for (const part of ['amend · ctrl+x ctrl+k twice to sto', 'amend · ctrl+x ctrl+k to delete', 'amend · enter to select', 'amend · shift+tab…', 'amen', 'switch…', 'amend · ctrl+x ctrl+k twice to stop background agents now']) {
       expect(active(`tab to ${part} · esc to cancel`), part).toBe(false);
     }
-    for (const hint of ['tab to amend · ctrl+x ctr…', 'tab to amend · ctrl+x ctr… · esc to cancel · more', '… · esc to cancel']) expect(active(hint), hint).toBe(false);
+    for (const hint of ['ctrl+x ctrl+k twice to stop background agents · esc to cancel', 'ctrl+x ctrl+k twice to stop background ag… · esc to cancel']) expect(active(hint), hint).toBe(true);
+    for (const hint of ['ctrl+x ctrl+e to edit · esc to cancel', 'ctrl+x to edit… · esc to cancel', 'ctrl+k… · esc to cancel', 'tab to amend · ctrl+x ctr…', 'tab to amend · ctrl+x ctr… · esc to cancel · more', '… · esc to cancel']) expect(active(hint), hint).toBe(false);
   });
 
   // Measured: the hint of a question and of a plan stays what it is, as the
@@ -105,7 +106,7 @@ describe('a title in two columns', () => {
     for (const title of [[' Edit       · from the general-purpose', ' file       agent'], [' Bash       · from the general-purpose', ' command on build-box agent']]) {
       const parsed = titled(...title);
       expect(toolOfDialog(parsed), title[0]).toBeUndefined();
-      expect(parsed.title).not.toMatch(/agent$/);
+      expect(parsed.title ?? '').not.toMatch(/agent$/);
     }
   });
 });

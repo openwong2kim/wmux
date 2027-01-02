@@ -205,15 +205,16 @@ const FOOTER_ROW = /^(?:tab to amend · )?Esc to (?:cancel|exit|close|go back|di
  * a part in its middle (2.1.358; 2.1.339 with capitals): `tab to amend · ctrl+x
  * ctrl+k twice to stop background agents · esc to cancel`. A narrow pane cuts
  * what is before its last part: `tab to amend · ctrl+x ctr… · esc to cancel` at
- * 44 columns, `tab to amen… · esc to cancel` at 30.
+ * 44 columns, `tab to amen… · esc to cancel` at 30. Its first part is not drawn
+ * while the cursor is on a Yes that does more.
  */
-const AGENTS_FOOTER_ROW = /^(tab to .*) · esc to cancel$/;
-const AGENTS_FOOTER_FRONT = 'tab to amend · ctrl+x ctrl+k twice to stop background agents';
+const AGENTS_FOOTER_ROW = /^((?:tab to |ctrl\+x ).*) · esc to cancel$/;
+const AGENTS_FOOTER_FRONTS = ['tab to amend · ctrl+x ctrl+k twice to stop background agents', 'ctrl+x ctrl+k twice to stop background agents'];
 
 function isFooterRow(row: string): boolean {
   if (FOOTER_ROW.test(row)) return true;
   const front = AGENTS_FOOTER_ROW.exec(row.toLowerCase())?.[1];
-  return front === AGENTS_FOOTER_FRONT || (!!front?.endsWith('…') && AGENTS_FOOTER_FRONT.startsWith(front.slice(0, -1)));
+  return front !== undefined && AGENTS_FOOTER_FRONTS.some((whole) => front === whole || (front.endsWith('…') && whole.startsWith(front.slice(0, -1))));
 }
 /** The Fetch dialog's footer from 2.1.339. Other menus draw the same row, so it counts there only (isActive). */
 const CONFIRM_FOOTER_ROW = /^enter to confirm · esc to cancel$/i;
@@ -562,7 +563,7 @@ function boxedCommand(
     if (!isTopRule(line)) continue;
     if (DASHED_RULE.test(line.trim())) return null;
     if (allGutter) return { top: i, upper, lower };
-    const title = lines.slice(i + 1, upper).find((l) => l.trim().length > 0);
+    const title = withTitleInOneRow(lines.slice(i + 1, upper).filter((l) => l.trim().length > 0))[0];
     return gutter === 0 && title !== undefined && titleBoxesCommand(normalizePromptText(title))
       ? { top: i, upper, lower }
       : null;
@@ -572,7 +573,7 @@ function boxedCommand(
   // paragraph under the box makes the dialog taller): a "<Tool> command"
   // title still on screen above the box says it holds a command.
   // The dialog then starts at the screen's top, so that title is its first row.
-  const first = lines.slice(0, upper).find((l) => l.trim().length > 0);
+  const first = withTitleInOneRow(lines.slice(0, upper).filter((l) => l.trim().length > 0))[0];
   // In a `scrolled` dialog the title is off too: the box then has to hold the
   // call's whole command (dialogMatchesToolCall), which an Edit's diff never is.
   return gutter === 0 && (scrolled || (first !== undefined && toolFromDialogTitle(normalizePromptText(first)) !== undefined))
