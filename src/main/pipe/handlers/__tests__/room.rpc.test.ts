@@ -2154,6 +2154,18 @@ describe('room.search', () => {
     }
   });
 
+  it('a question of words that only ask finds the cards that hold them, or is told why it finds none', () => {
+    const a = bot('ws1', 'lead');
+    const s = setup([a]);
+    const find = (query: string) => handleRoomSearch({ query }, asBot(a), s.deps) as { hits: Array<{ title: string }>; note?: string };
+    expect(find('누가 언제?')).toMatchObject({ hits: [], note: expect.stringContaining('These words only ask') });
+    expect(find('who')).toMatchObject({ hits: [], note: expect.stringContaining('These words only ask') });
+    expect(find('plum')).not.toHaveProperty('note');
+    s.writer.append({ workspaceId: 'ws1', kind: 'human', actor: { kind: 'human' }, title: '누가 언제 오는지 정리해 줘' });
+    const got = find('누가 언제?');
+    expect([got.hits.map((h) => h.title), got.note]).toEqual([['누가 언제 오는지 정리해 줘'], undefined]);
+  });
+
   it('a room past the cards it keeps is not said to be incomplete', () => {
     const a = bot('ws1', 'lead');
     const s = setup([a]);

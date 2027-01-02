@@ -50,10 +50,18 @@ function either(word: string): Find {
   return (text) => { const at = text.indexOf(word); return at >= 0 ? at : text.indexOf(parts); };
 }
 
-/** The distinct words of a query, in lower case, without those that only ask
- *  (디자이너 누구) where others are left. Pure. */
+/** The distinct words of a query as they stand, in lower case. */
+const wordsOf = (query: string): string[] => [...new Set(query.normalize('NFC').toLowerCase().split(/\s+/).map((word) => word.replace(MARKS, '') || word).filter(Boolean))];
+
+/** Whether a query has no word that an answer would hold (누가 언제). Pure. */
+export function onlyAsks(query: string): boolean {
+  return wordsOf(query).every((word) => ASKS.test(word));
+}
+
+/** The distinct words of a query, without those that only ask (디자이너 누구)
+ *  where others are left. Pure. */
 export function searchWords(query: string): SearchWord[] {
-  const all = [...new Set(query.normalize('NFC').toLowerCase().split(/\s+/).map((word) => word.replace(MARKS, '') || word).filter(Boolean))];
+  const all = wordsOf(query);
   const said = all.filter((word) => !ASKS.test(word));
   return (said.length > 0 ? said : all).map((word) => {
     const typed = either(word);
