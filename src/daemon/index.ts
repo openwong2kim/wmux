@@ -132,6 +132,7 @@ import { parseBotPromptPushRows, type BotPromptPushRow } from '../shared/botProm
 import { readPendingToolUse } from './transcript/pendingToolUse';
 import { AgentToolUsesReader } from './transcript/agentToolUses';
 import { processStartedAt } from './transcript/agentProcessStart';
+import { lookTall, TALL_ROWS } from './tallLook';
 import { STALL_AGENT, StallWatch, lastHumanPrompt, readTranscriptTail, spinnerTokenCount, stopAndPrefill } from './transcript/stallWatch';
 import { isClaudeFamilyAgent } from './approvals/terminalPrompt';
 import { StateWriter, scrubPersistedCredentials, detachedExpired } from './StateWriter';
@@ -1052,6 +1053,31 @@ async function readPromptScreenOf(
   };
 }
 
+/**
+ * What Claude draws in this pane on a screen tall enough for the whole dialog
+ * (tallLook.ts). Of no other program is the size ever touched: the process wmux
+ * knows as the pane's Claude must hold the terminal's foreground.
+ */
+async function readTallPromptOf(
+  sessionManager: DaemonSessionManager,
+  sessionId: string,
+): Promise<{ rows: readonly string[]; cols: number } | 'busy' | null> {
+  const pid = claudePid?.(sessionId);
+  if (pid === undefined || (await processHoldsForeground(pid)) !== true) return null;
+  const read = await lookTall({
+    pane: () => {
+      const managed = sessionManager.getSession(sessionId);
+      return managed && (managed.meta.state === 'attached' || managed.meta.state === 'detached') ? managed : undefined;
+    },
+    allowed: (managed) => claudePid?.(sessionId) === pid && managed.bridge.outputModes?.altScreen === true,
+  });
+  if (read === 'busy' || read === null) return read;
+  const outcome = await generateTextSnapshot({
+    cols: read.cols, rows: TALL_ROWS, scrollback: 0, initial: Buffer.from(`\x1b[?1049h${read.output}`),
+  });
+  return outcome.ok ? { rows: outcome.rows.map((row) => row.text), cols: read.cols } : null;
+}
+
 /** A pane's state right now, read synchronously just before a driver's write. */
 function promptScreenMarkOf(sessionManager: DaemonSessionManager, sessionId: string): PromptScreenMark | null {
   const managed = sessionManager.getSession(sessionId);
@@ -1083,7 +1109,7 @@ function passedOverByDialogKey(sessionId: string, revision: number | undefined, 
   if (revision !== undefined) unsentPasteHolds?.passedOver(sessionId, revision, writer);
 }
 
-/** The pid of the agent a pane runs now, once its process is known. */
+/** The pid of the Claude a pane runs now, once its process is known. */
 let claudePid: ((sessionId: string) => number | undefined) | null = null;
 
 /**
@@ -1147,6 +1173,8 @@ function createApprovalRegistry(sessionManager: DaemonSessionManager): ApprovalR
     // ring was read. renderPaneScreen reads the ring synchronously before its
     // first await, so the revision and incarnation below are the same instant.
     readPromptScreen: (sessionId) => readPromptScreenOf(sessionManager, sessionId),
+    // Not on Windows: ConPTY draws on a resize by itself, which is not measured.
+    ...(process.platform === 'win32' ? {} : { readTallPrompt: (sessionId: string) => readTallPromptOf(sessionManager, sessionId) }),
     // The pane's own Claude transcript (the projector's containment-checked
     // path): its latest tool call still waiting for a result.
     pendingToolUse: (sessionId) => {
@@ -7246,6 +7274,7 @@ function registerRpcHandlers(
         const live = sessionManager.getSession(id);
         if (live !== managed || (live.meta.state !== 'attached' && live.meta.state !== 'detached')) return false;
         const { bridge } = live;
+        if (live.tallLook) return false;
         // Not refused for a held unsent paste: it is taken back only once the box can be read, and a redraw types nothing.
         return !bridge.isMuted && !bridge.isTurnOpen() && bridge.getAgentStatus() !== 'running' && bridge.isKeyInputQuiet();
       },
@@ -9272,8 +9301,9 @@ function registerRpcHandlers(
   /** Why the panes cannot leave this daemon now, or null. What it names lives in this process and would end with it. */
   const handoverBlocker = (): string | null => {
     if (shuttingDown) return 'the daemon is stopping';
-    for (const { meta } of sessionManager.listManagedSessions()) {
+    for (const { meta, tallLook } of sessionManager.listManagedSessions()) {
       if (meta.state !== 'attached' && meta.state !== 'detached') continue;
+      if (tallLook) return 'a dialog is being read';
       if (automationEngine?.ownsPane(meta.id) || isHeadlessPane(meta.id)) return 'an automation is running';
       if (codexPaneRelays.liveSelection(meta.id, sessionManager.getSession(meta.id)).live) return 'a Codex pane is connected through the daemon';
     }
@@ -9293,6 +9323,8 @@ function registerRpcHandlers(
     const live = () => sessionManager.listManagedSessions()
       .filter(({ meta }) => meta.state === 'attached' || meta.state === 'detached')
       .map(({ meta, ptyProcess }) => ({ id: meta.id, pid: meta.pid, handover: (ptyProcess as TerminalPty).handover }));
+    // A tall look (tallLook.ts) is over in less than a second; the pane leaves with its own size.
+    while (sessionManager.listManagedSessions().some((m) => m.tallLook)) await new Promise((resolve) => { setTimeout(resolve, 20); });
     let reason = handoverBlocker();
     let again: true | undefined;
     if (!reason) {
@@ -12148,7 +12180,8 @@ async function main(): Promise<void> {
     watcher: new WslPidWatcher(),
     isRunning: (agent) => checkWslAgentRunning(agent),
   });
-  claudePid = (id) => identifiedAgentPid(agentProcessTracker.identityFor(id), agentProcessTracker.pidFor(id));
+  claudePid = (id) => (agentProcessTracker.identityFor(id)?.slug === 'claude'
+    ? identifiedAgentPid(agentProcessTracker.identityFor(id), agentProcessTracker.pidFor(id)) : undefined);
   wslAgentFor = (id) => {
     const agent = agentProcessTracker.wslAgentFor(id);
     const slug = agentProcessTracker.identityFor(id)?.slug;

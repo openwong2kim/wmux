@@ -1,0 +1,225 @@
+// A dialog read whole by giving its program a taller screen for a moment: when
+// that is done at all, that the size goes back in every case, and that no byte
+// of the moment is lost or seen too early.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { IPty } from 'node-pty';
+import { DaemonPTYBridge } from '../DaemonPTYBridge';
+import { RingBuffer } from '../RingBuffer';
+import { liveGeometry } from '../AwaitingScreenVerifier';
+import { CALM_OUTPUT_MS, CALM_WAIT_MS, endsWithScreen, lookTall, TALL_ROWS, type TallLook } from '../tallLook';
+
+const frame = (text: string): string => `\x1b[?2026h\x1b[2J\x1b[H${text}\x1b[?2026l`;
+
+/** A pane whose program draws its whole screen on every resize, `drawMs` later. */
+function makePane(drawMs: number | null = 20) {
+  const log: string[] = [];
+  let feed: (data: string) => void = () => undefined;
+  let exit: (e: { exitCode: number }) => void = () => undefined;
+  const on = { resize: (_rows: number): void => undefined };
+  const ptyProcess = {
+    cols: 60,
+    rows: 40,
+    onData: (cb: (data: string) => void) => { feed = cb; return { dispose: () => undefined }; },
+    onExit: (cb: (e: { exitCode: number }) => void) => { exit = cb; return { dispose: () => undefined }; },
+    write: () => undefined,
+    resize(cols: number, rows: number) {
+      this.cols = cols;
+      this.rows = rows;
+      log.push(`${cols}x${rows}`);
+      on.resize(rows);
+      if (drawMs !== null) setTimeout(() => { if (ptyProcess.rows === rows) feed(frame(`at ${rows}`)); }, drawMs);
+    },
+  };
+  const bridge = new DaemonPTYBridge();
+  const ringBuffer = new RingBuffer(1 << 20);
+  bridge.setupDataForwarding(ptyProcess as unknown as IPty, ringBuffer, 'pty-a');
+  bridge.on('data', (data: Buffer) => log.push(`viewer:${data.toString().replace(/\x1b\[[?0-9;]*[a-zA-Z]/g, '')}`));
+  bridge.on('resize', () => log.push('told of a resize'));
+  const pane = { meta: { cols: 60, rows: 40 }, ptyProcess, bridge, ringBuffer, tallLook: undefined as TallLook | undefined };
+  const gone = { is: false };
+  const look = (allowed = (): boolean => true) => lookTall({ pane: () => (gone.is ? undefined : pane), allowed });
+  /** What resizeSession does. */
+  const owner = (rows: number): void => {
+    ptyProcess.resize(60, rows);
+    if (pane.tallLook) pane.tallLook.resized = true;
+    pane.meta.rows = rows;
+  };
+  return { pane, bridge, ringBuffer, ptyProcess, log, look, owner, gone, on, feed: (d: string) => feed(d), exit: () => exit({ exitCode: 0 }) };
+}
+type P = ReturnType<typeof makePane>;
+
+let p: P;
+const settle = async <T>(run: Promise<T>): Promise<T> => {
+  await vi.advanceTimersByTimeAsync(5_000);
+  return run;
+};
+beforeEach(() => {
+  vi.useFakeTimers();
+  p = makePane();
+  vi.advanceTimersByTime(10_000);
+});
+afterEach(() => {
+  p.bridge.cleanup();
+  vi.useRealTimers();
+});
+
+describe('a look at the tall screen', () => {
+  it('gives what was drawn there, and the pane its size, with nobody told and every byte in order', async () => {
+    expect(await settle(p.look())).toEqual({ cols: 60, output: frame(`at ${TALL_ROWS}`) });
+    expect(p.log).toEqual([`60x${TALL_ROWS}`, '60x40', `viewer:at ${TALL_ROWS}`, 'viewer:at 40']);
+    expect(p.ringBuffer.readAll().toString()).toBe(frame(`at ${TALL_ROWS}`) + frame('at 40'));
+    expect(p.pane.meta).toEqual({ cols: 60, rows: 40 });
+    expect(p.pane.tallLook).toBeUndefined();
+  });
+
+  it('is over in a fraction of a second', async () => {
+    let over = false;
+    void p.look().then(() => { over = true; });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(over).toBe(true);
+  });
+
+  it('is not seen by a reader of the pane while it runs', async () => {
+    const run = p.look();
+    await vi.advanceTimersByTimeAsync(30);
+    expect(p.ptyProcess.rows).toBe(TALL_ROWS);
+    expect(p.ringBuffer.size).toBe(0);
+    expect(liveGeometry(p.pane)).toEqual({ cols: 60, rows: 40 });
+    await settle(run);
+  });
+
+  it('keeps a character that comes in two chunks', async () => {
+    p.on.resize = (rows) => { if (rows === TALL_ROWS) { p.feed('caf'); p.feed('é ✓'); } };
+    await settle(p.look());
+    expect(p.ringBuffer.readAll().toString()).toBe(`café ✓${frame(`at ${TALL_ROWS}`)}${frame('at 40')}`);
+  });
+});
+
+describe('nothing is resized', () => {
+  const untouched = async (run: Promise<unknown>) => {
+    expect(await settle(run)).toBe('busy');
+    expect(p.log.filter((l) => l.includes('x'))).toEqual([]);
+  };
+
+  it('while somebody types', async () => {
+    p.bridge.noteInput('a');
+    await untouched(p.look());
+  });
+
+  it('while output is running', async () => {
+    const running = setInterval(() => p.feed('.'), CALM_OUTPUT_MS / 2);
+    await untouched(p.look());
+    clearInterval(running);
+  });
+
+  it('in a pane that is not Claude Code\'s, is gone, muted, or at a size of its own', async () => {
+    await untouched(p.look(() => false));
+    p.bridge.setMuted(true);
+    await untouched(p.look());
+    p.bridge.setMuted(false);
+    p.ptyProcess.rows = 39;
+    await untouched(p.look());
+    p.ptyProcess.rows = 40;
+    p.gone.is = true;
+    await untouched(p.look());
+  });
+
+  it('by a second look while one runs', async () => {
+    const first = p.look();
+    const second = lookTall({ pane: () => p.pane, allowed: () => p.log.length < 2, delay: (ms) => new Promise((r) => { setTimeout(r, ms); }) });
+    expect(await settle(second)).toBe('busy');
+    expect(await first).not.toBeNull();
+    expect(p.log.filter((l) => l.startsWith('60x'))).toEqual([`60x${TALL_ROWS}`, '60x40']);
+  });
+
+  it('but it waits a moment for the pane to come to rest', async () => {
+    p.feed('the last of it');
+    const run = p.look();
+    await vi.advanceTimersByTimeAsync(CALM_OUTPUT_MS - 100);
+    expect(p.log.filter((l) => l.startsWith('60x'))).toEqual([]);
+    await vi.advanceTimersByTimeAsync(CALM_WAIT_MS);
+    expect(await run).toMatchObject({ cols: 60 });
+  });
+});
+
+describe('the size goes back', () => {
+  const sizes = (): string[] => p.log.filter((l) => l.startsWith('60x'));
+
+  it('at once when a key is typed, and the drawing is not used', async () => {
+    p = makePane(300);
+    vi.advanceTimersByTime(10_000);
+    const run = p.look();
+    await vi.advanceTimersByTimeAsync(20);
+    p.bridge.noteInput('2');
+    await vi.advanceTimersByTimeAsync(20);
+    expect(sizes()).toEqual([`60x${TALL_ROWS}`, '60x40']);
+    expect(await settle(run)).toBeNull();
+  });
+
+  it('when the program draws nothing, or never stops', async () => {
+    p = makePane(null);
+    vi.advanceTimersByTime(10_000);
+    expect(await settle(p.look())).toBeNull();
+    expect(sizes()).toEqual([`60x${TALL_ROWS}`, '60x40']);
+    const running = setInterval(() => { if (p.pane.tallLook) p.feed('.'); }, 20);
+    expect(await settle(p.look())).toBeNull();
+    clearInterval(running);
+    expect(sizes()).toEqual([`60x${TALL_ROWS}`, '60x40', `60x${TALL_ROWS}`, '60x40']);
+    expect(p.pane.tallLook).toBeUndefined();
+    // Nothing is held back any more.
+    p.feed('live');
+    expect(p.log.at(-1)).toBe('viewer:live');
+  });
+
+  it('but not over the size the pane got meanwhile', async () => {
+    const run = p.look();
+    await vi.advanceTimersByTimeAsync(10);
+    p.owner(25);
+    expect(await settle(run)).toBeNull();
+    expect(sizes()).toEqual([`60x${TALL_ROWS}`, '60x25']);
+    expect(p.ptyProcess.rows).toBe(25);
+    // And while it goes back.
+    await vi.advanceTimersByTimeAsync(5_000);
+    p.on.resize = (rows) => { if (rows === 25) { p.on.resize = () => undefined; setTimeout(() => p.owner(30), 5); } };
+    expect(await settle(p.look())).toBeNull();
+    expect(p.ptyProcess.rows).toBe(30);
+  });
+
+  it('when a step of it fails', async () => {
+    p.on.resize = (rows) => { if (rows === TALL_ROWS) throw new Error('refused'); };
+    expect(await settle(p.look())).toBeNull();
+    expect(p.ptyProcess.rows).toBe(40);
+    p.feed('live');
+    expect(p.log.at(-1)).toBe('viewer:live');
+  });
+
+  it('and a program that ends meanwhile leaves its last words', async () => {
+    const run = p.look();
+    await vi.advanceTimersByTimeAsync(10);
+    p.feed('bye');
+    p.exit();
+    expect(p.log.at(-1)).toBe('viewer:bye');
+    p.gone.is = true;
+    expect(await settle(run)).toBeNull();
+  });
+});
+
+it('a drawing without a clear says nothing about the cells it leaves out', async () => {
+  p = makePane(null);
+  vi.advanceTimersByTime(10_000);
+  p.on.resize = () => { setTimeout(() => p.feed('only a part'), 10); };
+  expect(await settle(p.look())).toBeNull();
+});
+
+describe('endsWithScreen', () => {
+  const tall = ['', '────', ' Bash command', ' │ one', ' │ two', '', ' 1. Yes', '', ' esc to cancel', '', ''];
+  it('knows the end of the tall screen, with the count of hidden rows in a blank one', () => {
+    expect(endsWithScreen(tall, [' │ two', '', ' 1. Yes', ' ↑ 165 more lines ', ' esc to cancel'])).toBe(true);
+    expect(endsWithScreen(tall, tall)).toBe(true);
+  });
+  it('and no other', () => {
+    for (const other of [[' │ 2', '', ' 1. Yes', '', ' esc to cancel'], [' │ two', ' 1. Yes', '', ' esc to cancel'], [' │ two', '', ' 1. Yes'], [], ['', ''], ['x', ...tall]]) {
+      expect(endsWithScreen(tall, other), other.join('|')).toBe(false);
+    }
+  });
+});

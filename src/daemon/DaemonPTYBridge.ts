@@ -172,6 +172,12 @@ export type StatusEvidence = { source: EvidenceSource } & Pick<EvidenceEntry, 'r
 const PROGRAM_EVIDENCE: StatusEvidence = { source: 'program' };
 const TITLE_EVIDENCE: StatusEvidence = { source: 'title' };
 
+/** A chunk of output as it came, its bytes copied (holdOutput). */
+interface HeldOutputChunk {
+  data: string;
+  bytes: Buffer;
+}
+
 export class DaemonPTYBridge extends EventEmitter {
   private outputInterpreter: OutputInterpreter | null = null;
   private modeTracker: OutputModes | null = null;
@@ -332,6 +338,10 @@ export class DaemonPTYBridge extends EventEmitter {
   private static readonly PROGRAM_REPEAT_GRACE_MS = 2_000;
   /** When the PTY last wrote anything, muted or not (0 = never). */
   private lastOutputAt = 0;
+  /** The output held back (holdOutput), null while none is. */
+  private heldOutputChunks: HeldOutputChunk[] | null = null;
+  private heldOutputTap: ((data: string) => void) | null = null;
+  private takeHeldOutput: ((chunk: HeldOutputChunk) => void) | null = null;
   /**
    * When the program's current root state was last applied (0 = never). A
    * repeat skipped inside the submit grace leaves it, so the turn the submit
@@ -558,6 +568,38 @@ export class DaemonPTYBridge extends EventEmitter {
     // grid is now the wrong size renders every later absolute-positioned frame
     // in the wrong place.
     this.emit('resize');
+  }
+
+  /**
+   * Keep the output back, whole and in order, until releaseOutput: no viewer,
+   * detector or scrollback sees any of it. For the moment a program draws on
+   * another size than the pane's (tallLook.ts). `tap` hears it meanwhile.
+   */
+  holdOutput(tap: (data: string) => void): void {
+    this.flushPendingDetection();
+    this.heldOutputChunks ??= [];
+    this.heldOutputTap = tap;
+  }
+
+  /** Hand on what holdOutput kept back. It is a resize's repaint, not new work of the agent. */
+  releaseOutput(): void {
+    const held = this.heldOutputChunks;
+    this.heldOutputChunks = null;
+    this.heldOutputTap = null;
+    if (!held || held.length === 0) return;
+    this.agentDetector?.invalidateApprovalScreen();
+    this.lastResizeAtMs = Date.now();
+    for (const chunk of held) {
+      // As from the PTY: what one chunk's listener throws costs no other chunk.
+      try { this.takeHeldOutput?.(chunk); } catch (error) {
+        console.error(`[pty] ${this.sessionId}: held output not taken: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+
+  /** Milliseconds since the PTY last sent anything. */
+  outputIdleMs(): number {
+    return Date.now() - this.lastOutputAt;
   }
 
   /**
@@ -3211,6 +3253,14 @@ export class DaemonPTYBridge extends EventEmitter {
 
     // PTY data handler
     const onOutput = (data: string, nativeChunk?: NativeOutputChunk, keep?: () => boolean) => {
+      if (this.heldOutputChunks) {
+        this.heldOutputChunks.push({ data, bytes: bytesOf(data, nativeChunk) });
+        this.heldOutputTap?.(data);
+        return;
+      }
+      takeOutput(data, nativeChunk, keep);
+    };
+    const takeOutput = (data: string, nativeChunk?: NativeOutputChunk, keep?: () => boolean, bytes?: Buffer) => {
       // Ahead of the mute check: a recovered session is muted at spawn, and
       // its startup query is exactly the one nobody else will answer.
       if (this.startupDa1) this.checkStartupDa1(data, ptyProcess);
@@ -3228,9 +3278,10 @@ export class DaemonPTYBridge extends EventEmitter {
           // The native chunk's bytes no longer match: it leaves the zero-copy
           // path. A chunk with only the shell's marks keeps it.
           nativeChunk = undefined;
+          bytes = undefined;
         }
       }
-      const buf = nativeChunk ? undefined : Buffer.from(data);
+      const buf = nativeChunk ? undefined : bytes ?? Buffer.from(data);
       const byteLength = nativeChunk ? nativeChunk.byteLength : (buf?.length ?? 0);
 
       // Muted: keep the chunk out of the ring before any side effect. Recovery
@@ -3256,6 +3307,7 @@ export class DaemonPTYBridge extends EventEmitter {
       }
       store('live', data, at, byteLength, buf, nativeChunk, keep);
     };
+    this.takeHeldOutput = (chunk) => takeOutput(chunk.data, undefined, undefined, chunk.bytes);
     const nativePty = ptyProcess as TerminalPty;
     const onDataDisposable = nativePty.onNativeData
       ? nativePty.onNativeData((chunk, keep) => onOutput(chunk.text, chunk, keep))
@@ -3281,6 +3333,7 @@ export class DaemonPTYBridge extends EventEmitter {
       // What the process wrote before it exited is analysed, and reported,
       // before its exit. Only then is the flag set: output after it is
       // analysed at once (enqueue), so nothing queued outlives the exit.
+      this.releaseOutput();
       drain();
       exited = true;
       // The process is gone: its working and blocked records go with it.
@@ -3606,6 +3659,9 @@ export class DaemonPTYBridge extends EventEmitter {
     this.lastTitleAt = 0;
     this.titleForward = new TitleForwardGate();
     this.awaitingHuman = false;
+    this.heldOutputChunks = null;
+    this.heldOutputTap = null;
+    this.takeHeldOutput = null;
     this.outputInterpreter?.dispose();
     this.outputInterpreter = null;
     this.modeTracker = null;
