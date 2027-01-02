@@ -127,7 +127,10 @@ describe('nothing is resized', () => {
   });
 
   it('when it is not in front, or something begins while that is asked', async () => {
-    await untouched(p.look(undefined, async () => false));
+    let front = 0;
+    await untouched(p.look(undefined, async () => { front++; return false; }));
+    // It starts a program on macOS.
+    expect(front).toBe(1);
     for (const begins of [() => { p.bridge.noteInput('a'); }, () => { p.feed('.'); }]) {
       vi.advanceTimersByTime(10_000);
       let asked = 0;
