@@ -339,8 +339,8 @@ describe('RoutineStore', () => {
     clock += HOUR;
     again.tick();
     await again.flush();
-    const { clientPostId: _key, ...old } = r.cards.filter((c) => c.title.startsWith('Routine reports here again')).at(-1)!;
-    r.cards.push(old as never);
+    const told = r.cards.filter((c) => c.title.startsWith('Routine reports here again')).at(-1)!;
+    r.cards.push({ ...told, clientPostId: undefined } as RoomCardInput);
     fs.writeFileSync(routinesPath(dir), before);
     const third = r.make();
     third.load();
