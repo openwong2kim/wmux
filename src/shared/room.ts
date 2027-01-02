@@ -293,6 +293,20 @@ export interface RoomCard {
    *  kept, which reads as unmarked. Never set by a room.post param and never
    *  shown to a bot (cardForBot) or a phone. */
   marks?: CardMarks;
+  /** Main-written, on a bot's own words, and on the owner's answer to them:
+   *  whether wmux held the conversation they come from to be clean (roomWriter.ts
+   *  writesCleanIn). Absent on such a card: it is from before this. It means what
+   *  it means for a handoff: no turn of that conversation was started by outside
+   *  text, and nothing marked it since. room_search goes by it; room_read gives
+   *  every card with its words, whatever the stamp. It does not tell of what
+   *  marks no conversation: a PR or an issue the bot read with its tools in a
+   *  clean turn (main/factory/wakeTaint.ts), another bot's marked words it quotes
+   *  (conversationMarks.ts cardMarkNews), a worker's report, text the owner
+   *  pasted, and a suggestion the owner sent before there was `drafted`. */
+  clean?: boolean;
+  /** Main-written, on the owner's message: it was sent from a suggestion, whose
+   *  words came from what a bot had read (main/factory/lookPending.ts). */
+  drafted?: true;
   /** Main-written, on a card in a work thread (`task:`, `handoff:`), and on
    *  one of a handoff in General: what its store had of that work then, which the store forgets before the card
    *  goes. Never shown to a bot (cardForBot). */
@@ -405,15 +419,25 @@ export const PAGE_ADDED = 'page.added';
 export function isNothingNotice(card: Pick<RoomCard, 'actor' | 'notice'>): boolean {
   return card.actor.kind === 'system' && card.notice?.code === PAGE_NOTHING;
 }
+/** Such a notice's body up to what changed on the page: the bot's own line. */
+export function nothingWords(card: Pick<RoomCard, 'body'>): string {
+  return (card.body ?? '').split('\n\n', 1)[0];
+}
 /** Either of them. Pure. */
+/** Words the bot added to a run of a page: quiet, and always a line of its own. */
+export function isAddedNotice(card: Pick<RoomCard, 'actor' | 'notice'>): boolean {
+  return card.actor.kind === 'system' && card.notice?.code === PAGE_ADDED;
+}
 export function isQuietNotice(card: Pick<RoomCard, 'actor' | 'notice'>): boolean {
-  return isNothingNotice(card) || (card.actor.kind === 'system' && card.notice?.code === PAGE_ADDED);
+  return isNothingNotice(card) || isAddedNotice(card);
 }
 
 /** A card as a bot's tool returns it: without main's marks. Pure. */
 export function cardForBot(card: RoomCard): RoomCard {
   const out = { ...card };
   delete out.marks;
+  delete out.clean;
+  delete out.drafted;
   delete out.work;
   delete out.sources;
   delete out.routineRun;
@@ -551,6 +575,9 @@ export interface RoomSearchParams {
   before?: number;
   /** Default ROOM_LIMITS.SEARCH_DEFAULT, at most ROOM_LIMITS.SEARCH_MAX. */
   limit?: number;
+  /** A bot only: also the words of hits marked `outside`. They then count as
+   *  outside text its conversation took in. */
+  outside?: boolean;
   /** The operator only: the room to search (a bot searches its own). */
   workspaceId?: string;
 }
@@ -567,16 +594,31 @@ export interface RoomSearchHit {
   snippet: string;
   /** RoomCard.marks; taken off before a bot gets the hit. */
   marks?: CardMarks;
+  /** To a bot: wmux does not hold it to be without outside text (roomWriter.ts
+   *  knownClean). */
+  outside?: true;
+  /** To a bot: written before wmux kept track of that (fromBeforeStamp). */
+  unverified?: true;
 }
+
+/** A hit as a caller gets it: to a bot, one marked `outside` has its words
+ *  only when it asked for them (RoomSearchParams.outside) or its conversation
+ *  holds outside text already. */
+export type RoomSearchAnswerHit = Omit<RoomSearchHit, 'marks' | 'title' | 'snippet'> & Partial<Pick<RoomSearchHit, 'title' | 'snippet'>>;
 
 export interface RoomSearchResult {
   ok: true;
   workspaceId: string;
-  hits: RoomSearchHit[];
+  hits: RoomSearchAnswerHit[];
   /** Pass back as `before` for older hits. */
   nextBefore: number;
   /** More hits are older than this page. */
   hasMore: boolean;
+  /** The chat file could not be read, or not all of it: cards of up to then
+   *  (absent: of any time) may be missing. Absent: nothing is known missing. */
+  incomplete?: { upTo?: number };
+  /** To a bot: which words were left out, and what the hits did. */
+  note?: string;
 }
 
 export interface RoomThreadsParams { workspaceId?: string; }

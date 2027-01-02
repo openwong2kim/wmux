@@ -31,9 +31,10 @@
 // Any other caller — no bot binding and not the operator — is refused.
 
 import fs from 'node:fs';
-import { hasHiddenText } from '../../../shared/botTextScan';
+import { hasHiddenText, withoutHiddenText } from '../../../shared/botTextScan';
 import { getAppAsks } from '../../factory/appAsks';
 import { tellAdded, tellNothing } from '../../factory/pageCards';
+import { pageChangeShown } from '../../factory/pageWatch';
 import { filesTurn, guestOfRunningWake, pageTurn, type GuestProvenance } from '../../factory/wakeTaint';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { botWorkRoots } from '../../factory/botWorkFolder';
@@ -41,13 +42,14 @@ import { decideConnectedRead, within, type ConnectedDecision } from '../../facto
 import { crossesGuestBoundary } from '../../factory/guestWorkspaces';
 import { linkedSources, noteCardAfterSearch, sourcesTurn } from '../../factory/botWeb';
 import { getTaskLedger } from '../../deck/taskLedgerHost';
-import { noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut } from '../../factory/conversationMarks';
+import { noteConversationSaved, conversationNotesUnsaved, saveConversationNotes, cardMarkNews, cardMarksAfter, cardMarksOf, conversationSignedIn, markConversation, markConversationSaved, noteWordsShown, routineWords, signedInRefusal, signedInStaysOut, conversationMarks, maybeSignedInNoted } from '../../factory/conversationMarks';
 import path from 'node:path';
 import type { BotBinding, BotProfile, BotRole } from '../../../shared/bot';
 import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
 import { GUEST_TURN_SURFACE_REFUSAL, SHARED_SURFACE, type BotToolName, type FactoryRefusal } from '../../../shared/botSurface';
 import {
   isNothingNotice,
+  nothingWords,
   BOT_POSTABLE_CARD_KINDS,
   GENERAL_THREAD,
   dmThreadId,
@@ -107,6 +109,9 @@ import {
   writeFactCards,
   writeBotHookCard,
   isWorkThread,
+  fromBeforeStamp,
+  knownClean,
+  writesCleanIn,
   type HiddenThread,
   wakeOrdinals,
   emitHumanCorrection,
@@ -256,6 +261,8 @@ export interface RoomHandlerDeps {
   /** Whether the bot's live conversation holds data from a signed-in task
    *  (none: yes). Default: conversationMarks.ts. */
   signedIn?: (botId: string) => boolean;
+  /** What changed on the page a run is about. Default: pageWatch.ts. */
+  pageChange?: typeof pageChangeShown;
 }
 
 /** Where a bot's `files` may come from, and what a relative path means. */
@@ -524,11 +531,20 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     // provenance even if that wake ends meanwhile.
     const fromGuest = isGuestSourcedTurn(bot.botId);
     const asked = cardMarksOf(bot.botId);
+    const cleanIn = (): string | null => writesCleanIn(deps.ports().bots?.get(bot.botId));
+    const cleanFrom = cleanIn();
     const routineRun = routineRunNow(bot.botId) ?? null;
     if (p.nothing === true) {
-      if (p.body || (Array.isArray(filePaths) && filePaths.length > 0) || (mentions?.length ?? 0) > 0) return refusal('invalid', 'with nothing: true you give one line in title, and no body, files or mentions');
-      const r = by === 'a changed page' ? tellNothing(writer, bot, routineRun, p.title, { marks: cardMarksAfter(bot.botId, asked) ?? null, origin: fromGuest ? 'guest' : 'clean' }) : null;
-      if (!r) return refusal('not_now', 'nothing: true is only for a run that a changed page started; post what you have to say without it');
+      if (!withoutHiddenText(p.title).trim() || p.body || (Array.isArray(filePaths) && filePaths.length > 0) || (mentions?.length ?? 0) > 0) return refusal('invalid', 'with nothing: true you give one line in title, and no body, files or mentions');
+      if (by !== 'a changed page' || routineRun?.dueAt === undefined) return refusal('not_now', 'nothing: true is only for a run that a changed page started; post what you have to say without it');
+      const said = writer.find(bot.workspaceId, (c) => isNothingNotice(c) && c.routineRun?.wakeId === routineRun.wakeId, { guests: true });
+      if (said) return { ok: true, card: cardForBot(said), duplicate: true };
+      // The page may have talked the bot into it: the owner can see what changed.
+      const change = (deps.pageChange ?? pageChangeShown)(routineRun.routineId, routineRun.dueAt);
+      if (!change) return refusal('not_now', 'wmux cannot show the owner what changed beside this: post one report that says it');
+      if (change.word !== undefined) return refusal('not_now', `the owner waits for ${JSON.stringify(change.word)} on this page and nothing else, so this is for them: post one report that says it`);
+      const r = tellNothing(writer, bot, routineRun, p.title, change, { marks: cardMarksAfter(bot.botId, asked) ?? null, origin: fromGuest ? 'guest' : 'clean' });
+      if (!r) return refusal('not_now', 'this run has no change to answer');
       return r.ok ? { ...r, card: cardForBot(r.card) } : r;
     }
     const turn = sourcesTurn(bot.botId);
@@ -572,6 +588,8 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
       ...(sources ? { sources } : {}),
       origin: fromGuest ? 'guest' as const : 'clean' as const,
       marks: cardMarksAfter(bot.botId, asked) ?? null,
+      // Before the wait and after it, in one conversation.
+      clean: !fromGuest && cleanFrom !== null && cleanFrom === cleanIn(),
       routineRun,
       ...(groupTurn ? { groupTurn: true as const } : {}),
     });
@@ -684,7 +702,7 @@ export async function postTurnText(
     // them already. With none they are the report.
     const plain = (t: string): string => t.replace(/\s+/g, ' ');
     const ofRun = (c: RoomCard): boolean => c.threadId === threadId && c.routineRun?.wakeId === item.id && (isNothingNotice(c) || byBot(c));
-    if (writer.find(profile.workspaceId, (c) => ofRun(c) && plain(`${c.title}\n${c.body ?? ''}`).includes(plain(trimmed)), { guests: true })) return null;
+    if (writer.find(profile.workspaceId, (c) => ofRun(c) && plain(isNothingNotice(c) ? nothingWords(c) : `${c.title}\n${c.body ?? ''}`).includes(plain(trimmed)), { guests: true })) return null;
     if (writer.find(profile.workspaceId, ofRun, { guests: true })) return tellAdded(writer, { workspaceId: profile.workspaceId, botId: profile.id }, routineRunNow(profile.id), trimmed, { marks: cardMarksOf(profile.id) ?? null, origin: isGuestSourcedTurn(profile.id) ? 'guest' : 'clean' });
   } else if (writer.find(profile.workspaceId, (c) => c.threadId === threadId && byBot(c) && !isReadBack(c) && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true), { guests: true })) return null;
   const nl = trimmed.indexOf('\n');
@@ -924,16 +942,17 @@ export function handleRoomRead(raw: unknown, ctx: RpcContext | undefined, deps: 
   return brought ? onceMarked(caller.bot.botId, result) : onceNoted(caller.bot.botId, result);
 }
 
-/** Words a routine wrote after it went to the web are handed to the bot's own
- *  conversation only once its mark is on disk. */
-async function onceMarked<T>(botId: string, result: T): Promise<T | FactoryRefusal> {
+/** Words a routine wrote after it went to the web, and outside text a search
+ *  found, are handed to the bot's own conversation only once its mark is on
+ *  disk. */
+async function onceMarked<T>(botId: string, result: T, what = 'a routine of yours wrote some of these cards after it went to the web'): Promise<T | FactoryRefusal> {
   try {
     await markConversationSaved(botId, 'tainted');
     await saveConversationNotes(botId);
     return result;
   } catch (err) {
     console.warn(`[factory] a routine's cards not read by ${botId}: its conversation could not be saved: ${String(err)}`);
-    return refusal('not_now', 'a routine of yours wrote some of these cards after it went to the web, and wmux could not save that this conversation reads them; try again');
+    return refusal('not_now', `${what}, and wmux could not save that this conversation reads them; try again`);
   }
 }
 
@@ -959,6 +978,15 @@ function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, all: T[]):
     noteWordsShown(botId, c.marks);
   }
   return cards;
+}
+
+/** What a bot reads beside hits without their words, or nothing. */
+function searchNote(left: boolean, signedIn: boolean): { note?: string } {
+  const lines = [
+    ...(left ? ['Hits marked outside come without their words: search again with outside: true to get them; this conversation then counts as holding outside text.'] : []),
+    ...(signedIn ? ['One of the hits may hold something from a signed-in app, so this conversation now counts as one that does.'] : []),
+  ];
+  return lines.length > 0 ? { note: lines.join(' ') } : {};
 }
 
 export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
@@ -990,11 +1018,31 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
     owner: caller.kind === 'operator',
     ...(caller.kind === 'bot' ? { dmReader: caller.bot.botId, turnThread: runningWakeThread(deps.ports(), caller.bot.botId) } : {}),
   });
-  const brought = caller.kind === 'bot' && page.hits.some((h) => routineWords(caller.bot.botId, h.marks));
-  if (caller.kind === 'bot') page.hits = markReader(caller.bot.botId, page.hits).map((h) => { const out = { ...h }; delete out.marks; return out; });
-  const result: RoomSearchResult = { ok: true, workspaceId: ws, ...page };
-  if (caller.kind !== 'bot') return result;
-  return brought ? onceMarked(caller.bot.botId, result) : onceNoted(caller.bot.botId, result);
+  if (caller.kind !== 'bot') return { ok: true, workspaceId: ws, ...page } satisfies RoomSearchResult;
+  const { botId } = caller.bot;
+  // A bot gets the words wmux holds to be clean (knownClean) and those from
+  // before it kept track; others when it asks for them, or when its
+  // conversation holds outside text already.
+  const has = p.outside === true || conversationMarks(botId)?.tainted === true;
+  const told = page.hits.filter((h) => has || !h.outside);
+  const left = page.hits.filter((h) => !told.includes(h));
+  const brought = told.some((h) => h.outside);
+  const apps = (): boolean => conversationSignedIn(botId) || maybeSignedInNoted(botId);
+  const before = apps();
+  markReader(botId, told);
+  // A hit says that its words are there: one that may hold something from a
+  // signed-in app marks as reading it does, also where they are left out, and
+  // connected folders are noted.
+  for (const h of left) noteWordsShown(botId, h.marks);
+  markReader(botId, left.filter((h) => h.marks?.signedIn || h.marks?.maybeSignedIn));
+  const result: RoomSearchResult = {
+    ok: true,
+    workspaceId: ws,
+    ...page,
+    hits: page.hits.map(({ marks: _marks, title, snippet, ...h }) => ({ ...h, ...(told.some((x) => x.cardId === h.cardId) ? { title, snippet } : {}) })),
+    ...searchNote(left.length > 0, !before && apps()),
+  };
+  return brought ? onceMarked(botId, result, 'some of these hits hold text from outside') : onceNoted(botId, result);
 }
 
 export function handleRoomThreads(raw: unknown, ctx: RpcContext | undefined, deps: RoomHandlerDeps): unknown {
@@ -1080,6 +1128,7 @@ export async function handleRoomResolve(raw: unknown, ctx: RpcContext | undefine
     // It repeats the card's title: as guest-sourced as that card.
     ...(isGuestSourcedCard(card) ? { origin: 'guest' as const } : {}),
     ...(card.marks ? { marks: card.marks } : {}),
+    clean: fromBeforeStamp(card) ? null : knownClean(card),
   });
   const correction = resolutionCorrection(closed, resolution);
   if (correction) emitHumanCorrection(deps.ports(), correction);

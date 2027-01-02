@@ -9,7 +9,7 @@
 import type { BotRoutine, PAGE_FIRSTS, PAGE_UNTOLD, RoutinePageStuck, RoutinePageTrouble } from '../../shared/botRoutine';
 import { withoutHiddenText } from '../../shared/botTextScan';
 import { PAGE_ADDED, PAGE_NOTHING, ROOM_LIMITS, dmThreadId, type CardRoutineRun, type RoomCard } from '../../shared/room';
-import type { PageTold } from './pageWatch';
+import type { PageChangeShown, PageTold } from './pageWatch';
 import type { RoomWriter } from './roomWriter';
 import { fenceData } from './wakePrompt';
 
@@ -65,33 +65,54 @@ function firstOf(r: BotRoutine, word: boolean | undefined): First {
 /** Told apart from other troubles, and so also beside one (pageWatch.ts). */
 const LASTING: ReadonlySet<RoutinePageTrouble> = new Set(['long', 'replaced']);
 
-/** The bot looked at a change and found nothing for the owner (room_post
- *  `nothing`): wmux's own quiet notice, one for the run, with the bot's line. It
- *  carries the run's key, so the change is told. Null: no run of a page. */
-export function tellNothing(writer: Pick<RoomWriter, 'post'>, bot: { workspaceId: string; botId: string }, run: CardRoutineRun | null | undefined, line: string, marks?: Pick<Parameters<RoomWriter['post']>[0], 'marks' | 'origin'>): ReturnType<RoomWriter['post']> | null {
-  return quietly(writer, bot, run, 'nothing', withoutHiddenText(line).trim(), marks);
+/** What changed, as a card of wmux shows it: its sentence, and the page's lines
+ *  as data. */
+function changedLines(url: string | undefined, { some, more }: { some: readonly string[]; more?: number }): string {
+  return `${more ? PAGE_CHANGED.more.replace('{count}', String(more)) : PAGE_CHANGED.all}\n\n${fenceData([...(url === undefined ? [] : [url]), '', ...some].join('\n'), '', ROOM_LIMITS.CARD_BODY_MAX)}`;
 }
+
+type Marks = Pick<Parameters<RoomWriter['post']>[0], 'marks' | 'origin'>;
+type QuietBot = { workspaceId: string; botId: string };
+
+/** The bot looked at a change and found nothing for the owner (room_post
+ *  `nothing`): wmux's own quiet notice, one for the run, with the bot's line and,
+ *  as the page may have talked it into that, what changed. It carries the run's
+ *  key, so the change is told. Null: no run of a page. */
+export function tellNothing(writer: Pick<RoomWriter, 'post'>, bot: QuietBot, run: CardRoutineRun | null | undefined, line: string, change: PageChangeShown, marks?: Marks): ReturnType<RoomWriter['post']> | null {
+  if (!run) return null;
+  // One line, so that the block ends before the first empty one (nothingWords).
+  const words = withoutHiddenText(line).replace(/\s+/g, ' ').trim();
+  return quietly(writer, bot, run, 'nothing', {
+    title: `Nothing for you: ${run.title}`,
+    body: `${fenceData(words, '')}\n\n${changedLines(change.url, change)}`,
+    notice: { code: PAGE_NOTHING, args: { routine: run.title, more: change.more ?? 0 } },
+  }, marks);
+}
+
+/** What a notice's line shows of the words, and the room their block takes. */
+const ADDED = { LINE: 80, FENCE: 200 } as const;
 
 /** The words a run ended with after its report or its `nothing`: a quiet line
  *  under it, as most are only "Done", and some may be the news. */
-export function tellAdded(writer: Pick<RoomWriter, 'post'>, bot: { workspaceId: string; botId: string }, run: CardRoutineRun | null | undefined, words: string, marks?: Pick<Parameters<RoomWriter['post']>[0], 'marks' | 'origin'>): ReturnType<RoomWriter['post']> | null {
-  return quietly(writer, bot, run, 'added', withoutHiddenText(words).trim(), marks);
+export function tellAdded(writer: Pick<RoomWriter, 'post'>, bot: QuietBot, run: CardRoutineRun | null | undefined, words: string, marks?: Marks): ReturnType<RoomWriter['post']> | null {
+  if (!run) return null;
+  const all = withoutHiddenText(words).trim();
+  const line = all.replace(/\s+/g, ' ');
+  return quietly(writer, bot, run, 'added', {
+    title: `The bot added: ${run.title}`,
+    body: fenceData(all, '', ROOM_LIMITS.CARD_BODY_MAX - ADDED.FENCE),
+    notice: { code: PAGE_ADDED, args: { routine: run.title, line: line.length > ADDED.LINE ? `${line.slice(0, ADDED.LINE - 1)}…` : line } },
+  }, marks);
 }
 
-/** What a notice's line shows of them. */
-const ADDED_MAX = 80;
-
-function quietly(writer: Pick<RoomWriter, 'post'>, bot: { workspaceId: string; botId: string }, run: CardRoutineRun | null | undefined, what: 'nothing' | 'added', words: string, marks?: Pick<Parameters<RoomWriter['post']>[0], 'marks' | 'origin'>): ReturnType<RoomWriter['post']> | null {
-  if (run?.dueAt === undefined) return null;
-  const line = words.replace(/\s+/g, ' ');
+function quietly(writer: Pick<RoomWriter, 'post'>, bot: QuietBot, run: CardRoutineRun, what: 'nothing' | 'added', said: Pick<RoomCard, 'title' | 'body' | 'notice'>, marks?: Marks): ReturnType<RoomWriter['post']> | null {
+  if (run.dueAt === undefined) return null;
   return writer.post({
     workspaceId: bot.workspaceId,
     threadId: dmThreadId(bot.botId),
     kind: 'status',
     actor: { kind: 'system' },
-    title: `${what === 'nothing' ? 'Nothing for you' : 'The bot added'}: ${run.title}`,
-    body: fenceData(words, ''),
-    notice: what === 'nothing' ? { code: PAGE_NOTHING, args: { routine: run.title } } : { code: PAGE_ADDED, args: { routine: run.title, line: line.length > ADDED_MAX ? `${line.slice(0, ADDED_MAX - 1)}…` : line } },
+    ...said,
     refs: { routineId: run.routineId, botId: bot.botId },
     ...marks,
     routineRun: run,
@@ -112,7 +133,7 @@ export function tellOfPage(writer: Pick<RoomWriter, 'post'> | null, r: BotRoutin
       case 'stuck': return { title: `The page is not watched now: ${routine}`, body: PAGE_STUCK_WHY[what.why], notice: { code: 'page.stuck', args: { routine, why: what.why } } };
       case 'untold': return {
         title: `Not told by the bot: ${routine}`,
-        body: `${PAGE_UNTOLD_WHY[what.why]} ${what.more ? PAGE_CHANGED.more.replace('{count}', String(what.more)) : PAGE_CHANGED.all}\n\n${fenceData([...(r.schedule.kind === 'page' ? [r.schedule.url] : []), '', ...what.some].join('\n'), '', ROOM_LIMITS.CARD_BODY_MAX)}`,
+        body: `${PAGE_UNTOLD_WHY[what.why]} ${changedLines(r.schedule.kind === 'page' ? r.schedule.url : undefined, what)}`,
         notice: { code: 'page.untold', args: { routine, why: what.why, more: what.more ?? 0 } },
       };
       case 'first': {

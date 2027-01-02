@@ -23,7 +23,7 @@ import {
 } from '../handoffRouter';
 import { conversationHoldsBoth, expectWakeTaint } from '../wakeTaint';
 import { runFactoryMigrations } from '../migrate';
-import { RoomWriter, writeFactCards, type FactoryRoomPorts } from '../roomWriter';
+import { knownClean, RoomWriter, writeFactCards, type FactoryRoomPorts } from '../roomWriter';
 import { TriggerEngine, botSeesFact } from '../triggerEngine';
 import { botReadsEveryRoom, handleRoomPost, readsGroupChat, workRecord } from '../../pipe/handlers/room.rpc';
 import type { RpcContext } from '../../../shared/rpc';
@@ -110,7 +110,7 @@ async function harness(bots: BotProfile[], opts: { noFactLog?: boolean; wakes?: 
     currentWake: () => wake.id,
   };
   // What the room module does with every fact.
-  factLog.subscribe((f) => void writeFactCards(rooms, f, directory));
+  factLog.subscribe((f) => void writeFactCards(rooms, f, directory, (id) => router.get(id)));
   const router = new HandoffRouter({
     file: path.join(dir, 'factory', HANDOFFS_FILENAME),
     decisions: deckDecisionPort(dir),
@@ -269,6 +269,50 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     routers.push(again);
     await again.start();
     expect(again.get(d.handoffId)?.askedAt).toBe(1_234);
+  });
+
+  it('main\'s question about a stopped task holds a worker\'s words: its card is outside, and so is its answer', async () => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    try {
+      startConversation(lead.id, { tainted: false, signedIn: false }, { fresh: true });
+      const id = await h.router.askAboutStop(binding(lead), { key: 'stop-1', taskId: 't-stop', title: 'The plum check failed twice', body: 'Its last lines:\nplum output nobody checked', options: ['Go on', 'Stop'], notice: { code: 'task.stopped' } as never, guest: false });
+      expect(id).toBeTruthy();
+      expect(await h.router.answer(id!, 'Go on')).toBeTruthy();
+      const found = h.rooms.search('ws1', ['plum'], { dmReader: lead.id }).hits;
+      expect(found.map((x) => [x.kind, x.outside === true, x.unverified === true])).toEqual([[expect.any(String), true, false], ['question', true, false]]);
+    } finally {
+      __resetConversationMarksForTesting();
+    }
+  });
+
+  it('a question\'s card is stamped clean as the bot\'s conversation was when it asked', async () => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    try {
+      for (const tainted of [false, true]) {
+        startConversation(lead.id, { tainted, signedIn: false }, { fresh: true });
+        const ask = await h.router.askPerson(binding(lead), { title: `Which ${tainted}?`, body: '', threadId: `task:t-${tainted}` });
+        expect(ask).toMatchObject({ ok: true });
+      }
+      const clean = () => h.rooms.read('ws1').cards.filter((c) => c.kind === 'question').map((c) => c.clean === true);
+      expect(clean()).toEqual([true, false]);
+      // Written down once another conversation has begun: that one's state is not its own.
+      for (const tainted of [true, false]) {
+        startConversation(lead.id, { tainted, signedIn: false }, { fresh: true });
+        const late = h.router.askPerson(binding(lead), { title: `Which late ${tainted}?`, body: '', threadId: `task:t-late-${tainted}` });
+        startConversation(lead.id, { tainted: false, signedIn: false }, { fresh: true });
+        expect(await late).toMatchObject({ ok: true });
+      }
+      expect(clean()).toEqual([true, false, false, false]);
+      // The owner's answer is as its question.
+      for (const q of h.router.list({ limit: 50 }).filter((x) => x.kind === 'ask_person')) expect(await h.router.answer(q.id, 'Postgres 16')).toBeTruthy();
+      const answers = h.rooms.read('ws1').cards.filter((c) => c.body === 'Postgres 16');
+      expect(answers.filter((c) => c.clean).map((c) => c.title)).toEqual([expect.stringContaining('Which false?')]);
+      expect([answers.length, answers.map(knownClean).filter(Boolean).length]).toEqual([4, 1]);
+    } finally {
+      __resetConversationMarksForTesting();
+    }
   });
 
   it('the owner\'s late answer counts as of when its question\'s turn was asked, and so does its wake', async () => {
