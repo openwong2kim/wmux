@@ -26,7 +26,7 @@ export default function BotsGroupsRepairDialog({ port, t, onClose }: {
     setBusy(false);
   };
   return (
-    <Dialog onClose={onClose} ariaLabel={t('botsPage.repair.title')} testId="bots-groups-repair-dialog" width={440}>
+    <Dialog onClose={onClose} width={440} data-testid="bots-groups-repair-dialog">
       <DialogHeader title={t('botsPage.repair.title')} closeLabel={t('settings.close')} />
       <DialogBody>
         <div className="flex flex-col gap-3 text-[12px] text-[var(--text-sub)]">

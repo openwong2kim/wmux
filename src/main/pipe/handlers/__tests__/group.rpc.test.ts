@@ -144,7 +144,7 @@ describe('repair of a damaged list', () => {
   const WS = ['talked', 'quiet', 'solo'];
   /** Who reads a chat's message of a time: every bot, and a Coordinator. */
   const readers = (store: GroupStore, ws: string, thread: string, at: number) =>
-    [...BOTS.map((b) => b.id), HELPER].filter((id) => readsGroupChat({ groups: store, bots: { get: (b: string) => (b === HELPER ? { id: b, role: 'coordinator' } : null) } } as never, ws, thread as ThreadId, id, at));
+    [...BOTS.map((b) => b.id), HELPER].filter((id) => readsGroupChat({ groups: store, bots: { get: (b: string) => (b === HELPER ? { id: b, role: 'lead', template: 'coordinator' } : null) } } as never, ws, thread as ThreadId, id, at));
   const shown = (store: GroupStore) => store.list().map((g) => [g.workspaceId, g.threadId === 'general' ? 'general' : 'own', g.name, g.memberIds.length]);
   const repair = (store: GroupStore, name = '') => repairGroups({ name }, { store: () => store });
   const reloaded = async (store: GroupStore) => { await store.flush(); return rig().store; };
