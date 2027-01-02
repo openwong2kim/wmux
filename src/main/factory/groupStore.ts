@@ -197,7 +197,9 @@ export class GroupStore {
    *  works on what was read as wmux started: a file mended by hand since is
    *  copied aside like a damaged one, and counts after a restart instead.
    *  `unnamed`: the name for those whose name cannot be read. */
-  repair(unnamed: string): { ok: true } | BotGroupRefusal {
+  async repair(unnamed: string): Promise<{ ok: true } | BotGroupRefusal> {
+    // A save that is running has moved the file to its backup for a moment.
+    await this.persister.settled();
     const bots = this.opts.bots?.() ?? null;
     if (!bots) return { ok: false, code: 'not_started', message: 'The bots are not loaded yet. Try again in a moment.' };
     const whole = this.unreadable !== null;

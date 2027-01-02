@@ -2605,7 +2605,7 @@ export const pl = {
   'botsPage.groupsDamaged': "Nie można odczytać całości lub części zapisanej listy czatów grupowych. Te czaty pozostają zamknięte dla botów.",
   'botsPage.groupsRepair': "Napraw…",
   'botsPage.repair.title': "Naprawa listy czatów grupowych",
-  'botsPage.repair.what': "Czat, którego nie można odczytać, może wrócić jako grupa bez swoich botów albo nie wrócić wcale. Uszkodzony plik zostaje w factory/corrupted/ najwyżej przez 30 dni. Wszystkie wiadomości pozostają zapisane.",
+  'botsPage.repair.what': "Czat, którego nie można odczytać, może wrócić jako grupa bez swoich botów albo nie wrócić wcale. Uszkodzony plik zostaje w factory/corrupted/ najwyżej przez 30 dni. Wszystkie wiadomości pozostają zapisane. Jeśli plik został już poprawiony ręcznie, zamiast tego uruchom wmux ponownie.",
   'botsPage.repair.bots': "Samo to niczego nie otwiera: dodaj wybrane boty w ustawieniach czatu grupowego.",
   'botsPage.repair.run': "Napraw",
   'botsPage.repair.unnamed': "Wspólny czat (naprawiony)",

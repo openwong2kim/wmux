@@ -2043,7 +2043,7 @@ export const ko = {
   'botsPage.groupsDamaged': "저장된 그룹 채팅 목록의 전부 또는 일부를 읽을 수 없습니다. 해당 채팅은 봇에게 닫혀 있습니다.",
   'botsPage.groupsRepair': "복구…",
   'botsPage.repair.title': "그룹 채팅 목록 복구",
-  'botsPage.repair.what': "읽을 수 없는 채팅은 봇이 빠진 그룹으로 돌아오거나 아예 돌아오지 않을 수 있습니다. 손상된 파일은 factory/corrupted/에 최대 30일 동안 보관합니다. 메시지는 모두 그대로 남습니다.",
+  'botsPage.repair.what': "읽을 수 없는 채팅은 봇이 빠진 그룹으로 돌아오거나 아예 돌아오지 않을 수 있습니다. 손상된 파일은 factory/corrupted/에 최대 30일 동안 보관합니다. 메시지는 모두 그대로 남습니다. 파일을 직접 고쳤다면 복구하지 말고 wmux를 다시 시작하세요.",
   'botsPage.repair.bots': "복구만으로는 아무것도 열리지 않습니다. 원하는 봇은 그룹 채팅 설정에서 추가하세요.",
   'botsPage.repair.run': "복구",
   'botsPage.repair.unnamed': "공용 채팅 (복구됨)",

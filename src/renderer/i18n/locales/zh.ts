@@ -2667,7 +2667,7 @@ export const zh = {
   'botsPage.groupsDamaged': "保存的群聊列表全部或部分无法读取。这些聊天对机器人保持关闭。",
   'botsPage.groupsRepair': "修复…",
   'botsPage.repair.title': "修复群聊列表",
-  'botsPage.repair.what': "无法读取的聊天可能会作为没有机器人的群组恢复，也可能完全无法恢复。损坏的文件在 factory/corrupted/ 中最多保留 30 天。所有消息都会保留。",
+  'botsPage.repair.what': "无法读取的聊天可能会作为没有机器人的群组恢复，也可能完全无法恢复。损坏的文件在 factory/corrupted/ 中最多保留 30 天。所有消息都会保留。如果你已自行修正该文件，请改为重启 wmux。",
   'botsPage.repair.bots': "修复本身不会开放任何内容：请在群聊设置中添加需要的机器人。",
   'botsPage.repair.run': "修复",
   'botsPage.repair.unnamed': "公共聊天（已修复）",

@@ -2660,7 +2660,7 @@ export const en = {
   'botsPage.groupsDamaged': "All or part of the saved list of group chats cannot be read. Those chats stay closed to bots.",
   'botsPage.groupsRepair': "Repair…",
   'botsPage.repair.title': "Repair the list of group chats",
-  'botsPage.repair.what': "A chat that cannot be read may come back as a group without its bots, or not at all. The damaged file is kept in factory/corrupted/ for up to 30 days. Every message stays saved.",
+  'botsPage.repair.what': "A chat that cannot be read may come back as a group without its bots, or not at all. The damaged file is kept in factory/corrupted/ for up to 30 days. Every message stays saved. If you have corrected the file yourself, restart wmux instead.",
   'botsPage.repair.bots': "Nothing opens by this: add the bots you want in the group chat's settings.",
   'botsPage.repair.run': "Repair",
   'botsPage.repair.unnamed': "Shared chat (repaired)",
