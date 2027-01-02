@@ -20,7 +20,7 @@
 
 import path from 'node:path';
 import { getWmuxDir } from '../../daemon/config';
-import { isBuiltinCommandName, type BotCommandRule } from './botCommandAllow';
+import { isBuiltinCommandName, ruleMatches, type BotCommandRule } from './botCommandAllow';
 import { commandName, isShellOrInterpreter, normalizeCommand } from './botCommandFloor';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
 
@@ -67,6 +67,20 @@ export function botCommandRuleText(rule: BotCommandRule): string {
   return normalizeCommand([[{ assignments: [], argv: rule.argv, redirects: [] }]]);
 }
 
+/** Whether `wide` allows every command `narrow` allows. Pure. */
+function covers(wide: BotCommandRule, narrow: BotCommandRule): boolean {
+  return ruleMatches(wide, narrow.argv) && (wide.anyArgs === true || narrow.anyArgs !== true);
+}
+
+/** Rules that allow just what both lists allow. Pure. */
+function allowedByBoth(before: readonly BotCommandRule[], now: readonly BotCommandRule[]): BotCommandRule[] {
+  const kept = now.filter((r) => before.some((b) => covers(b, r)));
+  return [...kept, ...before.filter((b) => !kept.some((k) => covers(k, b)) && now.some((r) => covers(r, b)))];
+}
+
+/** A change whose save failed; its message says what is in force now. */
+export class CommandRulesNotSaved extends Error {}
+
 export class BotCommandRulesStore {
   private readonly rules = new Map<string, BotCommandRule[]>();
   /** Bots the owner switched commands off for. */
@@ -75,7 +89,7 @@ export class BotCommandRulesStore {
   /** The file could not be read as this version: nothing is written over it. */
   private readonly locked: boolean;
 
-  /** What the file holds: a change whose save fails goes back to it. */
+  /** What was in force before the changes still being saved. */
   private held: { bots: Record<string, BotCommandRule[]>; off: string[] };
 
   constructor(private readonly file: string) {
@@ -103,27 +117,30 @@ export class BotCommandRulesStore {
     return { version: BOT_COMMAND_RULES_VERSION, bots: Object.fromEntries(this.rules), off: [...this.off] };
   }
 
-  /** What this write would have changed goes back, but for what was changed
-   *  again since: the next write holds that. */
+  /** A save failed: what it would have given a bot goes, what it took away
+   *  stays away. Rules changed again since are left to the next write. */
   private takeBack(written: { bots: Record<string, BotCommandRule[]>; off: string[] }): void {
-    for (const botId of new Set([...Object.keys(written.bots), ...Object.keys(this.held.bots)])) {
-      if (this.rules.get(botId) !== written.bots[botId]) continue;
-      const before = this.held.bots[botId];
-      if (before) this.rules.set(botId, before);
+    const bots: Record<string, BotCommandRule[]> = {};
+    for (const [botId, now] of Object.entries(written.bots)) {
+      const both = allowedByBoth(this.held.bots[botId] ?? [], now);
+      if (both.length > 0) bots[botId] = both;
+      if (this.rules.get(botId) !== now) continue;
+      if (both.length > 0) this.rules.set(botId, both);
       else this.rules.delete(botId);
     }
-    for (const botId of new Set([...written.off, ...this.held.off])) {
-      if (this.off.has(botId) !== written.off.includes(botId)) continue;
-      if (this.held.off.includes(botId)) this.off.add(botId);
-      else this.off.delete(botId);
-    }
+    for (const botId of this.held.off) this.off.add(botId);
+    this.held = { bots, off: [...new Set([...this.held.off, ...written.off])] };
   }
 
-  private async save(): Promise<void> {
+  /** `strict`: whether the change is in force though its save failed, and
+   *  what the owner reads then. */
+  private async save(strict: () => string | null): Promise<void> {
     try {
       await this.persister.schedule();
     } catch (err) {
-      throw new Error(`It could not be saved, so nothing changed: ${err instanceof Error ? err.message : String(err)}`);
+      const why = err instanceof Error ? err.message : String(err);
+      const kept = strict();
+      throw new CommandRulesNotSaved(kept ? `${kept} (${why})` : `It could not be saved, so it does not hold: ${why}`);
     }
   }
 
@@ -146,7 +163,7 @@ export class BotCommandRulesStore {
     if (refusal) throw new Error(refusal);
     if (parsed.length === 0) this.rules.delete(botId);
     else this.rules.set(botId, parsed as BotCommandRule[]);
-    await this.save();
+    await this.save(() => (JSON.stringify(this.rulesFor(botId)) === JSON.stringify(parsed) ? 'The rule no longer holds, but this could not be saved: after a restart it would hold again.' : null));
   }
 
   /** A removed bot's rules and switch go (none when the file is locked). */
@@ -154,7 +171,7 @@ export class BotCommandRulesStore {
     if (this.locked) return;
     const had = this.rules.delete(botId);
     if (!this.off.delete(botId) && !had) return;
-    await this.save();
+    await this.persister.schedule();
   }
 
   /** Whether `botId` may run commands: on unless the owner switched it off,
@@ -169,7 +186,7 @@ export class BotCommandRulesStore {
     if (typeof botId !== 'string' || botId.length === 0) throw new Error('a bot id is required');
     if (enabled) this.off.delete(botId);
     else this.off.add(botId);
-    await this.save();
+    await this.save(() => (enabled ? null : 'Commands are off now, but this could not be saved: after a restart they would be on again.'));
   }
 }
 

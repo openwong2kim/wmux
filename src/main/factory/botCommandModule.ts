@@ -30,7 +30,7 @@ import { getBotFileRecords } from './botFileRecords';
 import { unlistedHeads, type BotCommandRule } from './botCommandAllow';
 import { parseCommandLine } from './botCommandFloor';
 import { BOT_COMMAND_LOG_TEXT_MAX, BotCommandLog, setBotCommandLog } from './botCommandLog';
-import { botCommandRuleRefusal, botCommandRuleText, getBotCommandRulesStore, type BotCommandRulesStore } from './botCommandRules';
+import { botCommandRuleRefusal, botCommandRuleText, CommandRulesNotSaved, getBotCommandRulesStore, type BotCommandRulesStore } from './botCommandRules';
 import { setBotExecDecisionSink } from './botExec';
 import { probeBotExecSupport, type BotExecSupport } from './botExecSandbox';
 import { getBotDirectory, getBotStore } from './botStore';
@@ -188,6 +188,7 @@ export function botCommandIpcHandlers(getWindow: () => BrowserWindow | null, dep
         changed(botId);
         return { ok: true };
       } catch (err) {
+        if (err instanceof CommandRulesNotSaved) changed(botId);
         return { ok: false, error: errorText(err, 'The switch could not be saved.') };
       }
     },
@@ -233,6 +234,7 @@ export function botCommandIpcHandlers(getWindow: () => BrowserWindow | null, dep
         changed(botId);
         return { ok: true };
       } catch (err) {
+        if (err instanceof CommandRulesNotSaved) changed(botId);
         return { ok: false, error: errorText(err, 'The rule could not be removed.') };
       }
     },
