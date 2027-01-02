@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
-import { RoomWriter } from '../roomWriter';
+import { RoomWriter, type RoomSearchPage } from '../roomWriter';
 import { searchWords } from '../roomSearchWords';
 
 const DAY = 86_400_000;
@@ -99,12 +99,12 @@ it('answers what it answered, and misses what it missed', () => {
     expect(QUESTIONS).toHaveLength(40);
     const answered = QUESTIONS.filter(([q, find]) => find !== null && hits(q).includes(find)).map(([q]) => q);
     expect(answered).toEqual(QUESTIONS.filter(([, , missed]) => !missed).map(([q]) => q));
-    expect(answered).toHaveLength(27);
+    expect(answered).toHaveLength(28);
     // Those on a later page are there.
     const all = (query: string): string[] => {
       const out: string[] = [];
       for (let before: number | undefined; ;) {
-        const r = writer.searchFor(BOT, WS, searchWords(query), { clock: () => 0, limit: 50, ...(before === undefined ? {} : { before }) }).next().value!;
+        const r = writer.searchFor(BOT, WS, searchWords(query), { clock: () => 0, limit: 50, ...(before === undefined ? {} : { before }) }).next().value as RoomSearchPage;
         out.push(...r.hits.map((h) => h.cardId));
         if (!r.hasMore) return out;
         before = r.nextBefore;

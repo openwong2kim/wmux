@@ -1724,7 +1724,7 @@ export class RoomWriter {
   searchReader(botId: string, workspaceId: string, turnThread?: ThreadId | null): (c: RoomCard) => boolean {
     const hidden = this.hiddenFrom(workspaceId, botId, turnThread);
     const kept = signedInStaysOut(botId);
-    return (c) => !isGuestSourcedCard(c) && !hidden(c) && !ownerOnlyHidden(c) && !(kept && cardMarkNews(botId, c.marks) === 'signedIn');
+    return (c) => !isGuestSourcedCard(c) && !hidden(c) && !ownerOnlyHidden(c, false) && !(kept && cardMarkNews(botId, c.marks) === 'signedIn');
   }
 
   /** What a search says of cards that may be missing. Not of those a full room
