@@ -193,6 +193,7 @@ fn where_from_env_on(
 mod tests {
     use super::*;
     use crate::js::js;
+    use crate::testenv;
 
     fn env() -> WhereEnv {
         WhereEnv {
@@ -323,11 +324,41 @@ mod tests {
         assert_eq!(parse_tmux_target(&js("none")), None);
     }
 
+    /// A fresh directory that is all of PATH while it is used; hold
+    /// `testenv::lock()` around it.
+    fn only_on_path(tag: &str) -> (std::path::PathBuf, testenv::SavedEnv) {
+        let dir = std::env::temp_dir().join(format!("wmux-tmux-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let saved = testenv::SavedEnv::new(&["PATH"]);
+        std::env::set_var("PATH", &dir);
+        (dir, saved)
+    }
+
     #[test]
-    fn a_tmux_query_without_tmux_is_nothing_and_quick() {
+    fn a_tmux_query_without_tmux_is_nothing() {
+        let _env = testenv::lock();
+        let (dir, _path) = only_on_path("none");
+        assert_eq!(query_tmux(None), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The bound starts once tmux has, and starting one took a busy runner a
+    /// second. So the time is held against how long this tmux would take.
+    #[cfg(unix)]
+    #[test]
+    fn a_tmux_that_does_not_answer_is_given_up() {
+        use std::os::unix::fs::PermissionsExt;
+        let _env = testenv::lock();
+        let (dir, _path) = only_on_path("silent");
+        let tmux = dir.join("tmux");
+        std::fs::write(&tmux, "#!/bin/sh\nexec /bin/sleep 60\n").unwrap();
+        std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
         let start = Instant::now();
-        // Whatever this host has, the answer comes within the bound.
-        let _ = query_tmux(None);
-        assert!(start.elapsed() < Duration::from_millis(1000));
+        assert_eq!(query_tmux(None), None);
+        let took = start.elapsed();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(took >= TMUX_QUERY_TIMEOUT, "it never ran: {took:?}");
+        assert!(took < Duration::from_secs(30), "{took:?}");
     }
 }

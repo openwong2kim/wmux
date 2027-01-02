@@ -70,7 +70,7 @@ export class GuestWorkspaceStore {
   constructor(private readonly opts: GuestWorkspaceStoreOptions) {
     this.now = opts.now ?? Date.now;
     this.log = opts.log ?? ((m) => console.warn(`[factory] ${m}`));
-    this.persister = createFilePersister(opts.file, () => ({ version: GUEST_WORKSPACES_VERSION, workspaces: Object.fromEntries([...this.flags].map(([ws, since]) => [ws, { since }])) }));
+    this.persister = createFilePersister(opts.file, () => ({ version: GUEST_WORKSPACES_VERSION, workspaces: Object.fromEntries([...this.flags].map(([ws, since]) => [ws, { since }])) }), { durable: true });
   }
 
   /** Read the file (missing → none flagged). A file that cannot be read,
