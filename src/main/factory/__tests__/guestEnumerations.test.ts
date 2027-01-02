@@ -225,9 +225,10 @@ function enclosing(n: ts.Node): string {
 function scan(): { bots: Set<string>; rooms: Set<string> } {
   const bots = new Set<string>();
   const rooms = new Set<string>();
+  const reads = new RegExp(`\\.(${[...ROOM_READS].join('|')})\\(`);
   for (const file of sources(path.join(ROOT, 'src/main'))) {
     const text = fs.readFileSync(file, 'utf8');
-    if (!/listEnabled|enabledBotsIncludingGuest|\.list(Removed)?\(|\.(read|find|get|threads|summary)\(/.test(text)) continue;
+    if (!/listEnabled|enabledBotsIncludingGuest|\.list(Removed)?\(/.test(text) && !reads.test(text)) continue;
     const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
     const rel = path.relative(ROOT, file).split(path.sep).join('/');
     const importsBotStore = /botStore'/.test(text);

@@ -1324,7 +1324,9 @@ describe('a bot whose conversation holds data from a signed-in task', () => {
       for (const read of [() => handleRoomRead({ threadId: 'general' }, asBot(a), s.deps), () => handleRoomSearch({ query: 'page', outside: true }, asBot(a), s.deps)]) {
         endConversation(a.id);
         startConversation(a.id, clean, { fresh: true });
-        expect(JSON.stringify(read())).not.toContain('"marks"');
+        const got = JSON.stringify(await read());
+        expect(got).toContain('What the page said');
+        expect(got).not.toContain('"marks"');
         expect(conversationMarks(a.id)).toEqual({ tainted: true, signedIn: false });
       }
       // A signed-in task's data marks whoever reads it.
