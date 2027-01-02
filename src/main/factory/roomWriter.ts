@@ -481,17 +481,20 @@ export function searchTerms(query: unknown): string[] {
   return [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))];
 }
 
-/** How long a bot's search takes at most, and how long in one go; the clock is
- *  looked at after so many cards. */
+/** How long a bot's search works at most, how long it takes with what others do
+ *  in between, and how long it works in one go; the clock is looked at after so
+ *  many cards. */
 const SEARCH_MAX_MS = 80;
+const SEARCH_WHOLE_MS = 1000;
 const SEARCH_SLICE_MS = 5;
 const SEARCH_LOOK = 8;
 /** Cards that hold the words as typed, from beyond a page that has none. */
 const TYPED_MAX = 3;
 
 /** A page of a search. `reached`: it ended for its time limit at a card of then;
- *  null where the bot read none so far. */
-export interface RoomSearchPage { hits: RoomSearchHit[]; nextBefore: number; hasMore: boolean; reached?: number | null; incomplete?: { upTo?: number } }
+ *  null where the bot read none so far. `further`: how many of the hits, the
+ *  last ones, are from beyond the page. */
+export interface RoomSearchPage { hits: RoomSearchHit[]; nextBefore: number; hasMore: boolean; reached?: number | null; further?: number; incomplete?: { upTo?: number } }
 
 const searchLimit = (limit: number | undefined): number => Math.max(1, Math.min(ROOM_LIMITS.SEARCH_MAX, Math.floor(limit ?? ROOM_LIMITS.SEARCH_DEFAULT)));
 
@@ -1674,13 +1677,14 @@ export class RoomWriter {
    *  last, beyond the limit; the paging does not count them.
    *
    *  Yields after each slice of SEARCH_SLICE_MS, for the caller to let others
-   *  run, and ends after SEARCH_MAX_MS: `reached` is then how far back it got,
+   *  run, and ends after SEARCH_MAX_MS of its own work: `reached` is then how far back it got,
    *  and `nextBefore` goes on from there. Where others ran, the hits are made
    *  again at the end: what the bot reads and what is masked may have changed. */
   *searchFor(botId: string, workspaceId: string, words: readonly SearchWord[], opts: { before?: number; limit?: number; turnThread?: () => ThreadId | null; clock?: () => number } = {}): Generator<void, RoomSearchPage> {
     const clock = opts.clock ?? (() => performance.now());
     const began = clock();
     let slice = began;
+    let worked = 0;
     const state = this.room(workspaceId);
     const before = typeof opts.before === 'number' && Number.isFinite(opts.before) ? opts.before : Infinity;
     if (!state || words.length === 0) return { hits: [], nextBefore: 0, hasMore: false };
@@ -1695,23 +1699,25 @@ export class RoomWriter {
     let paused = false;
     let last: RoomCard | null = null;
     let reached: { at: number | null; next: number } | null = null;
-    for (let i = cards.length - 1, looked = 1; i >= 0; i -= 1, looked += 1) {
+    for (let i = cards.length - 1, looked = 0; i >= 0; i -= 1) {
       const c = cards[i];
       if (c.seq >= before) continue;
       // Also for the cards it does not read: to tell that takes time as well.
-      if (looked % SEARCH_LOOK === 0) {
+      if (looked > 0 && looked % SEARCH_LOOK === 0) {
         const at = clock();
-        if (at - began > SEARCH_MAX_MS) {
+        if (worked + at - slice > SEARCH_MAX_MS || at - began > SEARCH_WHOLE_MS) {
           // On from the last card the bot reads, where there was one.
           reached = last ? { at: last.at, next: last.seq } : { at: null, next: c.seq + 1 };
           break;
         }
         if (at - slice > SEARCH_SLICE_MS) {
           paused = true;
+          worked += at - slice;
           yield;
           slice = clock();
         }
       }
+      looked += 1;
       if (!reads(c)) continue;
       last = c;
       const hit = wordsHit(c, words);
@@ -1727,13 +1733,17 @@ export class RoomWriter {
     }
     const page = hits[hits.length - 1]?.seq ?? 0;
     const stopped = reached !== null && hits.length < limit;
-    let all = [...hits, ...further];
+    let all = hits;
+    let beyond = further;
     if (paused) {
       const readsNow = this.searchReader(botId, workspaceId, opts.turnThread?.());
-      all = all.flatMap((h) => { const c = state.byId.get(h.cardId); return (c && readsNow(c) && wordsHit(c, words)?.hit) || []; });
+      const again = (h: RoomSearchHit): RoomSearchHit | [] => { const c = state.byId.get(h.cardId); return (c && readsNow(c) && wordsHit(c, words)?.hit) || []; };
+      all = hits.flatMap(again);
+      beyond = further.flatMap(again);
     }
     return {
-      hits: all,
+      hits: [...all, ...beyond],
+      ...(beyond.length > 0 ? { further: beyond.length } : {}),
       nextBefore: stopped ? reached!.next : page,
       hasMore: hasMore || reached !== null,
       ...(stopped ? { reached: reached!.at } : {}),

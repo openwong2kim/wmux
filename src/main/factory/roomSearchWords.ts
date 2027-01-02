@@ -24,8 +24,10 @@ function cut(word: string, ending: RegExp): string {
 
 /** Marks around a word of a question; not those a name has (.env, c++). */
 const MARKS = /^["'“”‘’([]+|["'“”‘’)\],.?!;:…]+$/g;
-/** A word that asks and stands in no answer, and a title that stands alone. */
-const ASKS = /^(?:(?:누구|누가|언제|어디|무엇|무슨|뭐|뭘|얼마나|얼마|왜|어떻게|어떤|어느|몇)(?:시|번|개|명|월|일|분)?(?:에게서|에서|에게|한테|까지|부터|으로|이랑|랑|하고|이에요|예요|에요|이죠|죠|인가요|인가|인지|인데|입니까|였더라|더라|였나요|였나|였지|였어|쯤|에|서|로|가|를|을|이|의|은|는|도|야|지)*|(?:who|when|where|what|which|why|how)(?:['’]?s)?|씨|님)$/;
+/** A word that asks and stands in no answer, and a title that stands alone. Its
+ *  endings are so few at most: 에서 is also 에 and 서, and without a bound the
+ *  ways to read a long word double with each. */
+const ASKS = /^(?:(?:누구|누가|언제|어디|무엇|무슨|뭐|뭘|얼마나|얼마|왜|어떻게|어떤|어느|몇)(?:시|번|개|명|월|일|분)?(?:에게서|에서|에게|한테|까지|부터|으로|이랑|랑|하고|이에요|예요|에요|이죠|죠|인가요|인가|인지|인데|입니까|였더라|더라|였나요|였나|였지|였어|쯤|에|서|로|가|를|을|이|의|은|는|도|야|지){0,4}|(?:who|when|where|what|which|why|how)(?:['’]?s)?|씨|님)$/;
 
 /** What is left of a query's word, one ending less each time; the last is
  *  what it is looked for by. Each is a piece of it. Pure. */
