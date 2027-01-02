@@ -72,7 +72,7 @@ describe('ROOM_MESSAGE', () => {
   it('says whose chat it is, as the Bots list\'s search does', () => {
     const own = say(`group:${GROUP}`, 'in the group');
     const room = say('general', 'in the room');
-    const work = say('handoff:h-1', 'work', { refs: { threadId: DM } });
+    const work = say('handoff:h-1', 'work', { kind: 'fact', actor: { kind: 'system' }, refs: { handoffId: 'h-1', botId: BOT, threadId: DM } });
     expect(get(own.id)).toMatchObject({ conversation: { kind: 'group', id: GROUP } });
     expect(get(work.id)).toMatchObject({ conversation: { kind: 'bot', id: BOT }, threadId: 'handoff:h-1' });
     expect(get(room.id)).toMatchObject({ ok: true, conversation: null });

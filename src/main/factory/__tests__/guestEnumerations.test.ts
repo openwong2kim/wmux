@@ -172,7 +172,7 @@ const ROOM_READ_CALLERS: Record<string, Why> = {
   'src/main/ipc/handlers/room.handler.ts#linkedMessage': { kind: 'owner', why: 'the message a link in the owner\'s chat names, main window only' },
   'src/main/ipc/handlers/room.handler.ts#run': { kind: 'owner', why: 'the owner\'s room view' },
   'src/main/phone/PhoneFactory.ts#conversationWork': { kind: 'owner', why: 'the owner\'s phone' },
-  'src/main/phone/PhoneFactory.ts#handlePhoneRoomCommand': { kind: 'owner', why: 'the owner\'s phone; a guest\'s read goes through handleGuestCards, flag checked' },
+  'src/main/phone/PhoneFactory.ts#roomCommandReply': { kind: 'owner', why: 'the owner\'s phone; a guest\'s read goes through handleGuestCards, flag checked' },
   'src/main/phone/PhoneFactory.ts#newestMessage': { kind: 'owner', why: 'the owner\'s phone' },
   'src/main/phone/PhoneFactory.ts#openQuestionsIn': { kind: 'owner', why: 'the owner\'s phone' },
   'src/main/phone/BotPromptPushFeed.ts#openBotPromptRows': { kind: 'closed', why: 'the owner\'s phone push; listEnabled leaves guest workspaces out' },
