@@ -107,7 +107,7 @@ export async function lookTall<P extends TallLookPane>(deps: TallLookDeps<P>): P
       await drawn(() => deps.pane() === pane);
     }
     // Without a clear the drawing says nothing about the cells it leaves out.
-    return whole !== null && undisturbed() && whole.includes('\x1b[2J') ? { cols, output: whole } : null;
+    return whole !== null && undisturbed() && whole.includes(CLEAR) ? { cols, output: whole } : null;
   } catch {
     // The PTY ended meanwhile.
     return null;
@@ -117,8 +117,8 @@ export async function lookTall<P extends TallLookPane>(deps: TallLookDeps<P>): P
   }
 }
 
-/** A frame that starts with a clear: the whole screen anew. */
-const WHOLE_FRAME = `${FRAME_BEGIN}\x1b[2J`;
+/** Where the whole screen is drawn anew. */
+const CLEAR = '\x1b[2J';
 /* eslint-disable no-control-regex -- terminal output is made of them */
 /** What only draws: links, frame marks, cursor moves, erasing, scrolling, colours, text and its line breaks. */
 const DRAWS = /\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[\?2026[hl]|\x1b\[[\d;:]*[A-HJ-MPSTX@`adefm]|[\r\n\b\t]|[^\x00-\x1f\x7f]+/;
@@ -128,17 +128,18 @@ const SAYS = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b\[[
 const PIECES = new RegExp(`(${DRAWS.source})|${SAYS.source}`, 'gu');
 
 /**
- * The output of a look without what was drawn before its last whole frame, which
- * is the one at the pane's own size and paints over all of it. What is no
- * drawing stays, in order: titles, bells, notifications, modes, queries. With no
- * such frame, all of it stays.
+ * The output of a look without what was drawn before its last clear: after that
+ * comes the screen at the pane's own size, which paints over all of it, handed on
+ * as one frame (in a pane Claude does not frame its drawings, and a viewer could
+ * paint half of one). What is no drawing stays, in order: titles, bells,
+ * notifications, modes, queries. With no clear, all of it stays.
  */
 export function withoutTallDrawing(output: string): string {
-  const last = output.lastIndexOf(WHOLE_FRAME);
-  if (last <= 0 || output.indexOf(FRAME_END, last) < 0) return output;
+  const last = output.lastIndexOf(CLEAR);
+  if (last < 0) return output;
   let kept = '';
   for (const [piece, draws] of output.slice(0, last).matchAll(PIECES)) if (draws === undefined) kept += piece;
-  return kept + output.slice(last);
+  return `${kept}${FRAME_BEGIN}${output.slice(last).replaceAll(FRAME_BEGIN, '').replaceAll(FRAME_END, '')}${FRAME_END}`;
 }
 
 /** `↑ 165 more lines`: stands in a blank row of a dialog that does not fit. */

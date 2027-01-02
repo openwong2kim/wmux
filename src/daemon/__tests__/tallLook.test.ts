@@ -221,17 +221,18 @@ it('a drawing without a clear says nothing about the cells it leaves out', async
 });
 
 describe('withoutTallDrawing', () => {
+  const bare = (text: string): string => `\x1b[2J\x1b[H${text}`;
   const small = frame('\x1b[1;1Hsmall\x1b[39m');
-  it('leaves out every drawing before the last whole frame, and nothing else', () => {
+
+  it.each([['in frames', frame], ['without', bare]])('leaves out every drawing before the last clear, and nothing else (%s)', (_label, draw) => {
     const modes = '\x1b[?1000h\x1b[?1006h';
-    expect(withoutTallDrawing(`${modes}${frame('\x1b[1000;1H\x1b[38;5;246mtall │ é\r\n\x1b[2K')}${modes}${small}`)).toBe(`${modes}${modes}${small}`);
+    expect(withoutTallDrawing(`${modes}${draw('\x1b[1000;1H\x1b[38;5;246mtall │ é\r\n\x1b[2K')}${modes}${draw('\x1b[1;1Hsmall\x1b[39m')}`)).toBe(`${modes}${modes}${small}`);
     const said = ['\x1b]0;title\x07', '\x07', '\x1b]9;done\x1b\\', '\x1b]52;c;YQ==\x07', '\x1b]133;C\x07', '\x1b[16t', '\x1b[c', '\x1b[?25l', '\x1b[?2004l', '\x1b[>1u', '\x1b[2;30r', '\x1b7', '\x1bPq data\x1b\\', '\x1b_x\x1b\\', '\x0e'];
-    for (const s of said) expect(withoutTallDrawing(`a${s}b${frame(`c${s}d`)}${small}after`), JSON.stringify(s)).toBe(`${s}${s}${small}after`);
+    for (const s of said) expect(withoutTallDrawing(`a${s}b${draw(`c${s}d`)}${draw('e')}after${s}`), JSON.stringify(s)).toBe(`${s}${s}${frame(`eafter${s}`)}`);
   });
-  it('leaves all of it when the small screen was not drawn whole again', () => {
-    for (const all of [frame('tall'), 'text', '', `${frame('tall')}\x1b[?2026h1\x1b[?2026l`, `tall${small.slice(0, -4)}`]) {
-      expect(withoutTallDrawing(all)).toBe(all);
-    }
+
+  it('leaves all of it when nothing was drawn anew', () => {
+    for (const all of ['text', '', '\x1b[?2026h1\x1b[?2026l']) expect(withoutTallDrawing(all)).toBe(all);
   });
 });
 
