@@ -23,6 +23,8 @@ const tags = ['a', 'b', 'c', 'd', 'e'];
 const cases = {
   lead: { calls: tags.map(call) },
   agent: { agent: tags.map(call), calls: [] },
+  // The agent asks only after a while.
+  late: { agent: [{ tool: 'Bash', input: { command: 'sleep 12', description: 'Wait' } }, call('a')], calls: [] },
 };
 
 async function world(name, act) {
@@ -34,10 +36,10 @@ async function world(name, act) {
   const plugin = path.join(repo, 'integrations', 'claude');
   const hooks = JSON.parse(fs.readFileSync(path.join(plugin, 'hooks', 'hooks.json'), 'utf8').replaceAll('${CLAUDE_PLUGIN_ROOT}', plugin)).hooks;
   delete hooks.PreToolUse; // the gate for phones asks before the dialog, and is a thing of its own
-  fs.writeFileSync(path.join(conf, 'settings.json'), JSON.stringify({ hooks }));
+  fs.writeFileSync(path.join(conf, 'settings.json'), JSON.stringify({ hooks, permissions: { allow: ['Bash(sleep *)'] } }));
   const talk = {}; const seen = []; const server = await startStandIn(cases, seen, talk);
   const start = path.join(home, 'start.sh');
-  fs.writeFileSync(start, `#!/bin/sh\nexport HOME='${home}' CLAUDE_CONFIG_DIR='${conf}' ANTHROPIC_BASE_URL=http://127.0.0.1:${server.address().port} ANTHROPIC_API_KEY=${key} CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 DISABLE_AUTOUPDATER=1 HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1\nexec '${path.join(home, 'claude')}' --permission-mode default\n`, { mode: 0o755 });
+  fs.writeFileSync(start, `#!/bin/sh\nexport HOME='${home}' CLAUDE_CONFIG_DIR='${conf}' ANTHROPIC_BASE_URL=http://127.0.0.1:${server.address().port} ANTHROPIC_API_KEY=${key} CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 DISABLE_AUTOUPDATER=1 EDITOR='${home}/editor.sh' VISUAL='${home}/editor.sh' HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1\nexec '${path.join(home, 'claude')}' --permission-mode default\n`, { mode: 0o755 });
   fs.symlinkSync(claude, path.join(home, 'claude'));
   const bundle = path.join(repo, 'dist', 'daemon-bundle', 'index.js');
   const env = { PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', SHELL: '/bin/sh', TMPDIR: home, WMUX_DATA_SUFFIX: SUFFIX };
@@ -136,7 +138,7 @@ function sizes(pid) {
 }
 const looksOf = (seen) => seen.flatMap((s, i) => (s.size === `${COLS}x1000` && seen[i + 1] ? [Math.round(seen[i + 1].at - s.at)] : []));
 
-async function begin(w, name, exec = 'exec ') {
+async function begin(w, name, exec = 'exec ', wait = true) {
   await w.rpc('daemon.createSession', { id: 'pane', cmd: '/bin/sh', cwd: w.proj, cols: COLS, rows: ROWS });
   const v = await w.viewer();
   await until('shell', () => v.grid().some((r) => r.trim()));
@@ -147,11 +149,26 @@ async function begin(w, name, exec = 'exec ') {
   await until('box', () => v.grid().some((r) => /^[❯>]/.test(r)) && v.grid().some((r) => /Claude Code/.test(r)));
   await sleep(1500);
   v.s.write(`case ${name}`); await until('typed', () => v.grid().some((r) => r.includes(`case ${name}`))); await sleep(1000); v.s.write('\r');
-  await until('dialog', () => v.grid().some((r) => /esc to cancel/i.test(r)));
+  if (wait) await until('dialog', () => v.grid().some((r) => /esc to cancel/i.test(r)));
   return { v, pid: await until('pid', () => pidOf(w.home)) };
 }
 const offered = (w) => until('card with Allow', async () => { const c = await w.card(); return c?.choices ? c : null; });
 const allow = async (w, c) => { await sleep(Math.max(0, 1700 - (Date.now() - (c.createdAt ?? 0)))); return w.phone('POST', `/api/approvals/${c.id}`, { decision: 'approve', choiceKey: '1', promptFingerprint: c.promptFingerprint }); };
+
+async function move(w, name, before) {
+    const { v, pid } = await begin(w, 'agent'); const s = sizes(pid); const shown = v.grid().join('\n');
+    if (!before) for (;;) { const x = await Promise.race([s.next(), sleep(30_000).then(() => null)]); if (!x) throw new Error('no look'); if (x[1] === 1000) break; }
+    const next = { file: process.execPath, args: [w.bundle], env: { WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
+    const r = await w.rpc('daemon.handOver', { next });
+    await until('next daemon', async () => (await w.rpc('daemon.ping')).spawnedByVersion === '99.0.0');
+    await sleep(1500);
+    const again = await w.viewer(); await sleep(1500);
+    say(name, { status: r.status, reason: r.reason, panes: r.panes }, 'sizes', s.seen.map((x) => x.size), 'ends at', s.now()?.join('x'), 'same screen', again.grid().join('\n') === shown, 'program lives', (() => { try { process.kill(pid, 0); return true; } catch { return false; } })());
+    say(name, 'normal buffer', v.history().normal, again.history().normal); s.stop();
+  
+    // The next daemon goes on with the card.
+    const c = await until('card in the next daemon', async () => (await w.card())?.choices, 8_000).catch(() => null); say(name, 'card in the next daemon', !!c);
+}
 
 const trials = {
   /** Five tall dialogs allowed one after the other: ten looks. */
@@ -194,17 +211,9 @@ const trials = {
     await until('ran', () => fs.existsSync(path.join(w.proj, 'made-a')));
     say('resize', 'allowed after it', r.status); s.stop();
   },
-  move: async (w) => {
-    const { v, pid } = await begin(w, 'agent'); const s = sizes(pid); const shown = v.grid().join('\n');
-    for (;;) { const x = await Promise.race([s.next(), sleep(30_000).then(() => null)]); if (!x) throw new Error('no look'); if (x[1] === 1000) break; }
-    const next = { file: process.execPath, args: [w.bundle], env: { WMUX_SPAWNED_BY_VERSION: '99.0.0' } };
-    const r = await w.rpc('daemon.handOver', { next });
-    await until('next daemon', async () => (await w.rpc('daemon.ping')).spawnedByVersion === '99.0.0');
-    await sleep(1500);
-    const again = await w.viewer(); await sleep(1500);
-    say('move', { status: r.status, reason: r.reason, panes: r.panes }, 'sizes', s.seen.map((x) => x.size), 'ends at', s.now()?.join('x'), 'same screen', again.grid().join('\n') === shown, 'program lives', (() => { try { process.kill(pid, 0); return true; } catch { return false; } })());
-    say('move', 'normal buffer', v.history().normal, again.history().normal); s.stop();
-  },
+  move: (w) => move(w, 'move', false),
+  /** The handover asked for just before the look would begin. */
+  movebefore: (w) => move(w, 'movebefore', true),
   crash: async (w) => {
     const { pid } = await begin(w, 'agent'); const s = sizes(pid);
     for (;;) { const x = await Promise.race([s.next(), sleep(30_000).then(() => null)]); if (!x) throw new Error('no look'); if (x[1] === 1000) break; }
@@ -227,6 +236,27 @@ const trials = {
     fs.writeFileSync(path.join(out, 'restart.txt'), all.lines);
   },
   /** Programs that listen to their size, one with a permission dialog's very text and a hook that names the pane. */
+  /** An editor Claude itself opens (Ctrl+G), in its own process group, with the very screen of the dialog in it when the agent asks. */
+  ctrlg: async (w) => {
+    const text = path.join(w.home, 'dialog.txt'); const ed = ['vim', 'vi'].find((x) => { try { execFileSync('/bin/sh', ['-c', `command -v ${x}`]); return true; } catch { return false; } });
+    const node = path.join(w.home, 'show.cjs'); const heard = path.join(w.home, 'heard');
+    // Stands for the worst editor: it shows the dialog row by row, on the alternate screen, and notes each size it hears of.
+    fs.writeFileSync(node, `const fs=require('fs');process.stdin.setRawMode?.(true);process.stdin.resume();process.stdin.on('data',d=>{if(String(d).includes('Q')){process.stdout.write('\\x1b[?1049l');process.exit()}});process.stdout.write('\\x1b[?1049h\\x1b[2J\\x1b[H'+fs.readFileSync('${text}','utf8').split('\\n').join('\\r\\n'));process.stdout.on('resize',()=>fs.appendFileSync('${heard}',process.stdout.rows+'\\n'));setInterval(()=>{},1000);`);
+    for (const mode of ['plain', 'shows the dialog']) {
+      if (mode === 'plain' && !ed) { say('ctrlg', 'no vim here'); continue; }
+      fs.writeFileSync(path.join(w.home, 'editor.sh'), mode === 'plain' ? `#!/bin/sh\nexec ${ed} "$@"\n` : `#!/bin/sh\nexec '${process.execPath}' '${node}'\n`, { mode: 0o755 });
+      fs.writeFileSync(text, fs.existsSync(path.join(out, 'real-dialog.txt')) ? fs.readFileSync(path.join(out, 'real-dialog.txt')) : '');
+      await w.rpc('daemon.destroySession', { id: 'pane' }).catch(() => null); await sleep(500); for (const f of fs.readdirSync(w.proj)) fs.rmSync(path.join(w.proj, f), { force: true });
+      const { v, pid } = await begin(w, 'late', 'exec ', false); await until('at rest', () => v.grid().some((r) => /Waiting for 1 background|background agent/.test(r))); await sleep(500);
+      const s = sizes(pid); v.s.write('some words'); await sleep(300); v.s.write('\x07'); await sleep(3000);
+      const opened = v.grid().slice(0, 3).join(' / '); await sleep(16_000); const screen = v.grid().join('\n'); const c = await w.card();
+      const group = execFileSync('ps', ['-axo', 'pid=,pgid=,tpgid=,command='], { encoding: 'utf8' }).split('\n').filter((l) => / (vim?|.*show\.cjs)/.test(l) && !/start\.sh|ps -ax/.test(l)).map((l) => l.trim().split(/\s+/).slice(0, 3).join(':'));
+      say('ctrlg', mode, 'claude', pid, 'editor pid:pgid:tpgid', group, 'screen', opened, 'ends', screen.split('\n').slice(-3), 'asked', /PermissionRequest|terminal prompt/.test(w.log()), 'card', c ? c.choices?.length ?? 0 : null, 'sizes', s.seen.map((x) => x.size), 'heard', fs.existsSync(heard) ? fs.readFileSync(heard, 'utf8') : '');
+      v.s.write(mode === 'plain' ? '\x1b:q!\r' : 'Q'); await sleep(1500); await until('dialog after it', () => v.grid().some((r) => /esc to cancel/i.test(r)), 15_000).catch(() => null);
+      if (!fs.existsSync(path.join(out, 'real-dialog.txt'))) fs.writeFileSync(path.join(out, 'real-dialog.txt'), v.grid().join('\n'));
+      const later = await until('its card', async () => (await w.card())?.choices, 20_000).catch(() => null); say('ctrlg', mode, 'after the editor: dialog', v.grid().some((r) => /esc to cancel/i.test(r)), 'Allow', !!later, 'sizes', s.seen.map((x) => x.size)); s.stop();
+    }
+  },
   /** An editor in the pane beside, and one opened over Claude's dialog while the request is pending. */
   over: async (w) => {
     const have = ['vim', 'vi', 'less'].filter((x) => { try { execFileSync('/bin/sh', ['-c', `command -v ${x}`]); return true; } catch { return false; } });
