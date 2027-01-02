@@ -33,6 +33,7 @@ async function world(name, act) {
   fs.writeFileSync(path.join(conf, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, theme: 'dark', customApiKeyResponses: { approved: [key.slice(-20)], rejected: [] }, projects: { [proj]: { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true } } }));
   const plugin = path.join(repo, 'integrations', 'claude');
   const hooks = JSON.parse(fs.readFileSync(path.join(plugin, 'hooks', 'hooks.json'), 'utf8').replaceAll('${CLAUDE_PLUGIN_ROOT}', plugin)).hooks;
+  delete hooks.PreToolUse; // the gate for phones asks before the dialog, and is a thing of its own
   fs.writeFileSync(path.join(conf, 'settings.json'), JSON.stringify({ hooks }));
   const talk = {}; const seen = []; const server = await startStandIn(cases, seen, talk);
   const start = path.join(home, 'start.sh');
@@ -40,7 +41,7 @@ async function world(name, act) {
   fs.symlinkSync(claude, path.join(home, 'claude'));
   const bundle = path.join(repo, 'dist', 'daemon-bundle', 'index.js');
   const env = { PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', SHELL: '/bin/sh', TMPDIR: home, WMUX_DATA_SUFFIX: SUFFIX };
-  const daemons = []; const sockets = [];
+  const daemons = []; const sockets = []; const views = [];
   const read = (f) => fs.readFileSync(path.join(wmux, f), 'utf8').trim();
   const rpc = async (method, params = {}) => {
     const s = net.connect(read('daemon-pipe'));
@@ -61,13 +62,12 @@ async function world(name, act) {
     await rpc('daemon.attachSession', { id: 'pane' });
     const term = new Terminal({ cols: COLS, rows, scrollback: 5000, allowProposedApi: true }); term.loadAddon(new Unicode11Addon()); term.unicode.activeVersion = '11';
     const s = net.connect(path.join(wmux, 'session-pane.sock')); sockets.push(s);
-    const v = { term, s, live: '', draws: 0, blank: 0 };
+    const v = { term, s, live: '' }; views.push(v);
     await new Promise((r, j) => { s.once('connect', r); s.once('error', j); });
-    s.on('data', (d) => { v.live += d.toString('latin1'); term.write(d); });
+    s.on('data', (d) => { const t = d.toString('latin1').replace(/WMUX_FLUSH_DONE:[0-9a-f]+(?:\r?\n)?/, ''); v.live += t; term.write(Buffer.from(t, 'latin1')); });
     s.write(`${read('daemon-auth-token')}\n`);
     // Every painted state: a flicker would be a state that is neither the one before nor the one after.
-    v.states = []; term.onRender?.(() => { const x = v.grid().join('\n'); if (x !== v.states.at(-1)) v.states.push(x); });
-    term.onWriteParsed(() => { const x = v.grid().join('\n'); if (x !== v.states.at(-1)) v.states.push(x); });
+    v.states = []; term.onWriteParsed(() => { if (term.modes.synchronizedOutputMode) return; const x = v.grid().join('\n'); if (x !== v.states.at(-1)) v.states.push(x); });
     v.cells = () => { const b = term.buffer.active; const o = []; for (let y = 0; y < term.rows; y++) { const l = b.getLine(b.baseY + y); for (let x = 0; x < COLS; x++) { const c = l?.getCell(x); o.push(c ? [c.getChars(), c.getFgColor(), c.getBgColor(), c.isBold(), c.isDim(), c.isInverse()].join() : ''); } } return o.join('|'); };
     v.grid = () => { const b = term.buffer.active; return Array.from({ length: term.rows }, (_, i) => b.getLine(b.baseY + i)?.translateToString(true) ?? ''); };
     v.history = () => { const n = term.buffer.normal; const lines = Array.from({ length: n.length }, (_, i) => n.getLine(i)?.translateToString(true) ?? ''); return { type: term.buffer.active.type, normal: n.length, alternate: term.buffer.alternate.length, baseY: term.buffer.active.baseY, lines: lines.join('\n') }; };
@@ -88,7 +88,7 @@ async function world(name, act) {
   try {
     await act({ home, wmux, proj, rpc, daemon, first, viewer, phone, card, log, start, bundle, env, daemons, base });
   } catch (e) {
-    say(name, 'FAILED', e.message, '\n' + log().split('\n').filter((l) => /approval|error|warn/i.test(l)).slice(-25).join('\n'));
+    say(name, 'FAILED', e.message, '\n' + (views.at(-1)?.grid().join('\n') ?? '') + '\n' + log().split('\n').filter((l) => /approval|error|warn/i.test(l)).slice(-25).join('\n'));
     process.exitCode = 1;
   } finally {
     fs.writeFileSync(path.join(out, `${name}.daemon.log`), log());
@@ -100,6 +100,7 @@ async function world(name, act) {
   }
 }
 
+function diff(name, what, a, b) { const x = a.split('\n'); const y = (b ?? '').split('\n'); const o = []; for (let i = 0; i < Math.max(x.length, y.length) && o.length < 6; i++) if (x[i] !== y[i]) o.push([i, x[i], y[i]]); say(name, 'diff', what, x.length, y.length, o); }
 const pidOf = (home) => Number(execFileSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' }).split('\n').find((l) => l.includes(path.join(home, 'claude')) && !/ps -axo|hooks/.test(l))?.trim().split(/\s+/)[0]);
 /** The size the program sees, read from its terminal every millisecond or so. */
 function sizes(pid) {
@@ -122,7 +123,7 @@ async function begin(w, name) {
   v.s.write(`exec '${w.start}'\r`);
   await until('box', () => v.grid().some((r) => /^[❯>]/.test(r)) && v.grid().some((r) => /Claude Code/.test(r)));
   await sleep(1500);
-  v.s.write(`case ${name}`); await until('typed', () => v.grid().some((r) => r.includes(`case ${name}`))); v.s.write('\r');
+  v.s.write(`case ${name}`); await until('typed', () => v.grid().some((r) => r.includes(`case ${name}`))); await sleep(1000); v.s.write('\r');
   await until('dialog', () => v.grid().some((r) => /esc to cancel/i.test(r)));
   return { v, pid: await until('pid', () => pidOf(w.home)) };
 }
@@ -139,6 +140,7 @@ const trials = {
       const shown = v.grid().join('\n'); v.states.length = 0;
       const c = await offered(w); await sleep(300);
       const same = v.grid().join('\n') === shown; const states = v.states.filter((x) => x !== shown).length;
+      if (states) diff(name, `state while ${tag} waits`, shown, v.states.find((x) => x !== shown));
       const r = await allow(w, c);
       all.push({ tag, same, otherStates: states, status: r.status, body: r.body?.error });
       await until(`ran ${tag}`, () => fs.existsSync(path.join(w.proj, `made-${tag}`)));
@@ -149,6 +151,8 @@ const trials = {
     say(name, 'history before/after', { ...before, lines: undefined }, { ...after, lines: undefined }, 'same lines', before.lines === after.lines);
     const again = await w.viewer(); await sleep(1500);
     say(name, 'a new viewer: same screen', again.grid().join('\n') === v.grid().join('\n'), 'same cells', again.cells() === v.cells(), 'normal buffer', again.history().normal, 'same lines', again.history().lines === after.lines);
+    fs.writeFileSync(path.join(out, `${name}.live`), v.live, 'latin1'); fs.writeFileSync(path.join(out, `${name}.again`), again.live, 'latin1');
+    diff(name, 'new viewer screen', v.grid().join('\n'), again.grid().join('\n')); diff(name, 'new viewer history', after.lines, again.history().lines);
     say(name, 'tall text in what viewers got', v.live.includes('\x1b[1000;1H') || again.live.includes('\x1b[1000;1H'));
   }])),
   resize: async (w) => {
