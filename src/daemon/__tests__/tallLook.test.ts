@@ -206,6 +206,13 @@ describe('the size goes back', () => {
   });
 });
 
+it('a frame that pauses is waited for to its end', async () => {
+  p = makePane(null);
+  vi.advanceTimersByTime(10_000);
+  p.on.resize = () => { setTimeout(() => p.feed('\x1b[?2026h\x1b[2Jthe first part'), 10); setTimeout(() => p.feed(' and the rest\x1b[?2026l'), 150); };
+  expect((await settle(p.look()) as { output: string }).output).toContain('the first part and the rest');
+});
+
 it('a drawing without a clear says nothing about the cells it leaves out', async () => {
   p = makePane(null);
   vi.advanceTimersByTime(10_000);

@@ -156,6 +156,8 @@ describe.each(['agent-60', 'lead-60'] as const)('a dialog taller than its pane (
     await never.hook();
     await never.withoutAllow();
     await never.registry.followReplacedPrompt('pty-a');
+    await never.registry.expireForSession('pty-a', 'screen-cleared', 'terminal_prompt');
+    await never.registry.noteTerminalPrompt({ sessionId: 'pty-a', agent: 'claude', source: 'detector' });
     expect(never.h.looks).toBe(3);
   });
 
