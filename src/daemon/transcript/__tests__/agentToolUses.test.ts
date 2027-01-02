@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AgentToolUsesReader, READ_BYTES_MAX } from '../agentToolUses';
+import { AgentToolUsesReader, READ_BYTES_MAX, type TranscriptCalls } from '../agentToolUses';
 import type { PendingToolUse } from '../pendingToolUse';
 
 const side = { isSidechain: true };
@@ -33,9 +33,11 @@ function write(name: string, entries: unknown[], tail = ''): string {
   return file;
 }
 const agent = (id: string, entries: unknown[], tail = '') => write(`s1/subagents/agent-${id}.jsonl`, entries, tail);
+const calls = (of: TranscriptCalls) => (of === 'unreadable' ? of : of.waiting);
+/** What waits, by the reader. */
 const read = async (reader = new AgentToolUsesReader()) => {
   const { lead: own, agents } = await reader.read(lead);
-  return { lead: own, agents: agents === 'unreadable' ? agents : Object.fromEntries(agents) };
+  return { lead: calls(own), agents: agents === 'unreadable' ? agents : Object.fromEntries([...agents].map(([id, of]) => [id, calls(of)])) };
 };
 const one = async (id: string, entries: unknown[], tail = '') => {
   agent(id, entries, tail);
@@ -53,8 +55,8 @@ describe('the calls one transcript waits for', () => {
 
   it('are read back to where that message starts, however long they are', async () => {
     const long = 'x'.repeat(2 * 1024 * 1024);
-    const calls = await one('a', [prompt, call('a0', 'y'.repeat(200_000)), result('a0'), call('a1', 'hidden', 'm'), result('a0'), call('a2', long, 'm')]);
-    expect((calls as readonly PendingToolUse[]).map((c) => c.id)).toEqual(['a1', 'a2']);
+    const found = await one('a', [prompt, call('a0', 'y'.repeat(200_000)), result('a0'), call('a1', 'hidden', 'm'), result('a0'), call('a2', long, 'm')]);
+    expect((found as readonly PendingToolUse[]).map((c) => c.id)).toEqual(['a1', 'a2']);
   });
 
   it('are not known when something may hide one', async () => {
@@ -69,6 +71,18 @@ describe('the calls one transcript waits for', () => {
     setTimeout(() => { fs.writeFileSync(file, `${JSON.stringify(prompt)}\n${JSON.stringify(call('a1', 'one'))}\n`); }, 30);
     expect((await read()).agents).toEqual({ a: [waits('a1', 'one')] });
     expect(await one('b', [prompt], '{"type":"assis')).toBe('unreadable');
+  });
+
+  it('are told from those with a result, and when that and the message came', async () => {
+    const [began, came] = ['2027-01-02T10:00:00.500Z', '2027-01-02T10:00:09.000Z'];
+    agent('a', [{ ...call('a0', 'before'), timestamp: '2027-01-02T09:00:00.000Z' }, result('a0'), { ...call('a1', 'one', 'm'), timestamp: began },
+      { ...call('a2', 'two', 'm'), timestamp: '2027-01-02T10:00:01.000Z' }, { ...result('a1'), timestamp: came }]);
+    agent('b', [call('b1', 'x'), result('b1')]);
+    const { agents } = await new AgentToolUsesReader().read(lead);
+    expect(Object.fromEntries(agents as Map<string, TranscriptCalls>)).toEqual({
+      a: { waiting: [waits('a2', 'two')], done: [{ ...waits('a1', 'one'), at: Date.parse(came) }], since: Date.parse(began) },
+      b: { waiting: [], done: [waits('b1', 'x')] },
+    });
   });
 
   it('of a lead are not those of a subagent in its transcript', async () => {
@@ -150,6 +164,6 @@ describe('reading them again', () => {
     for (let i = 0; i < files; i++) agent(`n${i}`, [prompt, call(`c${i}`, long), result(`c${i}`)]);
     expect(Object.values((await read(reader)).agents)).toContain('unreadable');
     await read(reader);
-    expect(new Set(Object.values((await read(reader)).agents).map((calls) => JSON.stringify(calls)))).toEqual(new Set(['[]']));
+    expect(new Set(Object.values((await read(reader)).agents).map((of) => JSON.stringify(of)))).toEqual(new Set(['[]']));
   });
 });

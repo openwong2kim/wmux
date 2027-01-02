@@ -25,13 +25,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { contentBlocks, isObject, type PendingToolUse } from './pendingToolUse';
 
-/** The calls that wait in one transcript, oldest first. */
-export type WaitingCalls = readonly PendingToolUse[] | 'unreadable';
+/** The calls of one transcript's last assistant message: those before it all have their results. */
+export interface LastCalls {
+  /** Without a result yet, oldest first. A call is written a moment after its PermissionRequest: one that is not here may still wait. */
+  waiting: readonly PendingToolUse[];
+  /** With one, and when it came (ms; absent when the entry does not say). */
+  done: ReadonlyArray<PendingToolUse & { at?: number }>;
+  /** When the message began (ms): what was asked before is over. Absent with no message, or no time. */
+  since?: number;
+}
+export type TranscriptCalls = LastCalls | 'unreadable';
 
 export interface SessionToolUses {
-  lead: WaitingCalls;
+  lead: TranscriptCalls;
   /** Every subagent's, by its id; `unreadable` when not all of them are known. */
-  agents: ReadonlyMap<string, WaitingCalls> | 'unreadable';
+  agents: ReadonlyMap<string, TranscriptCalls> | 'unreadable';
 }
 
 /** How much of a transcript's end is read: more only while its last message starts before it. */
@@ -49,7 +57,7 @@ const HALF_LINE_LOOKS = 4;
 const CACHE_MAX = 20_000;
 
 /** One file as it was read. The same size and times: the same text, as transcripts are only added to. */
-interface Read { key: string; calls: WaitingCalls }
+interface Read { key: string; calls: TranscriptCalls }
 
 const keyOf = (s: fs.Stats): string => `${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`;
 const pause = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -58,14 +66,14 @@ const missing = (err: unknown): boolean => (err as NodeJS.ErrnoException | null)
 export class AgentToolUsesReader {
   private readonly cache = new Map<string, Read>();
 
-  /** What waits in the session this lead transcript is of. Never throws. */
+  /** The last calls of everybody in the session this lead transcript is of. Never throws. */
   async read(leadTranscriptPath: string): Promise<SessionToolUses> {
     const budget = { bytes: READ_BYTES_MAX };
     const lead = await this.waiting(leadTranscriptPath, false, budget);
     if (!leadTranscriptPath.endsWith('.jsonl')) return { lead, agents: 'unreadable' };
     const files = await agentFiles(leadTranscriptPath.slice(0, -'.jsonl'.length));
     if (!files) return { lead, agents: 'unreadable' };
-    const agents = new Map<string, WaitingCalls>();
+    const agents = new Map<string, TranscriptCalls>();
     let next = 0;
     await Promise.all(Array.from({ length: Math.min(PARALLEL, files.length) }, async () => {
       while (next < files.length) {
@@ -79,7 +87,7 @@ export class AgentToolUsesReader {
     return { lead, agents };
   }
 
-  private async waiting(file: string, subagent: boolean, budget: { bytes: number }): Promise<WaitingCalls> {
+  private async waiting(file: string, subagent: boolean, budget: { bytes: number }): Promise<TranscriptCalls> {
     for (let look = 1; ; look++) {
       const read = await this.readOnce(file, subagent, budget);
       if (read !== 'half' || look === HALF_LINE_LOOKS) return read === 'half' ? 'unreadable' : read;
@@ -87,7 +95,7 @@ export class AgentToolUsesReader {
     }
   }
 
-  private async readOnce(file: string, subagent: boolean, budget: { bytes: number }): Promise<WaitingCalls | 'half'> {
+  private async readOnce(file: string, subagent: boolean, budget: { bytes: number }): Promise<TranscriptCalls | 'half'> {
     let handle: fs.promises.FileHandle | null = null;
     try {
       const known = this.cache.get(file);
@@ -100,7 +108,7 @@ export class AgentToolUsesReader {
       handle = await fs.promises.open(file, O_RDONLY | O_NONBLOCK | (subagent ? O_NOFOLLOW : 0));
       const stat = await handle.stat();
       if (!stat.isFile()) return 'unreadable';
-      let calls: WaitingCalls | 'half' | 'more' = 'more';
+      let calls: TranscriptCalls | 'half' | 'more' = 'more';
       for (const bytes of TAIL_BYTES) {
         const start = Math.max(0, stat.size - bytes);
         const length = stat.size - start;
@@ -171,11 +179,16 @@ async function agentFiles(sessionDir: string): Promise<string[] | null> {
   }
 }
 
+const timeOf = (entry: Record<string, unknown>): number => (typeof entry['timestamp'] === 'string' ? Date.parse(entry['timestamp']) : NaN);
+
 /** `more`: the last message starts before these lines. `half`: the last line is not written whole. */
-function lastMessageCalls(lines: readonly string[], subagent: boolean, whole: boolean): WaitingCalls | 'half' | 'more' {
-  const calls: PendingToolUse[] = [];
-  const answered = new Set<unknown>();
+function lastMessageCalls(lines: readonly string[], subagent: boolean, whole: boolean): TranscriptCalls | 'half' | 'more' {
+  const waiting: PendingToolUse[] = [];
+  const done: Array<PendingToolUse & { at?: number }> = [];
+  const answered = new Map<unknown, number>();
   let message: unknown;
+  let since = NaN;
+  const found = (): LastCalls => ({ waiting, done, ...(Number.isNaN(since) ? {} : { since }) });
   let last = true;
   for (let i = lines.length - 1; i >= 0; i--) {
     if (!lines[i]!.trim()) continue;
@@ -189,18 +202,22 @@ function lastMessageCalls(lines: readonly string[], subagent: boolean, whole: bo
     // Older versions wrote a subagent's entries, marked so, into the lead's transcript.
     if (!isObject(entry) || (!subagent && entry['isSidechain'] === true)) continue;
     if (entry['type'] === 'user') {
-      for (const block of contentBlocks(entry)) if (block['type'] === 'tool_result') answered.add(block['tool_use_id']);
+      for (const block of contentBlocks(entry)) if (block['type'] === 'tool_result') answered.set(block['tool_use_id'], timeOf(entry));
     } else if (entry['type'] === 'assistant') {
       const id = isObject(entry['message']) ? entry['message']['id'] : undefined;
-      if (message !== undefined && id !== message) return calls;
+      if (message !== undefined && id !== message) return found();
       message = id;
+      since = timeOf(entry);
       for (const block of contentBlocks(entry).reverse()) {
         const { id: callId, name, input } = block;
-        if (block['type'] !== 'tool_use' || answered.has(callId)) continue;
+        if (block['type'] !== 'tool_use') continue;
         if (typeof callId !== 'string' || typeof name !== 'string') return 'unreadable';
-        calls.unshift({ id: callId, name, input: isObject(input) ? input : {} });
+        const call = { id: callId, name, input: isObject(input) ? input : {} };
+        const at = answered.get(callId);
+        if (at === undefined) waiting.unshift(call);
+        else done.unshift({ ...call, ...(Number.isNaN(at) ? {} : { at }) });
       }
     }
   }
-  return whole ? calls : 'more';
+  return whole ? found() : 'more';
 }

@@ -1248,44 +1248,29 @@ function descriptionRowsSpell(rows: readonly string[], description: string): boo
 
 /** Drawn as it is written: no control, format or ignorable characters, no marks, no spaces but the plain ones. */
 const drawnAsWritten = (text: string): boolean => !/[^\P{C}\n\t]|[\p{M}\p{Default_Ignorable_Code_Point}]|[^\P{Z} ]/u.test(text);
-const withoutSpaces = (text: string): string => text.replace(/\s+/g, '');
-/** What Claude draws for a shell call with no description (2.1.292). */
-const SHELL_LABEL = 'Run shell command';
+
+/** What a whole dialog of these tools always shows of its call. */
+const SHOWN_INPUT: Readonly<Record<string, string>> = { Bash: 'command', PowerShell: 'command', WebFetch: 'url', WebSearch: 'query', Read: 'file_path' };
 
 /**
  * May this dialog be the one for ANOTHER waiting call? True unless it is proven
  * not to be: an Allow goes to whatever dialog is up, so the doubt counts here
- * the other way round than in dialogMatchesToolCall.
- *
- * A title that names a tool is proof against every other tool. With the title
- * off the screen only a shell call can be ruled out, by its command and
- * description: what the other tools' dialogs show is not known, and none is
- * known never to ask (with a rule that says so, Agent and ToolSearch do too).
+ * the other way round than in dialogMatchesToolCall. Proof is a title under the
+ * dialog's own top rule (a row further down may be anybody's text) that names
+ * another tool, or a whole dialog that does not show what the call would.
  */
 export function mayBeDialogOf(parsed: ParsedTerminalPrompt, name: string, input: Record<string, unknown>): boolean {
-  const tool = parsed.title === undefined ? undefined : toolOfDialog(parsed);
-  if (tool !== undefined && tool !== name) return false;
-  const text = (field: string): string | undefined => (typeof input[field] === 'string' ? input[field] : undefined);
-  const rows = parsed.commandRows.map(withoutSpaces).filter(Boolean);
-  if (rows.length === 0) return true;
-  if (name === 'Bash' || name === 'PowerShell') {
-    const command = text('command');
-    const described = text('description') ?? '';
-    if (command === undefined || !drawnAsWritten(command) || !drawnAsWritten(described)) return true;
-    const own = withoutSpaces(command);
-    // The whole dialog is there: so would be the whole command.
-    if (tool !== undefined && parsed.topRuleFound) return rows.join('').includes(own);
-    const label = withoutSpaces(described || SHELL_LABEL);
-    return rows.some((row) => (own + label).includes(row) || (label + own).includes(row));
-  }
-  const field = tool === undefined ? undefined : ({ WebFetch: 'url', WebSearch: 'query', Read: 'file_path' } as Record<string, string>)[name];
-  const shown = field === undefined ? undefined : text(field);
-  if (!shown || !drawnAsWritten(shown)) return true;
-  let href = shown;
+  if (!parsed.topRuleFound) return true;
+  if (toolOfDialog(parsed) !== name) return false;
+  const shown = input[SHOWN_INPUT[name] ?? ''];
+  if (typeof shown !== 'string' || !drawnAsWritten(shown)) return true;
+  let texts = [shown];
   if (name === 'WebFetch') {
-    try { href = new URL(shown.trim()).href; } catch { return true; }
+    try { texts = [shown, new URL(shown.trim()).href]; } catch { return true; }
   }
-  return [shown, href].some((s) => rows.join('').includes(withoutSpaces(s)));
+  const withoutSpaces = (text: string): string => text.replace(/\s+/g, '');
+  const rows = withoutSpaces(parsed.commandRows.join(''));
+  return texts.some((text) => rows.includes(withoutSpaces(text)));
 }
 
 /**
