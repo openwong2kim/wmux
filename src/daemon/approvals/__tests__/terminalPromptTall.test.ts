@@ -85,7 +85,7 @@ function make(name: 'agent-60' | 'lead-60', opts: { canLook?: boolean } = {}) {
     expect(pending()).not.toHaveProperty('choices');
     await logged(/screen shape outcome=not-(bound|offered)/);
   };
-  return { h, fixture, registry, hook, pending, press, decline, logged, withoutAllow };
+  return { h, fixture, call, registry, hook, pending, press, decline, logged, withoutAllow };
 }
 
 describe.each(['agent-60', 'lead-60'] as const)('a dialog taller than its pane (%s)', (name) => {
@@ -102,9 +102,7 @@ describe.each(['agent-60', 'lead-60'] as const)('a dialog taller than its pane (
   it('gets no Allow when the hidden part is not the call\'s', async () => {
     const t = make(name);
     const other = { ...t.fixture.call.input, command: t.fixture.call.input.command!.replace('step 1 of', 'step 1 in') };
-    for (const calls of [t.h.uses.lead, ...(t.h.uses.agents as Map<string, { waiting: PendingToolUse[] }>).values()] as Array<{ waiting: PendingToolUse[] }>) {
-      for (const c of calls.waiting) c.input = other;
-    }
+    t.call.input = other;
     await t.hook(other);
     await t.withoutAllow();
   });

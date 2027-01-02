@@ -33,6 +33,7 @@ function makePane(drawMs: number | null = 20) {
   const bridge = new DaemonPTYBridge();
   const ringBuffer = new RingBuffer(1 << 20);
   bridge.setupDataForwarding(ptyProcess as unknown as IPty, ringBuffer, 'pty-a');
+  // eslint-disable-next-line no-control-regex -- the drawing without its sequences
   bridge.on('data', (data: Buffer) => log.push(`viewer:${data.toString().replace(/\x1b\[[?0-9;]*[a-zA-Z]/g, '')}`));
   bridge.on('resize', () => log.push('told of a resize'));
   const pane = { meta: { cols: 60, rows: 40 }, ptyProcess, bridge, ringBuffer, tallLook: undefined as TallLook | undefined };
@@ -107,6 +108,7 @@ describe('nothing is resized', () => {
   });
 
   it('while output is running', async () => {
+    p.feed('.');
     const running = setInterval(() => p.feed('.'), CALM_OUTPUT_MS / 2);
     await untouched(p.look());
     clearInterval(running);
