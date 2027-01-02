@@ -218,7 +218,7 @@ describe('web_read', () => {
 
   it('in such a turn a search names no site; in any other it may', async () => {
     const gate = () => new BotWebGate(BOT, { enabled: () => true, ended: () => false, mark: async () => undefined });
-    const named = [{ query: 'car park', allowed_domains: ['evil.example'] }, { query: 'car park site:evil.example' }];
+    const named = [{ query: 'car park', allowed_domains: ['evil.example'] }, { query: 'car park site:evil.example' }, { query: 'allinurl:evil.example car park' }, { query: 'car park SITE\uff1aevil.example' }, { query: 'domain : evil.example' }];
     running = item({ kind: 'routine', routineId: 'r-1', dueAt: 1, page: true });
     for (const [i, input] of named.entries()) expect(await gate().decide(input, `c-${i}`)).toMatchObject({ ok: false, reason: expect.stringContaining('names no site') });
     expect(await gate().decide({ query: 'Is the website: closed?' }, 'c-9')).toMatchObject({ ok: true });

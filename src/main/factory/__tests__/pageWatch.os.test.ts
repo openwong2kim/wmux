@@ -443,6 +443,34 @@ describe('PageWatch', () => {
     expect(full.some.length + (full.more ?? 0)).toBe(8 + 1 + 2);
   });
 
+  it('only what two looks agree on is told as come and gone, and a long line that was only pushed out hides nothing', async () => {
+    let may = false;
+    const r = rig({ ...whole, part: 'Prices' }, { mayRun: () => may });
+    const looks = (price: string) => ['x', 'yy'].map((b) => page(`Prices\nLamp $${price}\nAd ${b}${price}`));
+    [r.state.page] = looks('10');
+    await r.w.look();
+    for (const price of ['20', '30', '40']) {
+      const [one, two] = looks(price);
+      r.state.page = one;
+      await r.after(HOUR);
+      r.state.page = two;
+      await r.after(PAGE_WATCH.CONFIRM_MS);
+    }
+    may = true;
+    await r.after(HOUR);
+    const told = r.w.shown(ID, (r.wakes[0].reason as { dueAt: number }).dueAt)!;
+    expect(told.some).toEqual(expect.arrayContaining(['+ Lamp $20', '\u2212 Lamp $20']));
+    expect(told.some.filter((l) => /Ad (?:x|yy)(?:20|30)/.test(l))).toEqual([]);
+
+    another();
+    const rows = ['Prices', ...Array.from({ length: 40 }, (_, i) => `${String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26))}${'\u9801'.repeat(600)}`)];
+    const q = rig({ ...whole, part: 'Prices' });
+    q.state.page = page(rows.join('\n'));
+    await q.w.look();
+    await q.turn([rows[0], 'Short', ...rows.slice(1)].join('\n'));
+    expect(q.w.shown(ID, (q.wakes[0].reason as { dueAt: number }).dueAt)).toEqual({ url: whole.url, some: ['+ Short'] });
+  });
+
   it('a long line of a part is shown around what differs in it, and it is said that not all of it is', async () => {
     const r = rig({ ...whole, part: 'Prices' });
     const long = (word: string): string => `${'lamp '.repeat(180)}${word}${' table'.repeat(90)}`;
@@ -714,6 +742,23 @@ describe('PageWatch', () => {
     expect(r.w.lookNow(ID)).toBe(true);
     for (let i = 0; i < 80 && r.wakes.length === 0; i += 1) await r.after(MIN);
     expect([r.asked.length, r.wakes.length]).toEqual([3, 1]);
+  });
+
+  it('a look asked for that found nothing is over: what comes later waits for the end of the quiet hours', async () => {
+    const r = rig();
+    await r.w.look();
+    clock += MIN;
+    expect(r.w.lookNow(ID)).toBe(true);
+    await r.after(MIN);
+    await r.after(MIN);
+    // Another look finds the first sign of a change just before they begin.
+    r.state.page = page('A\nB\nNews');
+    await r.after(HOUR);
+    const asked = r.asked.length;
+    r.rows[0].quietHours = { start: '00:00', end: '23:59' };
+    await r.after(PAGE_WATCH.CONFIRM_MS);
+    await r.after(PAGE_WATCH.CONFIRM_MS);
+    expect([r.asked.length, r.wakes.length]).toEqual([asked, 0]);
   });
 
   it('what a look asked for in the quiet hours found is tried again there when its turn says nothing', async () => {

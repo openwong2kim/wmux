@@ -353,6 +353,13 @@ describe('RoutineStore', () => {
     let closed: 'left' | 'unreadable' | null = 'left';
     const r = rig({ closedThread: (_bot, thread) => (thread === 'general' ? closed : null) });
     for (const params of [{}, { threadId: 'general' }]) expect(set(r, A, params)).toMatchObject({ ok: true, routine: { threadId: `dm:${A}` } });
+    // One that is there already is only away for now, also when its words change.
+    closed = null;
+    const made = set(r, A, {});
+    if (!made.ok) throw new Error('create');
+    closed = 'left';
+    expect(set(r, A, { routineId: made.routine.id, prompt: 'Other words.' })).toMatchObject({ ok: true, routine: { prompt: 'Other words.' } });
+    expect(r.store.get(made.routine.id)?.threadId).toBeUndefined();
     // Only for now: it is set where it was asked for.
     for (const now of ['unreadable', null] as const) { closed = now; const s = set(r, A, {}); expect(s.ok && s.routine.threadId).toBeUndefined(); }
   });
