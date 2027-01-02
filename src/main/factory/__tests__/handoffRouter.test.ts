@@ -271,6 +271,21 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     expect(again.get(d.handoffId)?.askedAt).toBe(1_234);
   });
 
+  it('the owner\'s late answer counts as of when its question\'s turn was asked, and so does its wake', async () => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    // On a handoff that has its result: no longer the hop the answer's wake answers.
+    h.wake.id = { wakeId: 'w-1', attempt: 1, askedAt: 1_234, handoffId: 'h-0' } as never;
+    const ask = await h.router.askPerson(binding(lead), { title: 'Which?', body: '' });
+    if (!ask.ok) throw new Error('ask failed');
+    now += 86_400_000;
+    await h.router.answer(ask.handoffId, 'this one');
+    const reply = h.router.list().find((r) => r.kind === 'answer');
+    expect([h.router.get(ask.handoffId)?.askedAt, reply?.askedAt]).toEqual([1_234, 1_234]);
+    expect(h.router.get(ask.handoffId)).toMatchObject({ turnHop: 'h-0' });
+    expect(h.wakes.at(-1)?.reason).toEqual({ kind: 'handoff', handoffId: reply?.id, askedAt: 1_234 });
+  });
+
   it('only the addressee of a handoff may reply to it; an unknown replyTo has no addressee', async () => {
     const moa = bot('hq', 'moa');
     const lead = bot('ws1', 'lead');
@@ -280,6 +295,21 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     if (!d.ok) throw new Error('dispatch failed');
     expect(h.router.send(binding(triage), { kind: 'result', replyTo: d.handoffId, title: 'r', body: '' })).toMatchObject({ ok: false, code: 'surface' });
     expect(h.router.send(binding(lead), { kind: 'result', replyTo: 'h-unknown', title: 'r', body: '' })).toMatchObject({ ok: false, code: 'no_addressee' });
+  });
+
+  it('a reply to work of others is as one to no handoff: the same answer, and no card in that work', async () => {
+    const moa = bot('hq', 'moa');
+    const out = bot('ws1', 'triage');
+    const h = await harness([moa, bot('ws1', 'lead'), out]);
+    h.wake.thread = `dm:${moa.id}`;
+    const d = h.router.send(binding(moa), { kind: 'dispatch', toWorkspaceId: 'ws1', title: 'the figures', body: '' });
+    if (!d.ok) throw new Error('dispatch failed');
+    h.wake.thread = null;
+    const thread = h.router.get(d.handoffId)!.threadId;
+    const before = h.rooms.read('ws1', { threadId: thread }).cards.length;
+    const answer = (replyTo: string) => { const r = h.router.send(binding(out), { kind: 'result', replyTo, title: 'r', body: '' }) as { code: string; message: string }; return [r.code, r.message.replace(replyTo, 'X')]; };
+    expect(answer(d.handoffId)).toEqual(answer('h-unknown'));
+    expect(h.rooms.read('ws1', { threadId: thread }).cards).toHaveLength(before);
   });
 
   it('a result without replyTo goes to the workspace lead', async () => {
@@ -331,6 +361,23 @@ describe('handoff.send — addressee, attribution, delivery', () => {
     }
     const over = h.router.send(binding(moa), { kind: 'dispatch', replyTo: res.handoffId, toWorkspaceId: 'ws1', title: 'one too many', body: '' });
     expect(over).toMatchObject({ ok: false, code: 'max_per_run' });
+  });
+
+  it('refused sends and questions of a turn count too: past the limit nothing more of it is put on record', async () => {
+    const lead = bot('ws1', 'lead');
+    const h = await harness([lead]);
+    h.wake.id = { wakeId: 'w-1', attempt: 1 } as never;
+    const send = () => h.router.send(binding(lead), { kind: 'result', replyTo: 'h-made-up', title: 'r', body: '' });
+    const answers = Array.from({ length: 100 }, send);
+    expect(answers[0]).toMatchObject({ ok: false, code: 'no_addressee' });
+    expect(answers.at(-1)).toEqual({ ok: false, code: 'max_per_run', message: 'one turn sends at most 32 handoffs and questions' });
+    expect(h.router.list()).toHaveLength(HANDOFF_LIMITS.MAX_PER_RUN + 1);
+    expect(await h.router.askPerson(binding(lead), { title: 'q', body: '' })).toMatchObject({ ok: false, code: 'max_per_run' });
+    expect(h.router.list()).toHaveLength(HANDOFF_LIMITS.MAX_PER_RUN + 1);
+    // The next turn starts anew.
+    h.wake.id = { wakeId: 'w-2', attempt: 1 } as never;
+    for (let i = 0; i < 40; i += 1) await h.router.askPerson(binding(lead), { title: `q${i}`, body: '' });
+    expect(h.router.list({ limit: 200 })).toHaveLength(2 * (HANDOFF_LIMITS.MAX_PER_RUN + 1));
   });
 
   it('a wake the queue does not take is a failed hop: refused, not left delivered', async () => {
@@ -641,7 +688,7 @@ describe('ask_person', () => {
     expect(h.router.get(ask.handoffId)!.status).toBe('answered');
     const answer = h.router.list({ workspaceId: 'ws1' }).find((x) => x.kind === 'answer')!;
     expect(answer).toMatchObject({ from: { kind: 'human' }, to: { kind: 'bot', botId: lead.id }, replyTo: ask.handoffId, threadId: 'pr:github.com/acme/app#7', status: 'delivered', payload: { body: 'Yes' } });
-    expect(h.wakes).toEqual([{ botId: lead.id, workspaceId: 'ws1', reason: { kind: 'handoff', handoffId: answer.id }, priority: 1, threadId: 'pr:github.com/acme/app#7', overCap: true }]);
+    expect(h.wakes).toEqual([{ botId: lead.id, workspaceId: 'ws1', reason: { kind: 'handoff', handoffId: answer.id, askedAt: now }, priority: 1, threadId: 'pr:github.com/acme/app#7', overCap: true }]);
     expect(h.facts.find((f) => f.kind === 'handoff.received')).toMatchObject({ ref: { botId: lead.id, handoffId: answer.id } });
     expect(loadThreadDecision('ws1', 'pr:github.com/acme/app#7', dir)).toBeNull();
     expect(h.rooms.get('ws1', q.id)!.state).toBe('resolved');
@@ -664,7 +711,7 @@ describe('ask_person', () => {
     await h.router.idle();
     expect(h.router.get(answered.answerHandoffId!)).toMatchObject({ kind: 'answer', status: 'delivered' });
     const answerWakes = queue.list({ botId: lead.id, states: ['queued'] }).filter((i) => i.reason.kind === 'handoff');
-    expect(answerWakes).toEqual([expect.objectContaining({ reason: { kind: 'handoff', handoffId: answered.answerHandoffId } })]);
+    expect(answerWakes).toEqual([expect.objectContaining({ reason: { kind: 'handoff', handoffId: answered.answerHandoffId, askedAt: now } })]);
     expect(h.facts.some((f) => f.kind === 'handoff.refused')).toBe(false);
     await queue.flush();
   });
@@ -691,7 +738,7 @@ describe('ask_person', () => {
     const closedAt = lines.findIndex((l) => l.id === ask.handoffId && l.status === 'answered');
     expect(answerAt).toBeGreaterThanOrEqual(0);
     expect(answerAt).toBeLessThan(closedAt);
-    expect(h.wakes).toEqual([expect.objectContaining({ botId: lead.id, reason: { kind: 'handoff', handoffId: lines[answerAt].id } })]);
+    expect(h.wakes).toEqual([expect.objectContaining({ botId: lead.id, reason: { kind: 'handoff', handoffId: lines[answerAt].id, askedAt: now } })]);
   });
 
   it('the answer wakes the asker in the question\'s thread, so its next post without a thread lands there', async () => {

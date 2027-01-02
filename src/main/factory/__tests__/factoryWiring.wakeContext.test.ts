@@ -10,6 +10,7 @@ vi.mock('electron', () => ({ app: { isPackaged: false, getAppPath: () => '/repo'
 
 import { createFactoryWiring } from '../factoryWiring';
 import { __botRuntimePortsForTesting, __resetBotRuntimePortsForTesting } from '../BotRuntime';
+import { setApprovalService, type ApprovalService } from '../approvals';
 import { RoomWriter, setRoomWriter } from '../roomWriter';
 import { DEFAULT_BOT_BUDGETS, type BotProfile } from '../../../shared/bot';
 import type { ThreadId } from '../../../shared/room';
@@ -95,6 +96,23 @@ describe('the wiring\'s wake context', () => {
       members.push(B.id);
       expect(JSON.stringify(wakeContext!(B, items[1]))).toContain('A REPLY ABOUT Q3');
     } finally {
+      wiring.dispose?.();
+    }
+  });
+
+  it('lists no approval another bot asked for where the bot does not read', () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-wiring-ctx-'));
+    setRoomWriter(new RoomWriter({ dir: path.join(dir, 'factory', 'rooms'), readsGroup: () => false }));
+    const ask = (requestId: string, botId: string, threadId?: string) => ({ requestId, botId, workspaceId: 'ws-1', action: 'skill', skill: { name: requestId, version: '' }, repoKey: 'github.com/o/r', state: 'pending', createdAt: 1, updatedAt: 1, onCard: false, ...(threadId ? { threadId } : {}) });
+    setApprovalService({ listForWake: () => [ask('1', A, `dm:${A}`), ask('2', A, 'pr:github.com/o/r#2'), ask('3', B.id, `dm:${B.id}`), ask('4', A), ask('5', B.id), { ...ask('6', A, `dm:${A}`), action: 'merge', skill: undefined, prNumber: 6, state: 'denied', updatedAt: Date.now() }] } as unknown as ApprovalService);
+    const wiring = createFactoryWiring({ wmuxDir: () => dir });
+    try {
+      const got = __botRuntimePortsForTesting().wakeContext!(B, { id: 'w', botId: B.id, workspaceId: 'ws-1', reason: { kind: 'routine', routineId: 'r-1', dueAt: 1 }, priority: 0, enqueuedAt: 1, attempts: 1, state: 'running' });
+      // In a General that is a group chat it is not in, none but its own either;
+      // what the owner said of a PR is the room's.
+      expect(got.approvals?.map((x) => x.what.replace(/\D/g, '')).sort()).toEqual(['2', '3', '5', '6']);
+    } finally {
+      setApprovalService(null);
       wiring.dispose?.();
     }
   });

@@ -71,7 +71,12 @@ export type BotGroupRefusalCode = 'invalid' | 'not_found' | 'not_started' | 'sto
 export type BotGroupRefusal = { ok: false; code: BotGroupRefusalCode; field?: 'name' | 'members' | 'workspace'; message: string };
 
 export type BotGroupResult = { ok: true; group: BotGroup } | BotGroupRefusal;
-export type BotGroupListResult = { ok: true; groups: BotGroup[] } | BotGroupRefusal;
+/** A group chat whose saved entry cannot be read, as far as the entry tells. */
+export interface LostGroupChat { threadId: string; name?: string; workspaceId?: string }
+/** `closedRooms`: the rooms whose shared chat bots do not read while
+ *  factory/groups.json, or an entry of it, cannot be read; `lostChats`: the
+ *  group chats missing from the list for that. Absent: none. */
+export type BotGroupListResult = { ok: true; groups: BotGroup[]; closedRooms?: string[]; lostChats?: LostGroupChat[] } | BotGroupRefusal;
 export type BotGroupRemoveResult = { ok: true } | BotGroupRefusal;
 
 /** A group name as typed: one line, trimmed, at most NAME_MAX; null when

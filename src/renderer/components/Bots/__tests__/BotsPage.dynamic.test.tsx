@@ -1642,6 +1642,21 @@ describe('Bots page', () => {
     expect(q<HTMLButtonElement>('[data-testid="bots-composer-send"]')!.disabled).toBe(true);
   });
 
+  it('says which rooms are closed to bots because the list of group chats cannot be read, and which group chats are missing from it', async () => {
+    seedRooms();
+    await render(<BotsPage groupPort={groupPort} />);
+    expect(q('[data-bots-groups-damaged]')).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(container);
+    await render(<BotsPage groupPort={{ ...groupPort, list: async () => ({ ok: true, groups, closedRooms: ['w1', 'w-unknown'], lostChats: [{ threadId: 'group:grp-0000dead', name: 'Ship', workspaceId: 'w-unknown' }, { threadId: 'group:grp-0000beef' }] }) }} />);
+    const line = q('[data-bots-groups-damaged]')!.textContent!;
+    expect(line).toContain('w-unknown');
+    expect(line).not.toContain('w1,');
+    // No advice to change the file: leaving an entry out would open the chat.
+    expect(line).not.toContain('groups.json');
+    expect(q('[data-bots-chats-lost]')!.textContent).toContain('Ship · w-unknown, group:grp-0000beef');
+  });
+
   it('"+" New group chat: a name and bots of one workspace; one with fewer than two bots says so; the group made opens', async () => {
     seedRooms();
     await render(<BotsPage groupPort={groupPort} />);

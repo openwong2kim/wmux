@@ -84,6 +84,43 @@ describe('migrateRoomsToGroups', () => {
 });
 
 describe('group IPC', () => {
+  it('a list names the rooms whose shared chat is closed because the file is damaged', () => {
+    const at = (groups: unknown, version = 1) => {
+      fs.mkdirSync(path.join(dir, 'factory'), { recursive: true });
+      fs.writeFileSync(groupsFilePath(dir), JSON.stringify({ version, migrated: true, groups }));
+      const { store } = rig();
+      const r = listGroups({}, { store: () => store, bots: () => BOTS });
+      lost = r.ok ? r.lostChats : r;
+      why = (ws, thread) => store.closedWhy(ws, thread as never);
+      return r.ok ? r.closedRooms : r;
+    };
+    let lost: unknown;
+    let why: (ws: string, thread: string) => string | null = () => null;
+    const whole = { id: 'grp-0000cafe', workspaceId: 'talked', name: '', memberIds: [A, B], threadId: 'general', createdAt: 1, updatedAt: 1 };
+    expect(at([whole])).toBeUndefined();
+    expect(at([{ id: 'broken', workspaceId: 'quiet' }])).toEqual(['quiet']);
+    // One that names no room may be any room's that has no other.
+    expect(at([whole, { id: 'broken' }])).toEqual(['quiet', 'solo']);
+    // A group chat of its own thread closes nothing.
+    expect(at([{ id: 'broken', workspaceId: 'quiet', threadId: 'group:grp-0000beef' }])).toBeUndefined();
+    // It is named itself, as far as its entry tells.
+    expect(lost).toEqual([{ threadId: 'group:grp-0000beef', workspaceId: 'quiet' }]);
+    expect(why('quiet', 'group:grp-0000beef')).toBe('unreadable');
+    // One missing from a list that can be read was not deleted by that.
+    expect([why('quiet', 'group:grp-0000aaaa'), why('solo', 'general')]).toEqual([null, null]);
+    const own = { ...whole, threadId: 'group:grp-0000cafe', name: 'Ship' };
+    at([own, { ...own, memberIds: 'x' }, { ...own, id: 'grp-0000dead', threadId: 'group:grp-0000dead', memberIds: 'x' }, { id: 'broken', threadId: 'group:grp-0000beef', deletedAt: 5 }]);
+    expect(lost).toEqual([{ threadId: 'group:grp-0000dead', name: 'Ship', workspaceId: 'talked' }]);
+    expect(why('talked', 'group:grp-0000cafe')).toBe('left');
+    at([{ ...own, deletedAt: 5 }]);
+    expect([why('talked', 'group:grp-0000cafe'), lost]).toEqual(['deleted', undefined]);
+    // A file that cannot be read, and one a newer wmux wrote.
+    for (const shut of [() => at('none'), () => at([own], 2)]) {
+      expect(shut()).toEqual(['talked', 'quiet', 'solo']);
+      expect(why('talked', 'group:grp-0000cafe')).toBe('unreadable');
+    }
+  });
+
   it('create, list, update and remove, refusing a malformed request', () => {
     const { store } = rig();
     const deps = { store: () => store };

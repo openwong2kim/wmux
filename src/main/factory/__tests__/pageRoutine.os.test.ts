@@ -56,7 +56,7 @@ const tells: During = ({ prompt, say }) => {
 };
 
 /** wmux on the folder `home`: what is on disk there, and nothing else. */
-async function boot(home: string, site: Site, opts: { during?: During; onPost?: () => void; runOfFact?: (id: string) => RoutineRun | null } = {}) {
+async function boot(home: string, site: Site, opts: { during?: During; onPost?: () => void; closed?: () => 'left' | null; runOfFact?: (id: string) => RoutineRun | null } = {}) {
   __resetBotRuntimePortsForTesting();
   fs.mkdirSync(path.join(home, 'factory'), { recursive: true });
   const settings = { ...DEFAULT_FACTORY_SETTINGS, enabled: true };
@@ -114,6 +114,7 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
   const routines: RoutineStore = new RoutineStore({
     file: routinesPath(home), now: () => clock, bots: () => bots, wakes: () => queue, factLog: () => null, rooms: () => rooms,
     factoryEnabled: () => settings.enabled, setTimer: () => 0, clearTimer: () => undefined, log: () => undefined,
+    closedThread: (_bot, threadId) => (threadId.startsWith('group:') ? opts.closed?.() ?? null : null),
     page: watch, pageRefusal: (id, s) => pageRefusal(id, s, (url) => watch.isCut(url), (b) => mayWatchPages(b, () => bots)),
   });
   routines.load();
@@ -174,12 +175,12 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
 type Wmux = Awaited<ReturnType<typeof boot>>;
 
 /** A bot with a routine on the page, first look taken. */
-async function begin(r: Wmux, rule: Record<string, unknown> = {}): Promise<{ botId: string; id: string }> {
+async function begin(r: Wmux, rule: Record<string, unknown> = {}, threadId?: string): Promise<{ botId: string; id: string }> {
   const made = r.bots.create({ workspaceId: 'ws-1', role: 'verifier' });
   if (!made.ok) throw new Error(made.message);
   const botId = made.bot.id;
   r.bots.update(botId, { web: true });
-  const set = r.routines.set({ botId, workspaceId: 'ws-1' }, { title: 'Notices', prompt: 'Tell me of each notice.', schedule: { kind: 'page', url: URL_, everyMs: HOUR, ...rule } as never });
+  const set = r.routines.set({ botId, workspaceId: 'ws-1' }, { title: 'Notices', prompt: 'Tell me of each notice.', schedule: { kind: 'page', url: URL_, everyMs: HOUR, ...rule } as never, ...(threadId ? { threadId: threadId as never } : {}) });
   if (!set.ok) throw new Error(set.message);
   await r.round();
   return { botId, id: set.routine.id };
@@ -430,6 +431,41 @@ describe('a routine that a changed page starts', () => {
     await r.live(2 * HOUR, 30 * MIN);
     expect(r.prompts[0]).not.toContain('4711');
     expect(r.prompts[0]).toContain('once you have read a chat, web_read opens only');
+  });
+
+  it('set in a group chat its bot is taken out of between the change and the turn: told in the 1:1 as always, and nothing of a move', async () => {
+    const ends: Array<[string, During, string[]]> = [
+      ['card', tells, ['News']],
+      ['text', () => [{ type: 'text-delta', text: 'There is news.' } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent], ['There is news.']],
+      ['quiet', (o) => o.nothing('Only the date changed'), ['nothing']],
+      ['silent', () => undefined, ['untold:silent']],
+    ];
+    for (const [name, during, hears] of ends) {
+      const site: Site = { text: 'A\nB' };
+      let closed: 'left' | null = null;
+      const r = await boot(path.join(dir, name), site, { during, closed: () => closed });
+      const { botId, id } = await begin(r, {}, 'group:grp-0000aaaa');
+      site.text = 'A\nB\nNews';
+      for (const ms of [HOUR, PAGE_WATCH.CONFIRM_MS]) { clock += ms; await r.watch.look(); }
+      await r.flush();
+      expect(r.queue.list().map((w) => w.state), name).toEqual(['queued']);
+      const { dueAt } = r.queue.list()[0].reason as { dueAt: number };
+      closed = 'left';
+      await r.live(8 * HOUR, 30 * MIN);
+      expect(r.heard(), name).toEqual(hears);
+      expect([...new Set(r.cards().map((c) => c.threadId))], name).toEqual([dmThreadId(botId)]);
+      expect(r.cards().filter((c) => c.title.startsWith('Routine reports here')), name).toEqual([]);
+      // The card of the run has its key; main's own, that it was not told, has none.
+      expect(pageToldBy(r.rooms, r.routines.get(id), [dueAt]), name).toBe(name !== 'silent');
+      expect(r.routines.get(id)?.page?.waiting, name).toBeUndefined();
+      // Back in the group: nothing of that either.
+      closed = null;
+      site.text += '\nMore';
+      await r.live(8 * HOUR, 30 * MIN);
+      expect(r.cards().every((c) => c.threadId === dmThreadId(botId) && !c.title.startsWith('Routine reports here')), name).toBe(true);
+      expect(r.heard(), name).toHaveLength(2);
+      await r.off();
+    }
   });
 
   it('its run may open the page it is about, whoever wrote the address', async () => {

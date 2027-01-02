@@ -16,7 +16,7 @@
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { BOT_ID_RE } from '../../shared/bot';
-import { BOT_GROUP_LIMITS, GROUP_ID_RE, normalizeGroupName, type BotGroup, type BotGroupRefusal } from '../../shared/botGroup';
+import { BOT_GROUP_LIMITS, GROUP_ID_RE, normalizeGroupName, type BotGroup, type BotGroupRefusal, type LostGroupChat } from '../../shared/botGroup';
 import { GENERAL_THREAD, groupThreadGroup, groupThreadId, parseThreadId, type ThreadId } from '../../shared/room';
 import { isRoomWorkspaceId } from './roomWriter';
 import { createFilePersister, readVersionedFile, type FilePersister } from './versionedFile';
@@ -92,6 +92,9 @@ const invalid = (field: 'name' | 'members' | 'workspace', message: string): BotG
 export class GroupStore {
   private groups: StoredGroup[] = [];
   private migratedFlag = false;
+  /** Entries that could not be read or repeat an id, as they are in the file:
+   *  kept there. */
+  private lost: unknown[] = [];
   private unreadable: string | null = null;
   private readonly persister: FilePersister;
   private readonly now: () => number;
@@ -102,16 +105,18 @@ export class GroupStore {
     this.now = opts.now ?? Date.now;
     this.newId = opts.newId ?? (() => `grp-${randomBytes(4).toString('hex')}`);
     this.log = opts.log ?? ((m) => console.warn(`[factory] groups: ${m}`));
-    this.persister = createFilePersister(file, () => ({ version: GROUPS_FILE_VERSION, groups: this.groups, migrated: this.migratedFlag }));
+    this.persister = createFilePersister(file, () => ({ version: GROUPS_FILE_VERSION, groups: [...this.groups, ...this.lost], migrated: this.migratedFlag }));
   }
 
   load(): void {
     this.groups = [];
     this.migratedFlag = false;
     this.unreadable = null;
+    this.lost = [];
     let raw: Record<string, unknown> | null;
     try {
       raw = readVersionedFile(this.file, GROUPS_FILE_VERSION);
+      if (raw && !Array.isArray(raw.groups)) throw new Error('it holds no list of groups');
     } catch (err) {
       this.unreadable = String(err);
       this.log(`${path.basename(this.file)} is unreadable or of another version; no groups are loaded and none are saved until it is fixed`);
@@ -119,10 +124,11 @@ export class GroupStore {
     }
     if (!raw) return;
     this.migratedFlag = raw.migrated === true;
-    for (const entry of Array.isArray(raw.groups) ? raw.groups : []) {
+    for (const entry of raw.groups as unknown[]) {
       const g = parseStoredGroup(entry);
       if (!g || this.groups.some((o) => o.id === g.id)) {
         this.log('dropped a malformed or duplicate group');
+        this.lost.push(entry);
         continue;
       }
       this.groups.push(g);
@@ -156,14 +162,56 @@ export class GroupStore {
 
   /** Was the room's `general` ever a group (live or deleted)? */
   hadRoomGroup(workspaceId: string): boolean {
-    return this.groups.some((g) => g.workspaceId === workspaceId && g.threadId === GENERAL_THREAD);
+    return this.groups.some((g) => g.workspaceId === workspaceId && g.threadId === GENERAL_THREAD) || this.lostGeneral(workspaceId);
+  }
+
+  /** Of these rooms, those whose `general` no bot reads in full because the
+   *  file, or an entry of it that may be theirs, cannot be read. */
+  closedRooms(workspaceIds: readonly string[]): string[] {
+    return workspaceIds.filter((ws) => this.unreadable !== null || (this.lostGeneral(ws) && !this.groups.some((g) => g.workspaceId === ws && g.threadId === GENERAL_THREAD)));
+  }
+
+  /** The group chats of their own whose entry cannot be read, so that they are
+   *  in no list: what the entry still says of them. */
+  lostChats(): LostGroupChat[] {
+    return this.lost.flatMap((entry) => {
+      const r = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+      const thread = parseThreadId(r.threadId);
+      if (!thread || thread === GENERAL_THREAD || typeof r.deletedAt === 'number' || this.groups.some((g) => g.threadId === thread)) return [];
+      const name = normalizeGroupName(r.name);
+      return [{ threadId: thread, ...(name ? { name } : {}), ...(isRoomWorkspaceId(r.workspaceId) ? { workspaceId: r.workspaceId } : {}) }];
+    });
+  }
+
+  /** Why a bot may not post in a group chat's thread: it is not in it, the
+   *  chat was deleted, or what the file says of it cannot be read; else null. */
+  closedWhy(workspaceId: string, threadId: ThreadId): 'left' | 'deleted' | 'unreadable' | null {
+    if (this.unreadable) return 'unreadable';
+    const g = this.groups.find((x) => x.workspaceId === workspaceId && x.threadId === threadId);
+    if (g) return g.deletedAt === undefined ? 'left' : 'deleted';
+    return this.lostMaybe(workspaceId, threadId) ? 'unreadable' : null;
+  }
+
+  /** Whether an entry that could not be read may be this room's `general`. */
+  private lostGeneral(workspaceId: string): boolean {
+    return this.lostMaybe(workspaceId, GENERAL_THREAD);
+  }
+
+  private lostMaybe(workspaceId: string, threadId: ThreadId): boolean {
+    return this.lost.some((entry) => {
+      const r = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+      const thread = parseThreadId(r.threadId);
+      return (!isRoomWorkspaceId(r.workspaceId) || r.workspaceId === workspaceId) && (!thread || thread === threadId);
+    });
   }
 
   /** Until when the room's `general` was a group chat: null when it never was
-   *  or is one now (byThread), Infinity when the file cannot be read. */
+   *  or is one now (byThread), Infinity when that cannot be told (the file, or
+   *  an entry of it, cannot be read). */
   roomGroupUntil(workspaceId: string): number | null {
     if (this.unreadable) return Infinity;
-    return this.groups.find((g) => g.workspaceId === workspaceId && g.threadId === GENERAL_THREAD)?.deletedAt ?? null;
+    const g = this.groups.find((x) => x.workspaceId === workspaceId && x.threadId === GENERAL_THREAD);
+    return g ? g.deletedAt ?? null : this.lostGeneral(workspaceId) ? Infinity : null;
   }
 
   isMigrated(): boolean {

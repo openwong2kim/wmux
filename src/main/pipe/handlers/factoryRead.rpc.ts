@@ -34,10 +34,10 @@ import type { RpcContext } from '../../../shared/rpc';
 import type { PrLaneFacts, PrReviewRead } from '../../../shared/prReview';
 import type { IssueDetailResult, IssueFilter, IssueSummary } from '../../../shared/issueSurface';
 import type { PrVerdictRecord } from '../../../shared/prVerdict';
-import { ROOM_LIMITS, cardForBot, issueThreadId, prThreadId, type RoomCard, type ThreadId } from '../../../shared/room';
+import { GENERAL_THREAD, ROOM_LIMITS, cardForBot, issueThreadId, prThreadId, type RoomCard, type ThreadId } from '../../../shared/room';
 import type { FactoryRouter } from '../../factory/factoryHost';
 import type { BotDirectoryApi } from '../../factory/botStore';
-import type { RoomWriter } from '../../factory/roomWriter';
+import { resolveRoomPorts, runningWake, runningWakeThread, type RoomWriter } from '../../factory/roomWriter';
 import { DAY_MS, type TrustReadResult } from '../../factory/trustMetrics';
 import { GUEST_TURN_STARTS_NO_WORKERS, guestOfRunningWake, lookGate, type GuestProvenance } from '../../factory/wakeTaint';
 import { noteFoldersShown, noteWordsShown, saveConversationNotes, TAINTED_CONVERSATION_SAVES_NOTHING, conversationTainted, noteMarkRefusal, savesHeldBy, wordsHeldBack } from '../../factory/conversationMarks';
@@ -687,6 +687,10 @@ export async function handlePlanPropose(raw: unknown, ctx: RpcContext | undefine
   if (!writer) return refusal('not_started', 'rooms are not running yet');
   const threadId = `plan:p-${(deps.now ?? Date.now)().toString(36)}${randomBytes(3).toString('hex')}` as ThreadId;
   const clientPostId = deps.postKey(bot.botId);
+  const wake = runningWake(resolveRoomPorts(), bot.botId);
+  const at = wake?.askedAt ?? (deps.now ?? Date.now)();
+  const from = runningWakeThread(resolveRoomPorts(), bot.botId) ?? GENERAL_THREAD;
+  const work = from === GENERAL_THREAD ? writer.originInGeneral(bot, at, wake?.handoffId) : { bots: [bot.botId], from, ws: bot.workspaceId, at };
   const r = writer.post({
     workspaceId: bot.workspaceId,
     threadId,
@@ -695,6 +699,8 @@ export async function handlePlanPropose(raw: unknown, ctx: RpcContext | undefine
     title,
     body: renderPlanBody(items, notes),
     state: 'open',
+    // Where the turn that proposes it runs: who reads the plan follows.
+    work,
     ...(clientPostId ? { clientPostId } : {}),
   });
   if (!r.ok) return refusal('invalid', r.message);

@@ -31,7 +31,8 @@ export function sanitizeRoutineRun(raw: unknown): RoutineRun | undefined {
 
 export type WakeReason =
   | { kind: 'facts'; factIds: string[]; trigger: BotTrigger }
-  | { kind: 'handoff'; handoffId: string }
+  /** `askedAt`: an answer's, when what its question was asked about was said. */
+  | { kind: 'handoff'; handoffId: string; askedAt?: number }
   /** `runId`: the run every wake of one owner message shares, so the
    *  handoffs its addressees send count against one chain (handoff.ts
    *  HANDOFF_LIMITS). `room`: the message went to every bot of the room.
@@ -139,9 +140,10 @@ export function wakeReasonDedupeKey(r: WakeReason): string | null {
 export type WakeState = 'queued' | 'running' | 'done' | 'dropped' | 'parked' | 'interrupted';
 
 /** When what a wake answers was said: when it was queued; a held request's,
- *  when it was first asked for. Pure. */
+ *  when it was first asked for; an answer's, when its question's turn was. Pure. */
 export function wakeAskedAt(item: Pick<WakeItem, 'reason' | 'enqueuedAt'>): number {
-  return item.reason.kind === 'held_fanout' ? item.reason.askedAt ?? item.reason.heldAt : item.enqueuedAt;
+  const r = item.reason;
+  return r.kind === 'held_fanout' ? r.askedAt ?? r.heldAt : (r.kind === 'handoff' ? r.askedAt : undefined) ?? item.enqueuedAt;
 }
 
 export interface WakeItem {

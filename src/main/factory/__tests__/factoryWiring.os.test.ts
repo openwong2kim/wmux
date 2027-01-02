@@ -587,6 +587,10 @@ describe('lookups the runtime and rooms read', () => {
     const held = queue.enqueue({ botId: 'bot-6', workspaceId: 'ws-1', reason: { kind: 'held_fanout', heldId: 'held-1', heldAt: 9, askedAt: 1, titles: ['x'], tainted: false, handoffId: 'h-6' }, priority: 1 });
     queue.start(held?.id ?? '');
     expect(runningWakeOf('bot-6')).toEqual({ wakeId: held?.id, askedAt: 1, attempt: 1, handoffId: 'h-6', reasonKind: 'held_fanout' });
+    // So does an answer's.
+    const answer = queue.enqueue({ botId: 'bot-7', workspaceId: 'ws-1', reason: { kind: 'handoff', handoffId: 'h-7', askedAt: 1 }, priority: 1 });
+    queue.start(answer?.id ?? '');
+    expect(runningWakeOf('bot-7')).toEqual({ wakeId: answer?.id, askedAt: 1, attempt: 1, handoffId: 'h-7', reasonKind: 'handoff' });
   });
 
   it('a task wake answers the handoff all its tasks were started for; mixed or missing ones answer none', () => {
