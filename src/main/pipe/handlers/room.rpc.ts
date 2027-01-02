@@ -964,7 +964,7 @@ function markReader<T extends Pick<RoomCard, 'marks'>>(botId: string, all: T[]):
 function searchNote(left: boolean, signedIn: boolean): { note?: string } {
   const lines = [
     ...(left ? ['Hits marked outside come without their words: search again with outside: true to get them; this conversation then counts as holding outside text.'] : []),
-    ...(signedIn ? ['One of those may hold something from a signed-in app, so this conversation now counts as one that does.'] : []),
+    ...(signedIn ? ['One of the hits may hold something from a signed-in app, so this conversation now counts as one that does.'] : []),
   ];
   return lines.length > 0 ? { note: lines.join(' ') } : {};
 }
@@ -1007,12 +1007,12 @@ export function handleRoomSearch(raw: unknown, ctx: RpcContext | undefined, deps
   const told = page.hits.filter((h) => has || !h.outside);
   const left = page.hits.filter((h) => !told.includes(h));
   const brought = told.some((h) => h.outside);
+  const apps = (): boolean => conversationSignedIn(botId) || maybeSignedInNoted(botId);
+  const before = apps();
   markReader(botId, told);
   // A hit says that its words are there: one that may hold something from a
   // signed-in app marks as reading it does, also where they are left out, and
   // connected folders are noted.
-  const apps = (): boolean => conversationSignedIn(botId) || maybeSignedInNoted(botId);
-  const before = apps();
   for (const h of left) noteWordsShown(botId, h.marks);
   markReader(botId, left.filter((h) => h.marks?.signedIn || h.marks?.maybeSignedIn));
   const result: RoomSearchResult = {

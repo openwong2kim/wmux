@@ -56,7 +56,7 @@ registerToolModule({
       'room_post',
       'Post one typed card into your workspace\'s room, the record the owner and the other bots read. kind is your output. '
         + 'It lands in the thread you were woken for unless you name another. A bot named in the text is not told; one in '
-        + 'mentions is woken with your card. Returns the card and, per mention, whether it was delivered.',
+        + 'mentions is woken with your card. Returns the card (duplicate: already posted) and, per mention, whether it was delivered.',
       {
         kind: z.enum(BOT_POSTABLE_CARD_KINDS as unknown as [string, ...string[]]),
         title: TITLE.describe('One line.'),
