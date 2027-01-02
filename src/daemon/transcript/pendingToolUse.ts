@@ -145,12 +145,15 @@ export interface AgentToolUses {
   own: PendingToolUse[];
   /** `own` is all of them: none can lie before the window that was read. */
   whole: boolean;
-  /** The unanswered calls of the lead and of every other subagent. */
-  others: () => PendingToolUse[];
+  /** The unanswered calls of the lead and of every other subagent; null when not all of them could be read. */
+  others: () => PendingToolUse[] | null;
 }
 
-/** How many other subagents' transcripts are read, the last written first. */
-const OTHER_AGENTS_MAX = 64;
+/**
+ * How many other subagents' transcripts are read at once. With more there is no
+ * answer: the one that has waited longest is the one that was written first.
+ */
+const OTHER_AGENTS_MAX = 200;
 
 /**
  * A subagent's calls are not in the lead's transcript: Claude Code writes them
@@ -177,16 +180,10 @@ export function readAgentToolUses(
     own: own.open,
     whole: own.whole,
     others: () => {
-      const written = (name: string): number => {
-        try { return fs.statSync(path.join(dir, name)).mtimeMs; } catch { return 0; }
-      };
-      const names = fs.readdirSync(dir)
-        .filter((name) => name.startsWith('agent-') && name.endsWith('.jsonl') && name !== file)
-        .map((name) => ({ name, at: written(name) }))
-        .sort((a, b) => b.at - a.at)
-        .slice(0, OTHER_AGENTS_MAX);
-      return [openIn(leadTranscriptPath, false), ...names.map(({ name }) => openIn(path.join(dir, name), true))]
-        .flatMap((found) => found?.open ?? []);
+      const names = fs.readdirSync(dir).filter((name) => name.startsWith('agent-') && name.endsWith('.jsonl') && name !== file);
+      if (names.length > OTHER_AGENTS_MAX) return null;
+      const found = [openIn(leadTranscriptPath, false), ...names.map((name) => openIn(path.join(dir, name), true))];
+      return found.every((f) => f !== null) ? found.flatMap((f) => f!.open) : null;
     },
   };
 }

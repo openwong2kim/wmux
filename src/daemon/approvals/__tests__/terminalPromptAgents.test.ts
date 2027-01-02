@@ -12,7 +12,7 @@ import { ApprovalRegistry, type PromptScreenMark } from '../ApprovalRegistry';
 import { type ApprovalRequest, TERMINAL_PROMPT_WEB_ANSWER, TERMINAL_PROMPT_WEB_DECLINE } from '../types';
 import { screenShowsLiveAgent } from '../../recoveryHint';
 import { screenBlocksChatSend, screenShowsActiveDialog, screenShowsPermissionDialog } from '../../transcript/chatScreenGate';
-import type { PendingToolUse } from '../../transcript/pendingToolUse';
+import type { AgentToolUses, PendingToolUse } from '../../transcript/pendingToolUse';
 import { parseAskPicker } from '../askPicker';
 import { parsePlanPrompt, parseTerminalPrompt, terminalPromptAnswerability, toolOfDialog } from '../terminalPromptParse';
 
@@ -126,7 +126,7 @@ function make(r: Run) {
     rows: r.frames[0]!.screen,
     lead: null as PendingToolUse | null,
     /** The agent's own transcript (null: none), and who else waits. */
-    transcript: { own: [waiting('toolu_agent', call)], whole: true, others: (): PendingToolUse[] => [] } as { own: PendingToolUse[]; whole: boolean; others: () => PendingToolUse[] } | null,
+    transcript: { own: [waiting('toolu_agent', call)], whole: true, others: () => [] } as AgentToolUses | null,
     mark: { bytes: 1, keyInputRevision: 3, incarnation: 'inc-1' } as PromptScreenMark,
     now: 1_800_000_000_000,
     writes: [] as string[],
@@ -225,6 +225,20 @@ describe('a background agent\'s dialog when the lead\'s turn ends', () => {
     expect(await press(early)).toMatchObject({ ok: true });
   });
 
+  // Another agent that ends is told to the lead as a prompt (UserPromptSubmit),
+  // and the lead's answer to it ends with a Stop: both with this dialog up.
+  it('stays and is answered when another agent ends', async () => {
+    for (const early of [false, true]) {
+      const t = make(TALL);
+      const reading = t.hook();
+      if (!early) await reading;
+      await t.registry.expireForSession('pty-a', 'prompt-submitted', 'awaiting_input');
+      await reading;
+      t.registry.endTurnBehindAgents('pty-a', [AGENT]);
+      expect(await press(t), String(early)).toMatchObject({ ok: true });
+    }
+  });
+
   it('ends with an agent that no longer runs, and with an answer on its way', async () => {
     const t = make(TALL);
     await t.hook();
@@ -263,6 +277,7 @@ describe('a background agent\'s dialog whose title is off the screen is not offe
     ['when not all of its waiting calls are known', (t) => { t.h.transcript!.whole = false; }],
     ['when another agent waits with a call that fits the same rows', (t) => { t.h.transcript!.others = () => [waiting('toolu_other', sameTail)]; }],
     ['when the others cannot be read', (t) => { t.h.transcript!.others = () => { throw new Error('gone'); }; }],
+    ['when not all of the others can be read', (t) => { t.h.transcript!.others = () => null; }],
     ['when its command is not the one on screen', (t) => { t.h.rows = t.h.rows.map((row) => row.replace('rm -rf "$STAGE"/*', 'rm -rf "$OTHER"/*')); }],
   ])('%s', async (_when, change) => {
     const t = make(TALL);

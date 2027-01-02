@@ -82,7 +82,19 @@ describe('readAgentToolUses', () => {
     const read = readAgentToolUses(lead, 'a1')!;
     expect(read.own).toEqual([{ id: 'a1', name: 'Bash', input: { command: 'mine' } }]);
     expect(read.whole).toBe(true);
-    expect(read.others().map((c) => c.id)).toEqual(['l1', 'b1']);
+    expect(read.others()!.map((c) => c.id)).toEqual(['l1', 'b1']);
+  });
+
+  it('does not say who else waits unless it read all of them', () => {
+    const lead = write('s1.jsonl', []);
+    write('s1/subagents/agent-a1.jsonl', [prompt, useEntry('a1', 'Bash', { command: 'mine' }, side)]);
+    for (let i = 0; i < 200; i++) write(`s1/subagents/agent-b${i}.jsonl`, [prompt]);
+    expect(readAgentToolUses(lead, 'a1')!.others()).toEqual([]);
+    write('s1/subagents/agent-c1.jsonl', [prompt]);
+    expect(readAgentToolUses(lead, 'a1')!.others()).toBeNull();
+    fs.rmSync(path.join(dir, 's1/subagents/agent-c1.jsonl'));
+    fs.rmSync(lead);
+    expect(readAgentToolUses(lead, 'a1')!.others()).toBeNull();
   });
 
   it('says when a call may lie before the part it read', () => {
