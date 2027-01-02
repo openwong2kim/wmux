@@ -53,9 +53,8 @@ export async function persisterWritesSettled(): Promise<void> {
 }
 
 /** `durable`: a write is on the disk itself (fsync) once it resolves, so it
- *  also survives a power loss. `ended`: told as each write ends, before the
- *  next one reads its snapshot, which snapshot it was and whether it is saved. */
-export function createFilePersister<T = unknown>(file: string, snapshot: () => T, opts: { durable?: true; ended?: (written: T, saved: boolean) => void } = {}): FilePersister {
+ *  also survives a power loss. */
+export function createFilePersister(file: string, snapshot: () => unknown, opts: { durable?: true } = {}): FilePersister {
   assertNotLiveWmuxPath(file);
   const chain = createSerialChain();
   let pending: Promise<void> | null = null;
@@ -73,15 +72,12 @@ export function createFilePersister<T = unknown>(file: string, snapshot: () => T
           pending = null;
           const flushed = flush;
           flush = false;
-          const data = snapshot();
           try {
-            await (flushed ? atomicWriteJSON(file, data, { durable: true }) : atomicWriteJSON(file, data));
+            await (flushed ? atomicWriteJSON(file, snapshot(), { durable: true }) : atomicWriteJSON(file, snapshot()));
           } catch (err) {
             if (flushed) flush = true;
-            opts.ended?.(data, false);
             throw err;
           }
-          opts.ended?.(data, true);
         });
         const done: Promise<void> = pending.then(() => undefined, () => undefined).finally(() => running.delete(done));
         running.add(done);

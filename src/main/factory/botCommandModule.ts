@@ -210,7 +210,7 @@ export function botCommandIpcHandlers(getWindow: () => BrowserWindow | null, dep
         const plan = ruleForEntry(entry, current);
         if (!plan.ok) return { ok: false, error: plan.error };
         if (plan.runsCode && obj(req).confirm !== true) return { ok: false, error: RUNS_CODE_WARNING };
-        await store.setRules(botId, [...current, plan.rule]);
+        await store.setRules(botId, (now) => [...now, plan.rule]);
         changed(botId);
         return { ok: true };
       } catch (err) {
@@ -230,7 +230,7 @@ export function botCommandIpcHandlers(getWindow: () => BrowserWindow | null, dep
         const current = store.rulesFor(botId);
         const rule = current[index];
         if (!rule || mask(botCommandRuleText(rule)) !== text) return { ok: false, error: 'That rule changed since it was shown; nothing was removed.' };
-        await store.setRules(botId, current.filter((_, k) => k !== index));
+        await store.setRules(botId, (now) => now.filter((r) => JSON.stringify(r) !== JSON.stringify(rule)));
         changed(botId);
         return { ok: true };
       } catch (err) {
