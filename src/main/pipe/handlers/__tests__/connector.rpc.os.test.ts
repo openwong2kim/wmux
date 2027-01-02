@@ -208,6 +208,7 @@ describe('saving a connection', () => {
     expect(r.ok && [r.connector.missingKeys, r.connector.cutKeys]).toEqual([[], undefined]);
     // Nor once it is stored: this connection made remote, or a remote one that shares the key.
     const id = r.ok ? r.connector.id : '';
+    for (const as of ['', ' ']) expect(await saveConnector({ connector: { ...env({ purpose: KEY_FILE.join(as).trim() }), id } }, deps), as).toMatchObject({ ok: false, message: expect.stringContaining('A field holds a key') });
     const why = { ok: false, field: 'secrets', message: 'GH_MCP_TOKEN is sent in a header, which holds one line: this key has several.' };
     expect(await saveConnector({ connector: { ...draft(), id } }, deps)).toMatchObject(why);
     expect(await saveConnector({ connector: draft({ name: 'gh2' }) }, deps)).toMatchObject(why);

@@ -163,8 +163,7 @@ export async function saveConnector(raw: unknown, deps: ConnectorIpcDeps): Promi
   }
 
   // No text the owner wrote may hold a key value (stored, or typed now).
-  // A one-line field holds a pasted key of several lines with spaces for breaks.
-  const typed = Object.values(keyValues).flatMap((v) => [...secretForms(v), ...respelledForms(v), v.trim().replace(/\r\n|\r|\n/g, ' ')]);
+  const typed = Object.values(keyValues).flatMap((v) => [...secretForms(v), ...respelledForms(v)]);
   const holds = deps.holdsStoredValue ?? holdsStoredKeyValue;
   for (const text of connectorTexts(c)) {
     if (holds(text) || typed.some((f) => text.includes(f))) {

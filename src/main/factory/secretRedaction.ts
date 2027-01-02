@@ -69,8 +69,9 @@ function writtenOut(value: string): string | null {
 }
 
 /** More forms of a value of several lines: as it is with each kind of line
- *  break, with and without those at its ends, and with none, which is found in
- *  a text read without its breaks. None for a value of one line, but for a key
+ *  break, with and without those at its ends; with none, which is found in a
+ *  text read without its breaks; and with spaces, as a one-line field holds it
+ *  when it is pasted there. None for a value of one line, but for a key
  *  file with its breaks written out. Pure. */
 export function respelledForms(value: string): string[] {
   const read = writtenOut(value);
@@ -87,7 +88,8 @@ export function respelledForms(value: string): string[] {
   if (!LINE_BREAK.test(inner) || !isRedactableSecretValue(value)) return [];
   const own = new Set(secretForms(value));
   const spelled = [value, inner].flatMap((v) => ['\n', '\r\n'].map((br) => v.replace(/\r\n|\r|\n/g, br)));
-  return [...new Set([...spelled, inner.replace(/[\r\n]/g, '')].filter((v) => v.length >= BOT_SECRET_LIMITS.VALUE_MIN).flatMap(secretForms))].filter((f) => !own.has(f));
+  const bare = inner.replace(/[\r\n]/g, '');
+  return [...new Set([...spelled, bare, ...(bare.length >= BOT_SECRET_LIMITS.VALUE_MIN ? [inner.replace(/\r\n|\r|\n/g, ' ')] : [])].filter((v) => v.length >= BOT_SECRET_LIMITS.VALUE_MIN).flatMap(secretForms))].filter((f) => !own.has(f));
 }
 
 type RedactedEntries = ReadonlyArray<{ name: string; value: string }>;

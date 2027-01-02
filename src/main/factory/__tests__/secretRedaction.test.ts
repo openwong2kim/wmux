@@ -120,13 +120,21 @@ describe('redactStoredSecrets', () => {
     expect(respelledForms('walnut\\ngarden\\n58')).toEqual([]);
   });
 
+  it('masks a stored key file as a one-line field holds it, with spaces for its breaks', () => {
+    const lines = ['-----BEGIN MADE UP-----', 'd2FsbnV0LWdhcmRlbi01OA', '-----END MADE UP-----'];
+    for (const br of ['\n', '\r\n', '\\n']) {
+      setRedactedSecrets([{ name: 'PEM', value: `${lines.join(br)}${br}` }]);
+      expect(redactStoredSecrets(`a ${lines.join(' ')} z`), JSON.stringify(br)).toBe('a [secret:PEM] z');
+    }
+  });
+
   it('gives a value of one line, and short lines, no other spelling', () => {
     expect(respelledForms('walnut-garden-58')).toEqual([]);
     // Breaks only at its ends: one line.
     expect(respelledForms('walnut-garden-58\n')).toEqual([]);
     // Too short without its breaks: its hex is an ordinary number.
     setRedactedSecrets([{ name: 'SHORT', value: '12\n\n\n\n\n34' }]);
-    for (const text of ['1234', '31323334']) expect(redactStoredSecrets(text)).toBe(text);
+    for (const text of ['1234', '31323334', '12     34']) expect(redactStoredSecrets(text)).toBe(text);
   });
 
   it('takes values with long runs of line breaks inside in no time', () => {

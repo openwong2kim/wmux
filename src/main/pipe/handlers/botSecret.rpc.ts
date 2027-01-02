@@ -520,6 +520,7 @@ export function ownerSetSecret(raw: unknown, deps: OwnerSecretDeps): OwnerSecret
     of,
     `Key saved: ${name}`,
     `The owner saved the secret ${name} you asked for. A worker you start with fanout_start secret_names ["${name}"] gets it as that env var; you never see the value.${lockedNote(deps)}`,
+    true,
   );
   if (card && writer) saved(writer, card);
   // Entered in Settings: it answers the bots that asked for it and may use it.

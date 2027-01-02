@@ -436,6 +436,8 @@ describe('a second bot asks for a key stored for the first', () => {
     expect(ownerSetSecret({ name: 'NPM_TOKEN', value: 'renewed-walnut-59' }, withBots)).toMatchObject({ ok: true });
     expect(state()).toEqual(['resolved', 'resolved']);
     expect(wakes.map((w) => [w.botId, (w.reason as { text: string }).text])).toEqual([[BOT.botId, expect.stringContaining('saved the secret NPM_TOKEN')]]);
+    // As an owner's message: a full queue does not lose it, for its card is closed.
+    expect(wakes[0]).toMatchObject({ overCap: true });
   });
 
   it('opening it for another bot leaves the request of a bot that could use it already: it asks for a new value', () => {
