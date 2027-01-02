@@ -9409,13 +9409,15 @@ function wireEvents(
   // read is one sample). A dialog still up (someone typing at it, which
   // defers Claude's Notification) is looked at again every few seconds,
   // since its answer may come with no hook and no awaiting state to report
-  // it; bounded, and the Notification takes over once the typing stops.
+  // it; less often after a while, for a subagent's dialog that outlives the
+  // lead's turn can wait for hours.
   // A newer PermissionRequest owns whatever record is pending (its dialog may
   // not be drawn yet): the sweep expires nothing until that request's own
   // lapse rebases it. Records are not tracked by id, since the registry
   // replaces the same dialog's record with a new one as it re-reads it.
   const LAPSE_SWEEP_GAP_MS = 3_000;
   const LAPSE_SWEEP_LOOKS = 40;
+  const LAPSE_SWEEP_SLOW_GAP_MS = 15_000;
   const sweepDelay = (ms: number): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); });
   // One sweep per pane at a time. A later lapse while it runs rebases it onto
   // that request.
@@ -9436,8 +9438,8 @@ function wireEvents(
     const sweep = { rebase: false };
     lapseSweeps.set(sessionId, sweep);
     void (async () => {
-      for (let look = 0; look < LAPSE_SWEEP_LOOKS; look++) {
-        if (look > 0) await sweepDelay(LAPSE_SWEEP_GAP_MS);
+      for (let look = 0; ; look++) {
+        if (look > 0) await sweepDelay(look < LAPSE_SWEEP_LOOKS ? LAPSE_SWEEP_GAP_MS : LAPSE_SWEEP_SLOW_GAP_MS);
         if (sweep.rebase) {
           sweep.rebase = false;
           baseline = requests();

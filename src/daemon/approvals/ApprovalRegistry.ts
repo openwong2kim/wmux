@@ -485,6 +485,8 @@ interface TerminalPromptIdentity {
    * `agentId`: a subagent's call, its id from that subagent's transcript.
    */
   call?: { id?: string; agentId?: string; name: string; command: string; description?: string; unsandboxed?: true; inputHash: string; promptId?: string; inputKeys?: string[] };
+  /** The subagent whose PermissionRequest raised the record, bound or not. */
+  askedBy?: string;
   /** The dialog read at creation spelled exactly that call's command. */
   matched: boolean;
   /** Matched with its top scrolled off (see buildTerminalPrompt). */
@@ -770,6 +772,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    * than raising a card for a dialog that is already gone.
    */
   private readonly sweepSeq = new Map<string, number>();
+  /** The same for the sweeps that leave a subagent's dialog alone (endTurnBehindAgents). */
+  private readonly turnSeq = new Map<string, number>();
   /** Per pane: the pending refresh after a key/click (see noteFenceInput). */
   private readonly refreshTimers = new Map<string, () => void>();
   /**
@@ -1440,7 +1444,8 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const staleId = this.staleQuestionFor(note)?.id;
     if (this.hasPending(sessionId) && !staleId) return;
     this.terminalPromptReads.add(sessionId);
-    const seq = this.sweepSeq.get(sessionId) ?? 0;
+    const swept = (): number => (this.sweepSeq.get(sessionId) ?? 0) + (note.agentId ? 0 : this.turnSeq.get(sessionId) ?? 0);
+    const seq = swept();
     try {
       const [read, packageCheck] = await Promise.all([
         this.readDialogForCreation(sessionId),
@@ -1457,7 +1462,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         const candidate = this.staleQuestionFor(note);
         const stale = candidate && candidate.id === staleId && staleGone ? candidate : undefined;
         if (this.hasPending(sessionId) && !stale) return [];
-        if ((this.sweepSeq.get(sessionId) ?? 0) !== seq) return [];
+        if (swept() !== seq) return [];
         // The pane must still be alive at the moment the record is minted.
         if (this.deps.promptScreenMark && this.deps.promptScreenMark(sessionId) === null) return [];
         const record = this.buildTerminalPrompt(note, read, binding);
@@ -2044,6 +2049,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       ? sanitizeNewPackages(note.packageCheck.newPackages)
       : undefined;
     const inputHash = binding && !binding.unbindable ? toolInputHash(binding.input) : undefined;
+    const askedBy = binding?.agentId ?? note.agentId;
     const record: WithIdentity = {
       id: this.newId(),
       sessionId: note.sessionId,
@@ -2090,6 +2096,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
             },
           }
         : {}),
+      ...(askedBy ? { askedBy } : {}),
       matched: bound,
       topCut: bound && topCut,
       ...(bound && binding && this.evidenceAgrees(note.sessionId, binding) && this.soleEvidence(note.sessionId)?.ruleSuggestion
@@ -2292,6 +2299,23 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       answered,
       reason === 'answered-locally' ? desk : undefined,
     ));
+  }
+
+  /**
+   * The lead's turn is over while these subagents (the Stop hook's
+   * `background_tasks`) still run: everything of the pane expires as at any
+   * turn's end, but not what one of them asks. Its dialog stays up, and its
+   * PermissionRequest is sent only once. True when such a card stays: whoever
+   * called watches the screen for its end, as no turn of the lead says it.
+   */
+  endTurnBehindAgents(sessionId: string, running: readonly string[]): boolean {
+    const kept = (this.permissionEvidence.get(sessionId) ?? []).filter((e) => e.agentId && running.includes(e.agentId));
+    if (kept.length > 0) this.permissionEvidence.set(sessionId, kept);
+    else this.permissionEvidence.delete(sessionId);
+    this.turnSeq.set(sessionId, (this.turnSeq.get(sessionId) ?? 0) + 1);
+    const stays = (r: ApprovalRequest): boolean => r.pressedAt === undefined && running.includes(identityOf(r)?.askedBy ?? '');
+    void this.mutate(() => this.expirePendingWhere((r) => r.sessionId === sessionId && !stays(r), 'turn-ended'));
+    return this.requests.some((r) => r.state === 'pending' && r.sessionId === sessionId && stays(r));
   }
 
   /**

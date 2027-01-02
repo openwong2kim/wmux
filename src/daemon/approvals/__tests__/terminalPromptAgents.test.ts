@@ -204,6 +204,54 @@ describe('a background agent\'s dialog is answered from the phone', () => {
   });
 });
 
+describe('a background agent\'s dialog when the lead\'s turn ends', () => {
+  const press = async (t: ReturnType<typeof make>) => {
+    t.h.now += 3_000;
+    return t.press(t.pending(), '1');
+  };
+
+  it('stays and is answered, also when the turn ends while it is read', async () => {
+    const t = make(TALL);
+    await t.hook();
+    const { id } = t.pending();
+    expect(t.registry.endTurnBehindAgents('pty-a', [AGENT])).toBe(true);
+    expect(t.pending().id).toBe(id);
+    expect(await press(t)).toMatchObject({ ok: true });
+
+    const early = make(TALL);
+    const reading = early.hook();
+    expect(early.registry.endTurnBehindAgents('pty-a', [AGENT])).toBe(false);
+    await reading;
+    expect(await press(early)).toMatchObject({ ok: true });
+  });
+
+  it('ends with an agent that no longer runs, and with an answer on its way', async () => {
+    const t = make(TALL);
+    await t.hook();
+    expect(t.registry.endTurnBehindAgents('pty-a', ['ffffffffffffffff0'])).toBe(false);
+    await vi.waitFor(() => { expect(t.registry.list().pending).toEqual([]); });
+    // Its request went with it: the same screen is nobody's now.
+    await t.registry.noteTerminalPrompt({ sessionId: 'pty-a', agent: 'claude', source: 'detector' });
+    expect(t.pending()).not.toHaveProperty('choices');
+
+    const answered = make(TALL);
+    await answered.hook();
+    const { id } = answered.pending();
+    expect(await press(answered)).toMatchObject({ ok: true });
+    expect(answered.registry.endTurnBehindAgents('pty-a', [AGENT])).toBe(false);
+    await vi.waitFor(() => { expect(answered.registry.list().recentlyResolved.find((r) => r.id === id)?.state).toBe('resolved'); });
+  });
+
+  it('does not keep what the lead asks', async () => {
+    const r = run('lead-bash-show-60x40');
+    const t = make({ ...r, agent: r.calls });
+    await t.hook(r.calls[0]!, '');
+    expect(t.pending().choices).toHaveLength(2);
+    expect(t.registry.endTurnBehindAgents('pty-a', [AGENT])).toBe(false);
+    await vi.waitFor(() => { expect(t.registry.list().pending).toEqual([]); });
+  });
+});
+
 describe('a background agent\'s dialog whose title is off the screen is not offered', () => {
   type T = ReturnType<typeof make>;
   it.each<[string, (t: T) => void]>([

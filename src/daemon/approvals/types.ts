@@ -807,6 +807,12 @@ export interface ApprovalHookSink {
     answered?: Readonly<Record<string, string>>,
   ): void;
   /**
+   * The lead's turn ended while these subagents still run: expire the pane's
+   * records but for what one of them asks. True when such a record stays.
+   * Optional so a sink that predates it ends the turn as any other.
+   */
+  endTurnBehindAgents?(sessionId: string, running: readonly string[]): boolean;
+  /**
    * The agent is starting another tool: retire the pane's pending
    * AskUserQuestion record if a screen read shows its question is gone.
    * Optional so a sink without a screen (tests) can omit it.

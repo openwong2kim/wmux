@@ -1790,9 +1790,7 @@ export class HookIngest {
     const fanOut = (repeat = false): HookSignalResponse => {
       const routed = this.router.recordHook(signal, sessionId, this.now());
       const decision = repeat ? 'dedup' : routed;
-      if (signal.kind === 'agent.stop') {
-        this.deps.approvals?.expireForSession(sessionId, 'turn-ended');
-      }
+      if (signal.kind === 'agent.stop') this.endTurnRecords(sessionId, signal);
       // Broadcast on BOTH decisions. 'dedup' is not a drop: the detector
       // already fanned out this turn, and a forensic consumer still wants to
       // see that the hook landed. Suppression is the CONSUMER's job, gated on
@@ -1858,7 +1856,7 @@ export class HookIngest {
     // the turn did end: retire its records here, as a confirmed stop would.
     // A dropped stop is not a rebuttal, so this cannot undo a live dialog.
     if (signal.kind === 'agent.stop' && cue.class === 'stop' && !cue.child && cue.leftoverWork === 0) {
-      this.deps.approvals?.expireForSession(sessionId, 'turn-ended');
+      this.endTurnRecords(sessionId, signal);
     }
     return this.broadcast(sessionId, {
       agent: agentSlugToDisplay(signal.agent),
@@ -1869,6 +1867,26 @@ export class HookIngest {
       decision: 'internal',
       signal,
     });
+  }
+
+  /**
+   * The lead's turn is over, and with it what the pane was asked, but for the
+   * dialog of a subagent the Stop says is still running (`background_tasks`): a
+   * Stop comes with such a dialog up whenever the turn that started the agent
+   * is not the one that ended. Nothing else tells when that dialog closes, as
+   * the pane is not awaiting now, so the screen is watched for it.
+   */
+  private endTurnRecords(sessionId: string, signal: AgentSignal): void {
+    const tasks: unknown = signal.payload?.['background_tasks'];
+    const running = (Array.isArray(tasks) ? tasks as Array<Record<string, unknown> | null> : [])
+      .filter((t) => t?.type === 'subagent' && t.status === 'running' && typeof t.id === 'string')
+      .map((t) => t!.id as string);
+    const approvals = this.deps.approvals;
+    if (running.length === 0 || !approvals?.endTurnBehindAgents) {
+      approvals?.expireForSession(sessionId, 'turn-ended');
+    } else if (approvals.endTurnBehindAgents(sessionId, running)) {
+      this.deps.onTentativeDialogLapsed?.(sessionId);
+    }
   }
 
   /**

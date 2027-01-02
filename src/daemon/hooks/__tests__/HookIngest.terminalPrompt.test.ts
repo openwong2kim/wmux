@@ -108,6 +108,38 @@ describe('HookIngest — terminal_prompt records', () => {
       expect(f.terminalPrompts[0]).not.toHaveProperty('agentId');
     });
 
+    it('tells which subagents still run when the lead\'s turn ends, and has a card that stays watched', () => {
+      const ended: string[][] = [];
+      const expired: string[] = [];
+      const watched: string[] = [];
+      let stays = true;
+      const ingest = new HookIngest({
+        listLiveSessions: () => [{ id: 'pty-a', cwd: '/repo', env: { WMUX_WORKSPACE_ID: 'ws-1' } }],
+        emitAgentEvent: () => undefined,
+        emitDetectorEvent: () => undefined,
+        applyResumeBinding: () => undefined,
+        approvals: {
+          noteHookAwaitingInput: () => undefined,
+          noteGateAwaiting: () => 'gate-id',
+          expireForSession: (_id, reason) => { expired.push(reason); },
+          endTurnBehindAgents: (_id, running) => { ended.push([...running]); return stays; },
+        },
+        onTentativeDialogLapsed: (id) => { watched.push(id); },
+      });
+      const stop = (background_tasks?: unknown) => ingest.handle(makeSignal({ kind: 'agent.stop', payload: { hook_event_name: 'Stop', ...(background_tasks ? { background_tasks } : {}) } }));
+      const task = (id: string, more = {}) => ({ id, type: 'subagent', status: 'running', ...more });
+      stop([task('a1'), task('a2', { status: 'completed' }), task('b1', { type: 'shell' }), null, task('a3')]);
+      expect(ended).toEqual([['a1', 'a3']]);
+      expect(watched).toEqual(['pty-a']);
+      stays = false;
+      stop([task('a1')]);
+      expect(watched).toEqual(['pty-a']);
+      expect(expired).toEqual([]);
+      for (const none of [undefined, [], 'a1', [task('a2', { status: 'completed' })]]) stop(none);
+      expect(ended).toHaveLength(2);
+      expect(expired).toEqual(['turn-ended', 'turn-ended', 'turn-ended', 'turn-ended']);
+    });
+
     it('carries the agent_id of a subagent\'s call', () => {
       const f = makeIngest();
       f.ingest.handle(makeSignal({
