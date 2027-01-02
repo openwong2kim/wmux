@@ -39,8 +39,16 @@ const SCHEDULE = z
       folder: z.string().min(1).max(1000).describe('A connected folder.'),
       endings: z.array(z.string().regex(/^[A-Za-z0-9]{1,12}$/)).min(1).max(20).optional().describe('e.g. ["pdf"]'),
     }),
+    z.object({
+      kind: z.literal('page'),
+      url: z.string().max(2000).describe('As the owner wrote it.'),
+      every_minutes: z.number().int().optional().describe('Default 60.'),
+      part: z.string().max(200).optional().describe('Words on the page: only the 30 lines from there count.'),
+      word: z.string().max(200).optional().describe('Only that it comes.'),
+      gone: z.boolean().optional().describe('With word: that it goes.'),
+    }).describe('When the page has a new line. Tell the owner first, in one sentence, what will count.'),
   ])
-  .describe('Every N minutes, daily or monthly at a local time, once at a date and time, or when new files come.');
+  .describe('Every N minutes, daily or monthly at a local time, once at a date and time, when new files come or a web page changes.');
 
 const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
@@ -54,6 +62,7 @@ export function scheduleParam(s: ScheduleArg): Record<string, unknown> {
   return s.kind === 'interval'
     ? { kind: 'interval', everyMs: s.every_minutes * 60_000 }
     : s.kind === 'once' ? { kind: 'once', at: s.at }
+      : s.kind === 'page' ? { kind: 'page', url: s.url, everyMs: (s.every_minutes ?? 60) * 60_000, ...(s.part ? { part: s.part } : {}), ...(s.word ? { word: s.word } : {}), ...(s.gone ? { gone: true } : {}) }
       : s.kind === 'files' ? { kind: 'files', folder: s.folder, ...(s.endings ? { endings: s.endings } : {}) }
         // An older wmux would run a daily one with a month_day every day.
         : { ...(s.month_day === undefined ? { kind: 'daily' } : { kind: 'monthly', day: s.month_day }), hour: s.hour, minute: s.minute, ...(s.weekdays ? { weekdays: s.weekdays } : {}) };

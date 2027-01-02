@@ -68,7 +68,7 @@ import { botTemplate, type BotProfile } from '../../shared/bot';
 import type { Handoff } from '../../shared/handoff';
 import { taskSignedIn, type LedgerEntry } from '../../shared/ledger';
 import type { BotWorkflow } from '../../shared/botWorkflow';
-import type { WakeItem, WakeReason } from '../../shared/wake';
+import type { WakeItem, WakeReason, RoutineRun } from '../../shared/wake';
 import { taskIdOfFactId } from './wakePrompt';
 import { factInIsland, isGuestWorkspace } from './guestWorkspaces';
 import { sanitizeConversationFolders } from '../../shared/room';
@@ -733,10 +733,10 @@ export function wakeTaintExpected(): boolean {
   return trackerExpected;
 }
 
-let current: { taint: WakeTaint; runningWake: WakeTaintPorts['runningWake']; wakeItem: (wakeId: string) => WakeItem | null } | null = null;
+let current: { taint: WakeTaint; runningWake: WakeTaintPorts['runningWake']; wakeItem: (wakeId: string) => WakeItem | null; routineRun: (botId: string) => RoutineRun | null } | null = null;
 
-export function setWakeTaint(taint: WakeTaint | null, runningWake?: WakeTaintPorts['runningWake'], wakeItem?: (wakeId: string) => WakeItem | null): void {
-  current = taint && runningWake ? { taint, runningWake, wakeItem: wakeItem ?? (() => null) } : null;
+export function setWakeTaint(taint: WakeTaint | null, runningWake?: WakeTaintPorts['runningWake'], wakeItem?: (wakeId: string) => WakeItem | null, routineRun?: (botId: string) => RoutineRun | null): void {
+  current = taint && runningWake ? { taint, runningWake, wakeItem: wakeItem ?? (() => null), routineRun: routineRun ?? (() => null) } : null;
 }
 
 /** The running taint tracker, or null before the module started. */
@@ -877,6 +877,20 @@ export function filesTurn(botId: string): { folder: string | null } | null {
     return item?.reason.kind === 'routine' && item.reason.files === true ? { folder: filesTurns.get(item.id) ?? null } : null;
   } catch {
     return { folder: null };
+  }
+}
+
+/** Whether a changed page started the wake `botId` is running now, or the run
+ *  that it comes from (RoutineRun.dueAt); true when that cannot be told.
+ *  RpcRouter, room.post and ClaudeSdkAdapter hold it to PAGE_TURN_TOOLS. */
+export function pageTurn(botId: string): boolean {
+  const c = current;
+  if (!c) return false;
+  try {
+    const reason = c.runningWake(botId)?.item.reason;
+    return !!reason && ((reason.kind === 'routine' && reason.page === true) || c.routineRun(botId)?.dueAt !== undefined);
+  } catch {
+    return true;
   }
 }
 

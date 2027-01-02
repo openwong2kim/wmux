@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { __resetRedactedSecretsForTesting, redactStoredSecretEdges, redactStoredSecrets, redactStoredSecretsDeep, respelledForms, secretForms, setRedactedAccountVault, setRedactedSecrets } from '../secretRedaction';
+import { __resetRedactedSecretsForTesting, holdsSecret, redactStoredSecretEdges, redactStoredSecrets, redactStoredSecretsDeep, respelledForms, secretForms, setRedactedAccountVault, setRedactedSecrets } from '../secretRedaction';
 
 interface Entry { name: string; value: string }
 
@@ -49,6 +49,16 @@ const ENTRIES: Entry[] = [
   { name: 'NAMED', value: 'secret:PLAIN' },
   { name: 'NAMED_LONGER', value: '[secret:REPEAT]' },
 ];
+
+describe('holdsSecret', () => {
+  it('finds a stored secret in an address however it is written there, a form with + for a space too', () => {
+    setRedactedSecrets([{ name: 'KEY', value: 'example+pass phrase123' }]);
+    const form = new URLSearchParams({ q: 'example+pass phrase123' }).toString();
+    expect(form).toBe('q=example%2Bpass+phrase123');
+    for (const q of [form, 'q=example%2Bpass%20phrase123', 'q=example+pass%20phrase123', `q=${encodeURIComponent('example+pass phrase123')}&bad=%zz`]) expect(holdsSecret(`https://example.com/?${q}`), q).toBe(true);
+    expect(holdsSecret('https://example.com/?q=example+phrase')).toBe(false);
+  });
+});
 
 describe('redactStoredSecrets', () => {
   afterEach(() => __resetRedactedSecretsForTesting());

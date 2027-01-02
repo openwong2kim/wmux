@@ -46,6 +46,7 @@ import {
   isGuestSourcedCard,
   isOwnerOnlyCard,
   prThreadId,
+  isQuietNotice,
   roomCardMark,
   taskOriginThread,
   type CardKind,
@@ -310,7 +311,7 @@ function sanitizeRoutineRun(value: unknown): CardRoutineRun | undefined {
   const v = value && typeof value === 'object' ? (value as Partial<CardRoutineRun>) : {};
   const title = oneLine(v.title, ROOM_LIMITS.TITLE_MAX);
   if (typeof v.routineId !== 'string' || !v.routineId || v.routineId.length > 80 || typeof v.wakeId !== 'string' || !v.wakeId || v.wakeId.length > 200 || !title) return undefined;
-  return { routineId: v.routineId, wakeId: v.wakeId, title };
+  return { routineId: v.routineId, wakeId: v.wakeId, title, ...(Number.isSafeInteger(v.dueAt) ? { dueAt: v.dueAt } : {}) };
 }
 
 /** Whether a fact is not known clean of a guest's words (wakeTaint.ts
@@ -1601,7 +1602,7 @@ export class RoomWriter {
       openQuestions,
       lastKind: last?.kind ?? 'fact',
       status,
-      unread: through === undefined ? null : cards.filter((c) => c.seq > through).length,
+      unread: through === undefined ? null : cards.filter((c) => c.seq > through && !isQuietNotice(c)).length,
       ...(cards[0] ? { firstAt: cards[0].at } : {}),
       ...(dmBotId ? { dmBotId } : {}),
       ...(groupId ? { groupId } : {}),
