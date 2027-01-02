@@ -22,6 +22,7 @@ import type { fetchWebPage } from '../webPage';
 import { mayOpen } from '../webAddresses';
 import { mayWatchPages, pageRefusal, pageToldBy } from '../../pipe/handlers/routine.rpc';
 import { postTurnText } from '../../pipe/handlers/room.rpc';
+import { isCoordinatorBot } from '../../../shared/bot';
 import type { RoutineRun } from '../../../shared/wake';
 
 const MIN = 60_000;
@@ -89,7 +90,8 @@ async function boot(home: string, site: Site, opts: { during?: During; onPost?: 
         };
         const nothing = (line: string): void => {
           opts.onPost?.();
-          const r = tellNothing(rooms, { workspaceId: 'ws-1', botId }, routineRunNow(botId)!, line);
+          const run = routineRunNow(botId)!;
+          const r = tellNothing(rooms, { workspaceId: 'ws-1', botId }, run, line, watch.shown(run.routineId, run.dueAt!)!);
           if (!r?.ok) throw new Error('not posted');
           opts.onPost?.();
         };
@@ -385,6 +387,34 @@ describe('a routine that a changed page starts', () => {
     expect(added.routineRun?.dueAt).toBeGreaterThan(0);
   });
 
+  it('the last words after `nothing` are kept whole, also when they stand among the changed lines', async () => {
+    const site: Site = { text: 'A\nB' };
+    const long = `It closes. ${'word '.repeat(1_200)}end`;
+    const ends = ['The car park closes', long];
+    const r = await boot(path.join(dir, 'home'), site, { during: (o) => { o.nothing('Only a date'); return [{ type: 'text-delta', text: ends.shift() } as BrainEvent, { type: 'turn-end', sessionId: 's' } as BrainEvent]; } });
+    await begin(r);
+    for (const more of ['The car park closes on Monday', 'Other news']) { site.text += `\n${more}`; await r.live(3 * HOUR, 30 * MIN); }
+    expect(r.heard()).toEqual(['nothing', 'added:The car park closes', 'nothing', expect.stringContaining('added:It closes.')]);
+    expect(r.cards().filter((c) => c.notice?.code === 'page.added').at(-1)?.body).toBe(`\`\`\`\n${long}\n\`\`\``);
+  });
+
+  it('a Coordinator is told of no other bot in such a run, and for a word it is not offered to say nothing', async () => {
+    const site: Site = { text: 'A\nB' };
+    const r = await boot(path.join(dir, 'home'), site);
+    const other = r.bots.create({ workspaceId: 'ws-1', template: 'developer', name: 'Zelda' });
+    if (!other.ok) throw new Error(other.message);
+    r.bots.update(other.bot.id, { job: 'Keeps the takeover plans.' });
+    const { botId } = await begin(r, { word: 'Sold out' });
+    r.bots.update(botId, { template: 'coordinator' });
+    site.text += '\nSold out';
+    await r.live(3 * HOUR, 30 * MIN);
+    expect(isCoordinatorBot(r.bots.get(botId))).toBe(true);
+    expect(r.prompts).toHaveLength(1);
+    expect(r.prompts[0]).not.toMatch(/Zelda|takeover/);
+    expect(r.prompts[0]).not.toContain('nothing: true');
+    expect(r.prompts[0]).toContain('always post that report');
+  });
+
   it('a part that is longer than what is told: a line pushed past its end has not gone, one that came up into it is not new', async () => {
     const row = (i: number): string => `Row ${String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26))} ${'word '.repeat(50)}`.trim();
     const see = async (name: string, rows: number, change: (lines: string[]) => string[], start?: string[]): Promise<{ card: string; prompt: string }> => {
@@ -499,7 +529,7 @@ describe('a routine that a changed page starts', () => {
     for (const more of ['News', 'Other news']) { site.text += `\n${more}`; await r.live(3 * HOUR, 30 * MIN); }
     expect([r.turns(), r.heard()]).toEqual([2, ['nothing', 'nothing']]);
     expect(r.routines.get(id)?.page?.waiting).toBeUndefined();
-    expect(r.cards().filter((c) => c.notice?.code === 'page.nothing').map((c) => c.body)).toEqual(['```\nChange 1\n```', '```\nChange 2\n```']);
+    expect(r.cards().filter((c) => c.notice?.code === 'page.nothing').map((c) => c.body)).toEqual([1, 2].map((i) => `\`\`\`\nChange ${i}\n\`\`\`\n\nWhat changed on the page:\n\n\`\`\`\n${URL_}\n\n${i === 1 ? 'News' : 'Other news'}\n\`\`\``));
     expect(r.prompts[0]).toContain('nothing: true');
     expect(r.rooms.summary('ws-1', dmThreadId(r.routines.get(id)!.botId)).unread ?? 0).toBe(0);
   });

@@ -34,6 +34,7 @@ import fs from 'node:fs';
 import { hasHiddenText } from '../../../shared/botTextScan';
 import { getAppAsks } from '../../factory/appAsks';
 import { tellAdded, tellNothing } from '../../factory/pageCards';
+import { pageChangeShown } from '../../factory/pageWatch';
 import { filesTurn, guestOfRunningWake, pageTurn, type GuestProvenance } from '../../factory/wakeTaint';
 import { botCommandsEnabled } from '../../factory/botCommandRules';
 import { botWorkRoots } from '../../factory/botWorkFolder';
@@ -48,6 +49,7 @@ import { isBotRole, isCoordinatorBot } from '../../../shared/bot';
 import { GUEST_TURN_SURFACE_REFUSAL, SHARED_SURFACE, type BotToolName, type FactoryRefusal } from '../../../shared/botSurface';
 import {
   isNothingNotice,
+  nothingWords,
   BOT_POSTABLE_CARD_KINDS,
   GENERAL_THREAD,
   dmThreadId,
@@ -247,6 +249,8 @@ export interface RoomHandlerDeps {
   /** Whether the bot's live conversation holds data from a signed-in task
    *  (none: yes). Default: conversationMarks.ts. */
   signedIn?: (botId: string) => boolean;
+  /** What changed on the page a run is about. Default: pageWatch.ts. */
+  pageChange?: typeof pageChangeShown;
 }
 
 /** Where a bot's `files` may come from, and what a relative path means. */
@@ -518,8 +522,15 @@ export async function handleRoomPost(raw: unknown, ctx: RpcContext | undefined, 
     const routineRun = routineRunNow(bot.botId) ?? null;
     if (p.nothing === true) {
       if (p.body || (Array.isArray(filePaths) && filePaths.length > 0) || (mentions?.length ?? 0) > 0) return refusal('invalid', 'with nothing: true you give one line in title, and no body, files or mentions');
-      const r = by === 'a changed page' ? tellNothing(writer, bot, routineRun, p.title, { marks: cardMarksAfter(bot.botId, asked) ?? null, origin: fromGuest ? 'guest' : 'clean' }) : null;
-      if (!r) return refusal('not_now', 'nothing: true is only for a run that a changed page started; post what you have to say without it');
+      if (by !== 'a changed page' || routineRun?.dueAt === undefined) return refusal('not_now', 'nothing: true is only for a run that a changed page started; post what you have to say without it');
+      const said = writer.find(bot.workspaceId, (c) => isNothingNotice(c) && c.routineRun?.wakeId === routineRun.wakeId, { guests: true });
+      if (said) return { ok: true, card: cardForBot(said), duplicate: true };
+      // The page may have talked the bot into it: the owner can see what changed.
+      const change = (deps.pageChange ?? pageChangeShown)(routineRun.routineId, routineRun.dueAt);
+      if (!change) return refusal('not_now', 'wmux cannot show the owner what changed beside this: post one report that says it');
+      if (change.word !== undefined) return refusal('not_now', `the owner waits for ${JSON.stringify(change.word)} on this page and nothing else, so this is for them: post one report that says it`);
+      const r = tellNothing(writer, bot, routineRun, p.title, change, { marks: cardMarksAfter(bot.botId, asked) ?? null, origin: fromGuest ? 'guest' : 'clean' });
+      if (!r) return refusal('not_now', 'this run has no change to answer');
       return r.ok ? { ...r, card: cardForBot(r.card) } : r;
     }
     const turn = sourcesTurn(bot.botId);
@@ -675,7 +686,7 @@ export async function postTurnText(
     // them already. With none they are the report.
     const plain = (t: string): string => t.replace(/\s+/g, ' ');
     const ofRun = (c: RoomCard): boolean => c.threadId === threadId && c.routineRun?.wakeId === item.id && (isNothingNotice(c) || byBot(c));
-    if (writer.find(profile.workspaceId, (c) => ofRun(c) && plain(`${c.title}\n${c.body ?? ''}`).includes(plain(trimmed)), { guests: true })) return null;
+    if (writer.find(profile.workspaceId, (c) => ofRun(c) && plain(isNothingNotice(c) ? nothingWords(c) : `${c.title}\n${c.body ?? ''}`).includes(plain(trimmed)), { guests: true })) return null;
     if (writer.find(profile.workspaceId, ofRun, { guests: true })) return tellAdded(writer, { workspaceId: profile.workspaceId, botId: profile.id }, routineRunNow(profile.id), trimmed, { marks: cardMarksOf(profile.id) ?? null, origin: isGuestSourcedTurn(profile.id) ? 'guest' : 'clean' });
   } else if (writer.find(profile.workspaceId, (c) => c.threadId === threadId && byBot(c) && !isReadBack(c) && (c.at > since || c.clientPostId?.startsWith(attemptKey) === true), { guests: true })) return null;
   const nl = trimmed.indexOf('\n');

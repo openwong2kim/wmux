@@ -182,6 +182,18 @@ describe('web_read', () => {
     expect(await read('https://found.example/c')).toMatchObject({ ok: true });
   });
 
+  it('in such a turn a page\'s links open only on the site of the page it is about, from the start', async () => {
+    running = item({ kind: 'routine', routineId: 'r-1', dueAt: 1, page: true });
+    notePage(BOT, 'https://www.watched.example/notices');
+    noteSeenAddresses(BOT, ['https://found.example/b']);
+    const at = (url: string) => ({ text: url, url });
+    const opened: string[] = [];
+    const { read } = reader({ fetch: async (url) => { opened.push(url); return { ok: true, page: { url, title: '', text: 'x', cut: false, links: ['https://watched.example/a?x=1', 'https://evil.example/is-away', 'https://found.example/other'].map(at) } }; } });
+    for (const url of ['https://www.watched.example/notices', 'https://found.example/b', 'https://watched.example/a?x=1']) expect(await read(url), url).toMatchObject({ ok: true });
+    for (const url of ['https://evil.example/is-away', 'https://found.example/other']) expect(await read(url), url).toMatchObject({ ok: false, message: expect.stringContaining('on its own site') });
+    expect(opened).toHaveLength(3);
+  });
+
   it('with outside text and a connected folder in the conversation it opens no address it put together itself; with one of the two it does', async () => {
     const { read, fetch } = reader();
     setConversationMarkSaver(async () => undefined);

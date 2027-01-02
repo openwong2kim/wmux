@@ -400,7 +400,7 @@ describe('the look gate: a look around reaches only LOOK_SAFE_RPC', () => {
       });
     }
 
-    it('one that reads a chat closes the links for the rest of the run, and no other tool does', async () => {
+    it('one that reads a chat, a skill or the bots closes the links for the rest of the run, and no other tool does', async () => {
       tracker(() => item({ kind: 'routine', routineId: 'r-1', dueAt: 1, page: true }));
       const token = mintBotToken(VERIFIER);
       const closes: string[] = [];
@@ -416,7 +416,7 @@ describe('the look gate: a look around reaches only LOOK_SAFE_RPC', () => {
       } finally {
         revokeCommanderToken(token);
       }
-      expect(closes.sort()).toEqual(['fact_poll', 'room_read', 'room_search', 'routine_list']);
+      expect(closes.sort()).toEqual(['bot_list', 'fact_poll', 'room_read', 'room_search', 'routine_list', 'skill_read']);
     });
 
     it('nor may a wake that comes from such a run; one of another routine may', async () => {

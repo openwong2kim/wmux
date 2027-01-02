@@ -202,7 +202,7 @@ export function notePage(botId: string, url: string): void {
   b.watched = url;
   add(b.seen, [url], WEB_ADDRESS_LIMITS.SEEN);
 }
-/** Such a turn reads a chat now (PAGE_TURN_TOOLS `chat`). */
+/** Such a turn reads a chat, or the like, now (PAGE_TURN_TOOLS `chat`). */
 export function noteChatRead(botId: string): void {
   const b = book(botId);
   if (b) b.chat = true;
@@ -216,11 +216,14 @@ export function pageMayOpen(botId: string, url: string): boolean {
   return !!b && (!b.chat || url === b.watched || b.own.has(url));
 }
 
-/** A page main fetched for the bot, opened as `how`: its address and links. */
+/** A page main fetched for the bot, opened as `how`: its address and links. In
+ *  a changed page's run only links to that page's own site: which one the bot
+ *  takes would tell another site what its prompt says of the owner. */
 export function notePageAddresses(botId: string, how: 'listed' | 'site', page: { url: string; links: readonly { url: string }[] }): void {
-  const all = [page.url, ...page.links.map((l) => l.url)];
-  if (how === 'listed') { noteSeenAddresses(botId, all); return; }
   const b = book(botId);
+  const own = b?.watched === undefined ? null : hostOf(b.watched);
+  const all = [page.url, ...page.links.flatMap((l) => { const url = own === null ? l.url : webAddress(l.url); return url && (own === null || hostOf(url) === own) ? [url] : []; })];
+  if (how === 'listed') { noteSeenAddresses(botId, all); return; }
   if (b) add(b.near, all.flatMap((r) => webAddress(r) ?? []).filter((u) => hostOf(u) === hostOf(page.url)), WEB_ADDRESS_LIMITS.SEEN);
 }
 

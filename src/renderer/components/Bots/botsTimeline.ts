@@ -186,8 +186,8 @@ export function buildTimeline(entries: readonly RoomEntry[], opts: {
 }
 
 /** Changes of a page with nothing for the owner that follow each other in a
- *  thread, hours and days apart, with what the bot added to each: the newest
- *  carries them all, the others none. Pure. */
+ *  thread, hours and days apart: the newest carries them all, the others none.
+ *  What the bot added to one ends them, as its line is shown. Pure. */
 function foldNothing(cards: readonly RoomCard[]): Map<string, RoomCard[]> {
   const out = new Map<string, RoomCard[]>();
   let run: RoomCard[] = [];
@@ -195,7 +195,7 @@ function foldNothing(cards: readonly RoomCard[]): Map<string, RoomCard[]> {
     if (!isNothingNotice(c) && !(run.length > 0 && isQuietNotice(c))) return;
     run.push(c);
     const next = cards[i + 1];
-    const goesOn = next !== undefined && isQuietNotice(next) && next.threadId === c.threadId && next.workspaceId === c.workspaceId;
+    const goesOn = isNothingNotice(c) && next !== undefined && isQuietNotice(next) && next.threadId === c.threadId && next.workspaceId === c.workspaceId;
     out.set(c.id, goesOn ? [] : run);
     if (!goesOn) run = [];
   });
@@ -239,7 +239,7 @@ export function fullTime(at: number, locale: string = getLocale()): string {
 }
 
 const ON_OWNER: ReadonlySet<string> = new Set(['task.inputRequired', 'worker.waiting', 'page.unreadable', 'page.stuck', 'page.untold']);
-const EVENT_WEIGHT = (c: RoomCard): number => (c.kind === 'refusal' ? 3 : ON_OWNER.has(c.notice?.code ?? '') ? 2 : c.kind === 'budget' ? 1 : isQuietNotice(c) ? -1 : 0);
+const EVENT_WEIGHT = (c: RoomCard): number => (c.kind === 'refusal' ? 3 : ON_OWNER.has(c.notice?.code ?? '') ? 2 : c.kind === 'budget' ? 1 : isNothingNotice(c) ? -2 : isQuietNotice(c) ? -1 : 0);
 
 /** Of a folded run of wmux's events, the one its line says whole: a refusal,
  *  what waits on the owner, a spent limit, else the newest. Pure. */
@@ -248,10 +248,10 @@ export function mainEvent(cards: readonly RoomCard[]): RoomCard {
 }
 
 /** The line of a folded run in which a bot found nothing for the owner, or null
- *  when the run holds anything else. Pure. */
+ *  when the run holds anything else, as words it added. Pure. */
 export function nothingLine(cards: readonly RoomCard[], t: T): string | null {
-  if (!cards.every(isQuietNotice) || !cards[0] || !isNothingNotice(cards[0])) return null;
-  const count = cards.filter(isNothingNotice).length;
+  if (!cards[0] || !cards.every(isNothingNotice)) return null;
+  const count = cards.length;
   if (count === 1) return t('botsPage.notice.page.nothing', { routine: cards[0].notice?.args?.routine ?? '' });
   const one = new Set(cards.map((c) => c.refs?.routineId)).size === 1 ? cards[cards.length - 1]?.notice?.args?.routine : undefined;
   return one === undefined ? t('botsPage.chat.nothing.all', { count }) : t('botsPage.chat.nothing.one', { routine: one, count });

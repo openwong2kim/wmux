@@ -167,8 +167,8 @@ export const PHONE_ROOM_NOTICE_CODES: Readonly<Record<string, PhoneNoticeCode>> 
   'page.busy': bodied('page.busy', { routine: 'string' }),
   'page.busyAll': bodied('page.busyAll', { bot: 'string' }),
   'page.anew': bodied('page.anew', { routine: 'string' }),
-  // In this change the bot found nothing for the owner; its line is the body.
-  'page.nothing': titled('page.nothing', { routine: 'string' }),
+  // In this change the bot found nothing for the owner; its line and what changed are the body.
+  'page.nothing': titled('page.nothing', { routine: 'string', more: 'number' }, ['changed', 'changedMore'].map((w) => `room.notice.page.untold.${w}`)),
   // What it wrote after its report, whole in the body.
   'page.added': titled('page.added', { routine: 'string', line: 'string' }),
   'page.stuck': titled('page.stuck', { routine: 'string', why: 'string' }, PAGE_STUCK.map((w) => `room.notice.page.stuck.${w}`)),

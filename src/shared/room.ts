@@ -405,6 +405,10 @@ export const PAGE_ADDED = 'page.added';
 export function isNothingNotice(card: Pick<RoomCard, 'actor' | 'notice'>): boolean {
   return card.actor.kind === 'system' && card.notice?.code === PAGE_NOTHING;
 }
+/** Such a notice's body up to what changed on the page: the bot's own line. */
+export function nothingWords(card: Pick<RoomCard, 'body'>): string {
+  return (card.body ?? '').split('\n\n', 1)[0];
+}
 /** Either of them. Pure. */
 export function isQuietNotice(card: Pick<RoomCard, 'actor' | 'notice'>): boolean {
   return isNothingNotice(card) || (card.actor.kind === 'system' && card.notice?.code === PAGE_ADDED);
