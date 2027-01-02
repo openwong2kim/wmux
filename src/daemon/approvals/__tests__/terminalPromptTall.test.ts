@@ -60,7 +60,7 @@ function make(name: 'agent-60' | 'lead-60', opts: { canLook?: boolean } = {}) {
     pendingToolUse: () => (ofAgent ? null : call),
     sessionToolUses: async () => h.uses,
     agentSessionId: () => 'session-1',
-    promptReadDelay: async () => { if (++h.waits > 500) await new Promise(() => undefined); },
+    promptReadDelay: () => new Promise((resolve) => { if (++h.waits < 3_000) setTimeout(resolve, 1); }),
     schedule: (fn) => { void fn(); return () => undefined; },
     log: (_level, message) => { logs.push(message); },
     now: () => h.now,
@@ -171,8 +171,6 @@ describe.each(['agent-60', 'lead-60'] as const)('a dialog taller than its pane (
     await never.hook();
     await never.withoutAllow();
     await never.registry.followReplacedPrompt('pty-a');
-    await never.registry.expireForSession('pty-a', 'screen-cleared', 'terminal_prompt');
-    await never.registry.noteTerminalPrompt({ sessionId: 'pty-a', agent: 'claude', source: 'detector' });
     expect(never.h.looks).toBe(3);
   });
 

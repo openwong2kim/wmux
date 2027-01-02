@@ -1718,7 +1718,10 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const loop = { note, anew: false };
     this.upgrades.set(id, loop);
     try {
-      await this.upgradeTerminalPrompt(loop, id);
+      do {
+        loop.anew = false;
+        await this.upgradeTerminalPrompt(loop, id);
+      } while (loop.anew);
     } finally {
       this.upgrades.delete(id);
     }
@@ -1745,12 +1748,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
         const gap = attempt < TERMINAL_PROMPT_UPGRADE_READS + TALL_TRIES_OFTEN ? TALL_RETRY_MS : TALL_RETRY_SLOW_MS;
         for (let waited = 0; stillStale() && !loop.anew && (waited < gap || !ready()); waited += TALL_POLL_MS) await delay(TALL_POLL_MS);
       }
-      if (!stillStale()) return;
-      if (loop.anew) {
-        loop.anew = false;
-        attempt = -1;
-        continue;
-      }
+      if (!stillStale() || loop.anew) return;
       const { note } = loop;
       const shown = await this.readActiveDialog(sessionId);
       const read = shown && await this.wholeDialog(sessionId, shown);

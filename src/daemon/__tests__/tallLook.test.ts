@@ -235,6 +235,8 @@ describe('the size goes back', () => {
   });
 
   it('at the owner\'s size, whose drawing is shown however soon it comes', async () => {
+    p = makePane(null);
+    vi.advanceTimersByTime(10_000);
     const run = p.look();
     await vi.advanceTimersByTimeAsync(30);
     p.feed(`\x1b[2J\x1b[Hmore of the tall\x1b[1000;1H`);
@@ -242,7 +244,7 @@ describe('the size goes back', () => {
     // Before the look sees it.
     p.feed('\x1b[2J\x1b[Hat 25\x1b[25;1H');
     expect(await settle(run)).toBeNull();
-    expect(p.log.filter((l) => l.startsWith('viewer'))).toEqual(['viewer:at 25', 'viewer:at 25']);
+    expect(p.log.filter((l) => l.startsWith('viewer'))).toEqual(['viewer:at 25']);
   });
 
   it('and a program that ends meanwhile leaves its last words, and none of the tall drawing', async () => {

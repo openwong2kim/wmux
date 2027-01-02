@@ -1061,7 +1061,7 @@ async function readPromptScreenOf(
 async function readTallPromptOf(
   sessionManager: DaemonSessionManager,
   sessionId: string,
-): Promise<{ rows: readonly string[]; cols: number } | 'busy' | null> {
+): Promise<{ rows: readonly string[]; cols: number; bytes: number } | 'busy' | null> {
   const pid = claudePid?.(sessionId);
   if (pid === undefined) return 'busy';
   const read = await lookTall({
