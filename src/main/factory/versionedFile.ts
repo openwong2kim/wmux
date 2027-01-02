@@ -29,8 +29,10 @@ export function readVersionedFile(file: string, version: number): Record<string,
 }
 
 export interface FilePersister {
-  /** Schedule a write of the current snapshot; resolves once it is on disk. */
-  schedule(): Promise<void>;
+  /** Schedule a write of the current snapshot; resolves once it is on disk.
+   *  `durable`: this save is flushed (see createFilePersister) though the
+   *  file's others are not. */
+  schedule(durable?: true): Promise<void>;
   /** Resolves once every write scheduled so far has finished (written or
    *  failed); never rejects. A fire-and-forget save (a state change whose
    *  caller does not await the write) is still running until then. */
@@ -59,13 +61,23 @@ export function createFilePersister(file: string, snapshot: () => unknown, opts:
   // The newest write scheduled: the chain is serial, so once it is done
   // every earlier one is too.
   let last: Promise<void> = Promise.resolve();
+  // A save asked for the flush and has not had it: the next write gives it.
+  let flush = false;
   return {
-    schedule() {
+    schedule(durable) {
+      if (durable || opts.durable) flush = true;
       // One queued write is enough: it reads the snapshot when it runs.
       if (!pending) {
         pending = chain(async () => {
           pending = null;
-          await (opts.durable ? atomicWriteJSON(file, snapshot(), { durable: true }) : atomicWriteJSON(file, snapshot()));
+          const flushed = flush;
+          flush = false;
+          try {
+            await (flushed ? atomicWriteJSON(file, snapshot(), { durable: true }) : atomicWriteJSON(file, snapshot()));
+          } catch (err) {
+            if (flushed) flush = true;
+            throw err;
+          }
         });
         const done: Promise<void> = pending.then(() => undefined, () => undefined).finally(() => running.delete(done));
         running.add(done);

@@ -993,14 +993,18 @@ export function FactoryTab({ settingsPort, botPort, pickFolder, claudeAuthPort }
 
   const patch = async (p: Partial<FactorySettingsView>) => {
     setError(null);
+    // Shown at once, as the save may take a moment; taken back when it fails.
+    const before = settings;
+    if (before) setSettings({ ...before, ...p });
     try {
       const next = await sPort.set(p);
-      if (next) setSettings(next);
-      else setError(t('settings.factory.notStarted'));
+      setSettings(next ?? before);
+      if (!next) setError(t('settings.factory.notStarted'));
       // Off stops the bots' running work too: main says what it stopped.
       if (p.enabled === false) toastStoppedWork(next, t, useStore.getState(), botsStopPort(bPort));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      setSettings(before);
       // Main may hold the change though it did not reach the disk: show what is so.
       void sPort.get().then((s) => { if (s) setSettings(s); }, () => undefined);
     }

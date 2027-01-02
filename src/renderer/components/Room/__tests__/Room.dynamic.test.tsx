@@ -481,6 +481,25 @@ describe('FactoryTab', () => {
     expect(container.querySelector('[data-testid="factory-not-installed"]')).toBeNull();
   });
 
+  it('a switch moves before its save is done, and goes back with the reason when the save fails', async () => {
+    const view = {
+      version: 1 as const, enabled: true, hqWorkspaceId: null, trustedAuthors: [], morning: { hour: 9, weekdays: [1] },
+      verifierOnOwnerPrs: true, defaultEngine: { kind: 'claude-sdk' as const }, globalConcurrentBots: 2, laneAutoMerge: false, laneDailyCap: 5,
+    };
+    let fail: (err: Error) => void = () => undefined;
+    const settingsPort = { available: true, get: vi.fn(async () => view), set: vi.fn(() => new Promise<never>((_, reject) => { fail = reject; })) };
+    setRoomsApiForTests(fakeApi() as unknown as RoomsApi);
+    const botPort: FactoryBotPort = { available: true, list: async () => [], subscribe: () => () => undefined, act: async () => ({ ok: true }) };
+    await render(createElement(FactoryTab, { settingsPort, botPort }));
+    const sw = () => container.querySelector<HTMLButtonElement>('[data-testid="factory-lane-auto-merge"]')!;
+    expect(sw().getAttribute('aria-checked')).toBe('false');
+    await act(async () => sw().click());
+    expect(sw().getAttribute('aria-checked')).toBe('true');
+    await act(async () => fail(new Error('no space left')));
+    expect(sw().getAttribute('aria-checked')).toBe('false');
+    expect(container.textContent).toContain('no space left');
+  });
+
   it('turning it off says how many workers main stopped, and offers Try again when the stop failed', async () => {
     const view = {
       version: 1 as const, enabled: true, hqWorkspaceId: null, trustedAuthors: [], morning: { hour: 9, weekdays: [1, 2, 3, 4, 5] },
