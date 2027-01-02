@@ -2037,15 +2037,16 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
 
   /**
    * The same dialog read whole. Where its top is scrolled off, the agent draws
-   * it on a taller screen for a moment: only for a request that is pending, once
-   * for a card, and again right before a key (`again`), which never rests on an
+   * it on a taller screen for a moment: only for a pending request a dialog can be
+   * bound to (no Edit), once for a card, and again right before a key (`again`), which never rests on an
    * earlier look. The pane has its size back when this resolves, and must still
    * show the very screen the whole dialog ends with. Any doubt: as it was read.
    */
   private async wholeDialog(sessionId: string, read: DialogRead, opts: { again?: true } = {}): Promise<DialogRead> {
     const { parsed, mark } = read;
     const asked = this.askedNow(sessionId);
-    if (!this.deps.readTallPrompt || parsed.plan || parsed.topRuleFound || !asked) return read;
+    if (!this.deps.readTallPrompt || parsed.plan || parsed.topRuleFound
+      || !(this.permissionEvidence.get(sessionId) ?? []).some((e) => dialogCallOf(e.name, e.input))) return read;
     const of = [parsed.fingerprint, mark.incarnation, read.cols, read.height, asked].join('|');
     let known = this.tallReads.get(sessionId);
     if (known?.of !== of) {
