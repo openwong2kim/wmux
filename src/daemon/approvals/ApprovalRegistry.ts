@@ -77,7 +77,8 @@ import {
   type ParsedTerminalPrompt,
   type PromptParseOpts,
 } from './terminalPromptParse';
-import { type AgentToolUses, commandOfToolInput, type PendingToolUse } from '../transcript/pendingToolUse';
+import type { AgentToolUses } from '../transcript/agentToolUses';
+import { commandOfToolInput, type PendingToolUse } from '../transcript/pendingToolUse';
 import { screenShowsActiveDialog, screenShowsPermissionDialog } from '../transcript/chatScreenGate';
 import { terminalPromptTextRisk } from '../push/approvalRisk';
 import {
@@ -302,6 +303,8 @@ export const TERMINAL_PROMPT_CREATE_READ_GAP_MS = 400;
  */
 export const TERMINAL_PROMPT_UPGRADE_READS = 2;
 export const TERMINAL_PROMPT_UPGRADE_GAP_MS = 1_500;
+/** How long after its PermissionRequest a subagent's call may still be missing in its transcript (measured: under 1 s). */
+export const AGENT_TRANSCRIPT_LAG_MS = 5_000;
 /** Most pending native decisions one pane may hold at once. */
 export const NATIVE_DECISIONS_PER_SESSION_MAX = 16;
 /**
@@ -438,6 +441,26 @@ function canonicalJson(value: unknown): string {
     return `{${Object.keys(obj).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(',')}}`;
   }
   return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * A tool call as its dialog draws it (dialogMatchesToolCall), with its WHOLE
+ * command; null for one that binds nothing. `description` is the dialog's second
+ * field: a shell call's (Bash, PowerShell) description, a WebFetch call's prompt,
+ * a WebSearch call's domain filter as its box draws it (null: a shape not
+ * measured). `unsandboxed`: only a call that asked to run outside the sandbox
+ * may bind a dialog titled `(unsandboxed)`.
+ */
+function dialogCallOf(name: string, input: Record<string, unknown>): { name: string; command: string; description?: string; unsandboxed?: true } | null {
+  const command = commandOfToolInput(name, input);
+  const detail = name === 'WebSearch' ? webSearchDetail(input) : input[name === 'WebFetch' ? 'prompt' : 'description'];
+  if (!command || detail === null) return null;
+  return {
+    name,
+    command,
+    ...(typeof detail === 'string' && detail ? { description: detail } : {}),
+    ...(input['dangerouslyDisableSandbox'] === true ? { unsandboxed: true as const } : {}),
+  };
 }
 
 /** sha256 (hex) of a tool call's WHOLE input — every field, untruncated. */
@@ -1508,6 +1531,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       own = null;
     }
     if (!own || own !== note.hookSessionId) return false;
+    this.dropSettledAgentEvidence(note.sessionId);
     const mark = this.deps.promptScreenMark?.(note.sessionId) ?? null;
     const list = this.permissionEvidence.get(note.sessionId) ?? [];
     list.push({
@@ -1818,7 +1842,13 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       };
     }
     if (evidence) {
-      return { name: evidence.name, input: evidence.input, ...(evidence.promptId ? { promptId: evidence.promptId } : {}) };
+      return {
+        name: evidence.name,
+        input: evidence.input,
+        ...(evidence.promptId ? { promptId: evidence.promptId } : {}),
+        // The dialog is the lead's, the request a subagent's.
+        ...(evidence.agentId && parsed ? { unbindable: true } : {}),
+      };
     }
     if (note.toolInput && note.toolName) return { name: note.toolName, input: note.toolInput, unbindable: true };
     return null;
@@ -1827,8 +1857,9 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
   /**
    * The call a subagent's PermissionRequest names: the one call waiting in that
    * subagent's own transcript with the hook's tool and whole input, by its id.
-   * Without such a call it is the hook's alone (no id), which binds as before:
-   * only under a title that names its tool.
+   * A transcript without it binds nothing (the call is over, or not written
+   * yet). With no transcript at all the call is the hook's alone (no id), which
+   * binds as it did: only under a title that names its tool.
    */
   private agentBinding(sessionId: string, evidence: PermissionEvidence, agentId: string): ToolCallBinding {
     const transcript = this.agentToolUsesSafely(sessionId, agentId);
@@ -1838,10 +1869,18 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       input: evidence.input,
       agentId,
       ...(evidence.promptId ? { promptId: evidence.promptId } : {}),
-      ...(transcript && same.length === 1
-        ? { id: same[0]!.id, ...(transcript.whole ? { unanswered: transcript.own.length } : {}) }
-        : {}),
+      ...(!transcript ? {} : same.length === 1 ? { id: same[0]!.id, unanswered: transcript.own.length } : { unbindable: true }),
     };
+  }
+
+  /**
+   * Drop the subagents' requests whose calls are over by their own transcripts.
+   * Not every one had a card that settled: one that came behind another's has
+   * none, and left here it would be a second pending request for good.
+   */
+  private dropSettledAgentEvidence(sessionId: string): void {
+    this.keepEvidence(sessionId, (e) => !e.agentId || this.now() - e.at < AGENT_TRANSCRIPT_LAG_MS
+      || this.agentBinding(sessionId, e, e.agentId).unbindable !== true);
   }
 
   private agentToolUsesSafely(sessionId: string, agentId: string): AgentToolUses | null {
@@ -1854,20 +1893,18 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
   }
 
   /**
-   * Is a headless dialog this subagent's and nobody else's? With its title off
-   * the screen nothing on it says who asks, so no other call that waits in this
-   * Claude session (the lead's, another subagent's) may fit the same rows: its
-   * hook may be late or lost. Not readable: no.
+   * Is this dialog the subagent's and nobody else's? Its title gives the
+   * subagent's name or type at most, which two may share, so no other call that
+   * waits in this Claude session (the lead's, another subagent's) may fit the
+   * same rows: its hook may be late or lost. Not readable: no.
    */
   private onlyAgentFits(sessionId: string, agentId: string, parsed: ParsedTerminalPrompt): boolean {
     try {
       const others = this.agentToolUsesSafely(sessionId, agentId)?.others();
       return !!others && !others.some((c) => {
-        const command = commandOfToolInput(c.name, c.input);
-        const description = c.input['description'];
-        return command !== undefined && dialogMatchesToolCall(parsed, {
-          name: c.name, command, unsandboxed: true, ...(typeof description === 'string' && description ? { description } : {}),
-        }, { topCut: true });
+        const call = dialogCallOf(c.name, c.input);
+        // One whose dialog is not known may be this one if the tool is.
+        return call ? dialogMatchesToolCall(parsed, { ...call, unsandboxed: true }, { topCut: !parsed.topRuleFound }) : toolOfDialog(parsed) === c.name;
       });
     } catch {
       return false;
@@ -1909,6 +1946,28 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     const screen = await this.readPromptScreenSafely(sessionId);
     const read = screen ? this.parseActiveDialog(screen) : null;
     return read ? { ...read, readAt } : null;
+  }
+
+  /**
+   * For a watch over a pane that is not awaiting (nothing else tells it that a
+   * dialog was answered): when the dialog on screen is another one than the
+   * pane's card is for, the card becomes that one's. One whose answer was sent
+   * is settled, and the dialog there now gets a card of its own.
+   */
+  async followReplacedPrompt(sessionId: string): Promise<void> {
+    const record = this.requests.find((r) => r.state === 'pending' && r.sessionId === sessionId && r.kind === 'terminal_prompt' && !isNative(r));
+    const shown = record && identityOf(record)?.screenFp;
+    if (!record || !shown) return;
+    const live = await this.readActiveDialog(sessionId);
+    if (!live || live.parsed.fingerprint === shown || record.state !== 'pending') return;
+    if (record.pressedAt === undefined) {
+      await this.supersedeWithFresh(record, live);
+      return;
+    }
+    await this.expireForSession(sessionId, 'screen-cleared', 'terminal_prompt');
+    await this.noteTerminalPrompt({
+      sessionId, agent: record.agent, ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}), source: 'detector',
+    });
   }
 
   /**
@@ -1965,36 +2024,24 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     if (read?.parsed.plan) return this.buildPlanPrompt(note, read, binding);
     const parsed = read?.parsed ?? null;
     const command = binding ? commandOfToolInput(binding.name, binding.input) : undefined;
-    // The dialog's second field: a shell call's (Bash, PowerShell) description,
-    // a WebFetch call's prompt, a WebSearch call's domain filter as its box
-    // draws it (null: a shape not measured, which binds nothing).
     const webSearch = binding?.name === 'WebSearch' ? webSearchDetail(binding.input) : undefined;
-    const detail = binding?.name === 'WebSearch' ? webSearch : binding?.input[binding.name === 'WebFetch' ? 'prompt' : 'description'];
-    const description = typeof detail === 'string' && detail ? detail : undefined;
     const toolName = binding?.name ?? note.toolName ?? (parsed ? toolOfDialog(parsed) : undefined);
-    // The summary is capped for display; the binding takes the WHOLE command.
-    // A call that asked to run outside the sandbox: only that one may bind a
-    // dialog titled `(unsandboxed)` (dialogMatchesToolCall).
     const sandboxInput = binding?.input['dangerouslyDisableSandbox'];
-    const unsandboxed = sandboxInput === true;
-    const call = binding && command && !binding.unbindable && webSearch !== null
-      ? { name: binding.name, command, ...(description ? { description } : {}), ...(unsandboxed ? { unsandboxed: true as const } : {}) }
-      : null;
+    const call = binding && !binding.unbindable ? dialogCallOf(binding.name, binding.input) : null;
     const topCut = !!parsed && !parsed.topRuleFound;
     const mark = read?.mark ?? this.deps.promptScreenMark?.(note.sessionId) ?? null;
     const hookMark = this.soleEvidence(note.sessionId)?.mark;
     const bound = !!parsed && !!binding && !!call && (binding.id && binding.agentId
       // By the id of the call in the subagent's own transcript, which the pane's
-      // ONE pending PermissionRequest names (agentBinding), on the same PTY. Its
-      // title says a subagent asks and for which tool. With the title off the
-      // screen, that subagent must have no other call waiting, and nobody else
-      // in the session one that fits the rows on screen.
+      // ONE pending PermissionRequest names (agentBinding), on the same PTY,
+      // and nobody else in the session waits with a call that fits the rows on
+      // screen. The title says a subagent asks and for which tool; with it off
+      // the screen, this subagent must have no other call waiting.
       ? this.evidenceAgrees(note.sessionId, binding)
         && !!mark && hookMark?.incarnation === mark.incarnation
         && dialogMatchesToolCall(parsed, call, { topCut })
-        && (parsed.title !== undefined
-          ? toolOfDialog(parsed) === binding.name
-          : binding.unanswered === 1 && this.onlyAgentFits(note.sessionId, binding.agentId, parsed))
+        && (parsed.title !== undefined ? toolOfDialog(parsed) === binding.name : binding.unanswered === 1)
+        && this.onlyAgentFits(note.sessionId, binding.agentId, parsed)
       : binding.id
       // By the transcript's own call id. The hook's evidence, when there is
       // any, must name the same call. A dialog whose top scrolled off also
@@ -2281,6 +2328,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     // tell the lead that a subagent ended, with another one's dialog up.
     if (reason === 'prompt-submitted') {
       this.keepEvidence(sessionId, (e) => e.agentId !== undefined);
+      this.dropSettledAgentEvidence(sessionId);
     } else if (reason !== 'screen-cleared' && reason !== 'answered-locally' && reason !== 'prompt-gone') {
       this.permissionEvidence.delete(sessionId);
     }
@@ -2318,6 +2366,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
    */
   endTurnBehindAgents(sessionId: string, running: readonly string[]): boolean {
     this.keepEvidence(sessionId, (e) => e.agentId !== undefined && running.includes(e.agentId));
+    this.dropSettledAgentEvidence(sessionId);
     this.turnSeq.set(sessionId, (this.turnSeq.get(sessionId) ?? 0) + 1);
     const stays = (r: ApprovalRequest): boolean => r.pressedAt === undefined && running.includes(identityOf(r)?.askedBy ?? '');
     void this.mutate(() => this.expirePendingWhere((r) => r.sessionId === sessionId && !stays(r), 'turn-ended'));
@@ -2806,16 +2855,16 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     }
     const sameCall = (c: { name: string; input: Record<string, unknown> }): boolean =>
       c.name === call.name && toolInputHash(c.input) === call.inputHash;
-    if (call.id && call.agentId) {
+    if (call.agentId) {
       // A subagent's: still the one the pane's only pending PermissionRequest
-      // names, still waiting in its transcript, and on a headless dialog still
-      // the only call of the session that fits it.
+      // names, still waiting in its transcript (or still without one), and
+      // still the only call of the session that fits the dialog.
       const evidence = this.soleEvidence(record.sessionId);
       if (!evidence || evidence.agentId !== call.agentId || !sameCall(evidence)) return 'call';
       const again = this.agentBinding(record.sessionId, evidence, call.agentId);
-      if (again.id !== call.id) return 'call';
-      if (live.parsed.title === undefined
-        && (again.unanswered !== 1 || !this.onlyAgentFits(record.sessionId, call.agentId, live.parsed))) return 'call';
+      if (again.unbindable || again.id !== call.id) return 'call';
+      if (again.id && ((live.parsed.title === undefined && again.unanswered !== 1)
+        || !this.onlyAgentFits(record.sessionId, call.agentId, live.parsed))) return 'call';
     } else if (call.id) {
       if (!pending || pending.id !== call.id || !sameCall(pending)) return 'call';
     } else {
@@ -2825,8 +2874,7 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
       const evidence = this.soleEvidence(record.sessionId);
       if (!evidence || !sameCall(evidence)) return 'call';
       if (call.promptId && evidence.promptId && evidence.promptId !== call.promptId) return 'call';
-      // (Not for a subagent's, whose calls are not in that transcript.)
-      if (pending && !call.agentId && !sameCall(pending)) return 'call';
+      if (pending && !sameCall(pending)) return 'call';
     }
     if (live.mark.incarnation !== identity.mark.incarnation || live.mark.keyInputRevision !== identity.mark.keyInputRevision) {
       return 'input';
@@ -4240,9 +4288,11 @@ export class ApprovalRegistry implements ApprovalRegistryApi, ApprovalHookSink {
     // The package line carries over only while the fresh record's call is
     // still the command it was read from (buildTerminalPrompt checks).
     const previousCommand = identityOf(record)?.call?.command;
+    const askedBy = identityOf(record)?.askedBy;
     const note: TerminalPromptNote = {
       sessionId: record.sessionId,
       agent: record.agent,
+      ...(askedBy ? { agentId: askedBy } : {}),
       ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}),
       ...(record.toolName ? { toolName: record.toolName } : {}),
       ...(record.newPackages && previousCommand !== undefined

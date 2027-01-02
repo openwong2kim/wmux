@@ -129,7 +129,8 @@ import { BROWSER_HELP_PUSH_CAPABILITY, BrowserHelpPushRouter, browserHelpPushAud
 import type { PushTableRouterDeps } from './push/pushTableRouter';
 import { parseBotApprovalPushRows, type BotApprovalPushRow } from '../shared/botApprovalPush';
 import { parseBotPromptPushRows, type BotPromptPushRow } from '../shared/botPromptPush';
-import { readAgentToolUses, readPendingToolUse } from './transcript/pendingToolUse';
+import { readPendingToolUse } from './transcript/pendingToolUse';
+import { readAgentToolUses } from './transcript/agentToolUses';
 import { STALL_AGENT, StallWatch, lastHumanPrompt, readTranscriptTail, spinnerTokenCount, stopAndPrefill } from './transcript/stallWatch';
 import { isClaudeFamilyAgent } from './approvals/terminalPrompt';
 import { StateWriter, scrubPersistedCredentials, detachedExpired } from './StateWriter';
@@ -9413,11 +9414,14 @@ function wireEvents(
   // lead's turn can wait for hours.
   // A newer PermissionRequest owns whatever record is pending (its dialog may
   // not be drawn yet): the sweep expires nothing until that request's own
-  // lapse rebases it. Records are not tracked by id, since the registry
-  // replaces the same dialog's record with a new one as it re-reads it.
+  // lapse rebases it, or, since one that got its Notification never lapses,
+  // until it is some looks old. Records are not tracked by id, since the registry
+  // replaces the same dialog's record with a new one as it re-reads it; a card
+  // follows the dialog when another one took its place.
   const LAPSE_SWEEP_GAP_MS = 3_000;
   const LAPSE_SWEEP_LOOKS = 40;
   const LAPSE_SWEEP_SLOW_GAP_MS = 15_000;
+  const LAPSE_SWEEP_NEWER_LOOKS = 10;
   const sweepDelay = (ms: number): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); });
   // One sweep per pane at a time. A later lapse while it runs rebases it onto
   // that request.
@@ -9435,6 +9439,7 @@ function wireEvents(
     const requests = (): number => hookIngest?.permissionRequestCount(sessionId) ?? 0;
     if (!hasPrompt()) return;
     let baseline = requests();
+    let newer = { count: baseline, looks: 0 };
     const sweep = { rebase: false };
     lapseSweeps.set(sessionId, sweep);
     void (async () => {
@@ -9446,8 +9451,15 @@ function wireEvents(
           look = 0;
         }
         if (!hasPrompt() || !sessionManager.getSession(sessionId)) return;
-        if (requests() !== baseline) continue;
-        if (!(await registry.dialogGoneFromScreen(sessionId))) continue;
+        if (requests() !== baseline) {
+          if (newer.count !== requests()) newer = { count: requests(), looks: 0 };
+          if (++newer.looks < LAPSE_SWEEP_NEWER_LOOKS) continue;
+          baseline = newer.count;
+        }
+        if (!(await registry.dialogGoneFromScreen(sessionId))) {
+          await registry.followReplacedPrompt(sessionId);
+          continue;
+        }
         await sweepDelay(DIALOG_RECHECK_MS);
         if (!(await registry.dialogGoneFromScreen(sessionId))) continue;
         if (sweep.rebase || requests() !== baseline) continue;
