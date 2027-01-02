@@ -68,8 +68,8 @@ describe('ROOM_SEARCH_CONVERSATIONS', () => {
     expect(snippet.length).toBeLessThanOrEqual(CONVERSATION_SNIPPET_MAX);
     expect(snippet).toContain('zebra');
     expect(snippet).not.toMatch(/\n/);
-    expect(Object.keys(r.matches[0]).sort()).toEqual(['cardId', 'id', 'kind', 'snippet', 'workspaceId']);
-    expect(r.matches[0]).toMatchObject({ workspaceId: WS, cardId: newest!.id });
+    expect(Object.keys(r.matches[0]).sort()).toEqual(['at', 'cardId', 'id', 'kind', 'snippet', 'workspaceId']);
+    expect(r.matches[0]).toMatchObject({ workspaceId: WS, cardId: newest!.id, at: newest!.at });
   });
 
   it('a link to a message stands as its label in the snippet', () => {

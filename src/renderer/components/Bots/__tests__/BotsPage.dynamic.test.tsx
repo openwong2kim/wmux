@@ -277,25 +277,34 @@ describe('Bots page', () => {
     expect(rowIds()).toContain(`bot:${GONE}`);
   });
 
-  it('search matches message text: the matching row shows, previewing the match', async () => {
+  it('search matches message text: the matching row shows, previewing the match with its date', async () => {
     const withSearch = api();
-    const searchConversations = vi.fn(async () => ({ ok: true as const, matches: [{ kind: 'bot' as const, id: VERIFIER, snippet: '…the flamingo cache is rebuilt…', workspaceId: 'w1', cardId: 'c-old' }] }));
+    const at = new Date(2026, 11, 2, 7, 51).getTime();
+    const searchConversations = vi.fn(async () => ({ ok: true as const, matches: [{ kind: 'bot' as const, id: VERIFIER, snippet: '…the flamingo cache is rebuilt…', workspaceId: 'w1', cardId: 'c-old', at }] }));
     (withSearch as unknown as { searchConversations: typeof searchConversations }).searchConversations = searchConversations;
     setRoomsApiForTests(withSearch);
     seedRooms(true);
-    await render(<BotsPage />);
+    await render(<BotsPage now={new Date(2027, 0, 2, 12).getTime()} />);
+    const time = () => q(`[data-bots-row="bot:${VERIFIER}"] .wmux-bots-row-time`)?.textContent;
+    const newest = time();
     act(() => q('[data-bots-search-toggle]')!.click());
     const search = q<HTMLInputElement>('[data-bots-search]')!;
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Flamingo');
+    const type = (text: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, text);
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    type('Flamingo');
     // Before main answers: no title or preview matches, and no false "no match".
     expect(rowIds()).toEqual([]);
     expect(container.textContent).not.toContain('No conversation matches.');
     await vi.waitFor(() => expect(rowIds()).toEqual([`bot:${VERIFIER}`]), { timeout: 5_000 });
     expect(searchConversations).toHaveBeenCalledWith('flamingo');
     expect(q(`[data-bots-row="bot:${VERIFIER}"]`)!.textContent).toContain('…the flamingo cache is rebuilt…');
+    expect(time()).toBe('Dec 2');
+    // The search cleared: the newest message's time again.
+    type('');
+    expect(time()).toBe(newest);
+    expect(newest).not.toBe('Dec 2');
   });
 
   it('with every bot deleted, a kept 1:1 still lists (no first-bot screen), its room read from the actors', async () => {
@@ -1522,7 +1531,7 @@ describe('Bots page', () => {
     it('a row that a search matched by a message leads to that message, or to its chat where it cannot be opened', async () => {
       await openGroup('Nothing here');
       const searching = api();
-      const matches = [{ kind: 'bot' as const, id: VERIFIER, snippet: '…the flamingo…', workspaceId: 'w1', cardId: 'c-old' }];
+      const matches = [{ kind: 'bot' as const, id: VERIFIER, snippet: '…the flamingo…', workspaceId: 'w1', cardId: 'c-old', at: 5 }];
       Object.assign(searching, { message, searchConversations: vi.fn(async () => ({ ok: true, matches })) });
       setRoomsApiForTests(searching);
       const search = async (text: string) => {
