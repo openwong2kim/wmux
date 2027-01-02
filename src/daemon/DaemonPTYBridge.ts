@@ -581,12 +581,18 @@ export class DaemonPTYBridge extends EventEmitter {
     this.heldOutputTap = tap;
   }
 
-  /** Hand on what holdOutput kept back. It is a resize's repaint, not new work of the agent. */
-  releaseOutput(): void {
-    const held = this.heldOutputChunks;
+  /**
+   * Hand on what holdOutput kept back, or what `filter` leaves of it. It is a
+   * resize's repaint, not new work of the agent.
+   */
+  releaseOutput(filter?: (output: string) => string): void {
+    let held = this.heldOutputChunks;
     this.heldOutputChunks = null;
     this.heldOutputTap = null;
     if (!held || held.length === 0) return;
+    const all = held.map((chunk) => chunk.data).join('');
+    const left = filter ? filter(all) : all;
+    if (left !== all) held = left ? [{ data: left, bytes: Buffer.from(left) }] : [];
     this.agentDetector?.invalidateApprovalScreen();
     this.lastResizeAtMs = Date.now();
     for (const chunk of held) {

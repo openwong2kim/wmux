@@ -6,9 +6,10 @@
  * the small screen is the one from before, cell by cell.
  *
  * Only the program hears of that size. The pane's recorded size stays, no viewer
- * is told of a resize, and all output of the moment is kept back and handed on
- * in order once the size is back (DaemonPTYBridge.holdOutput): it ends with the
- * program's drawing of the small screen, so nobody shows or stores another one.
+ * is told of a resize, and all output of the moment is kept back until the size
+ * is back (DaemonPTYBridge.holdOutput). Then what was drawn for the tall screen is
+ * left out (withoutTallDrawing) and the rest is handed on: nobody shows or stores
+ * a screen of that size, and no signal the program sends in between is lost.
  */
 
 /** Rows enough for a command of some hundred lines on a narrow pane. */
@@ -40,7 +41,7 @@ export interface TallLookPane {
     getKeyInputRevision(): number;
     outputIdleMs(): number;
     holdOutput(tap: (data: string) => void): void;
-    releaseOutput(): void;
+    releaseOutput(filter?: (output: string) => string): void;
   };
   tallLook?: TallLook;
 }
@@ -112,8 +113,30 @@ export async function lookTall<P extends TallLookPane>(deps: TallLookDeps<P>): P
     return null;
   } finally {
     pane.tallLook = undefined;
-    bridge.releaseOutput();
+    bridge.releaseOutput(withoutTallDrawing);
   }
+}
+
+/** A frame that starts with a clear: the whole screen anew. */
+const WHOLE_FRAME = `${FRAME_BEGIN}\x1b[2J`;
+/** Escape sequences, text, and the controls that move the cursor; `draw` is what only draws. */
+const PIECES = new RegExp([
+  /(?<signal>\x1b\](?!8;)[^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\)/, // OSC but links, DCS, SOS, PM, APC
+  /(?<draw>\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[\?2026[hl]|\x1b\[[\d;:]*[A-HJ-MPSTX@`adefm]|[\r\n\b\t]|[^\x00-\x1f\x7f]+)/,
+].map((r) => r.source).join('|') + '|[^]', 'gu');
+
+/**
+ * The output of a look without what was drawn before its last whole frame, which
+ * is the one at the pane's own size and paints over all of it. What is no
+ * drawing stays, in order: titles, bells, notifications, modes, queries. With no
+ * such frame, all of it stays.
+ */
+export function withoutTallDrawing(output: string): string {
+  const last = output.lastIndexOf(WHOLE_FRAME);
+  if (last <= 0 || output.indexOf(FRAME_END, last) < 0) return output;
+  let kept = '';
+  for (const piece of output.slice(0, last).matchAll(PIECES)) if (piece.groups!['draw'] === undefined) kept += piece[0];
+  return kept + output.slice(last);
 }
 
 /** `↑ 165 more lines`: stands in a blank row of a dialog that does not fit. */

@@ -1,6 +1,6 @@
 // lookTall on a real PTY: the program is told of the tall screen by the system
-// and back, the pane keeps its size and its viewers, and everything the program
-// wrote arrives once, in order.
+// and back, the pane keeps its size and its viewers, and only the drawing for the
+// pane's own size reaches anybody.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -50,7 +50,7 @@ describe.skipIf(process.platform === 'win32')('a tall look on a real PTY', () =>
       expect(managed.ptyProcess.rows).toBe(24);
     }
     expect([...heard.join('').matchAll(/drawing (\d) on (\d+) rows/g)].map((m) => `${m[1]}:${m[2]}`))
-      .toEqual(['0:24', `1:${TALL_ROWS}`, '2:24', `3:${TALL_ROWS}`, '4:24']);
+      .toEqual(['0:24', '2:24', '4:24']);
     expect(managed.ringBuffer.readAll().toString()).toContain('drawing 4 on 24 rows');
     expect(resizes).toBe(0);
 

@@ -6,7 +6,7 @@ import type { IPty } from 'node-pty';
 import { DaemonPTYBridge } from '../DaemonPTYBridge';
 import { RingBuffer } from '../RingBuffer';
 import { liveGeometry } from '../AwaitingScreenVerifier';
-import { CALM_OUTPUT_MS, CALM_WAIT_MS, endsWithScreen, lookTall, TALL_ROWS, type TallLook } from '../tallLook';
+import { CALM_OUTPUT_MS, CALM_WAIT_MS, endsWithScreen, lookTall, TALL_ROWS, withoutTallDrawing, type TallLook } from '../tallLook';
 
 const frame = (text: string): string => `\x1b[?2026h\x1b[2J\x1b[H${text}\x1b[?2026l`;
 
@@ -65,10 +65,10 @@ afterEach(() => {
 });
 
 describe('a look at the tall screen', () => {
-  it('gives what was drawn there, and the pane its size, with nobody told and every byte in order', async () => {
+  it('gives what was drawn there, and the pane its size, with nobody told and nothing of it drawn or stored', async () => {
     expect(await settle(p.look())).toEqual({ cols: 60, output: frame(`at ${TALL_ROWS}`) });
-    expect(p.log).toEqual([`60x${TALL_ROWS}`, '60x40', `viewer:at ${TALL_ROWS}`, 'viewer:at 40']);
-    expect(p.ringBuffer.readAll().toString()).toBe(frame(`at ${TALL_ROWS}`) + frame('at 40'));
+    expect(p.log).toEqual([`60x${TALL_ROWS}`, '60x40', 'viewer:at 40']);
+    expect(p.ringBuffer.readAll().toString()).toBe(frame('at 40'));
     expect(p.pane.meta).toEqual({ cols: 60, rows: 40 });
     expect(p.pane.tallLook).toBeUndefined();
   });
@@ -89,10 +89,10 @@ describe('a look at the tall screen', () => {
     await settle(run);
   });
 
-  it('keeps a character that comes in two chunks', async () => {
-    p.on.resize = (rows) => { if (rows === TALL_ROWS) { p.feed('caf'); p.feed('é ✓'); } };
+  it('hands on what the program says in between, also in two chunks', async () => {
+    p.on.resize = (rows) => { if (rows === TALL_ROWS) { p.feed('drawn \x1b]0;caf'); p.feed('é ✓\x07\x07'); } };
     await settle(p.look());
-    expect(p.ringBuffer.readAll().toString()).toBe(`café ✓${frame(`at ${TALL_ROWS}`)}${frame('at 40')}`);
+    expect(p.ringBuffer.readAll().toString()).toBe(`\x1b]0;café ✓\x07\x07${frame('at 40')}`);
   });
 });
 
@@ -211,6 +211,21 @@ it('a drawing without a clear says nothing about the cells it leaves out', async
   vi.advanceTimersByTime(10_000);
   p.on.resize = () => { setTimeout(() => p.feed('only a part'), 10); };
   expect(await settle(p.look())).toBeNull();
+});
+
+describe('withoutTallDrawing', () => {
+  const small = frame('\x1b[1;1Hsmall\x1b[39m');
+  it('leaves out every drawing before the last whole frame, and nothing else', () => {
+    const modes = '\x1b[?1000h\x1b[?1006h';
+    expect(withoutTallDrawing(`${modes}${frame('\x1b[1000;1H\x1b[38;5;246mtall │ é\r\n\x1b[2K')}${modes}${small}`)).toBe(`${modes}${modes}${small}`);
+    const said = ['\x1b]0;title\x07', '\x07', '\x1b]9;done\x1b\\', '\x1b]52;c;YQ==\x07', '\x1b]133;C\x07', '\x1b[16t', '\x1b[c', '\x1b[?25l', '\x1b[?2004l', '\x1b[>1u', '\x1b[2;30r', '\x1b7', '\x1bPq data\x1b\\', '\x1b_x\x1b\\', '\x0e'];
+    for (const s of said) expect(withoutTallDrawing(`a${s}b${frame(`c${s}d`)}${small}after`), JSON.stringify(s)).toBe(`${s}${s}${small}after`);
+  });
+  it('leaves all of it when the small screen was not drawn whole again', () => {
+    for (const all of [frame('tall'), 'text', '', `${frame('tall')}\x1b[?2026h1\x1b[?2026l`, `tall${small.slice(0, -4)}`]) {
+      expect(withoutTallDrawing(all)).toBe(all);
+    }
+  });
 });
 
 describe('endsWithScreen', () => {
