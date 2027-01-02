@@ -302,10 +302,11 @@ describe('the Commands IPC', () => {
   it('what gives a bot less is saved again by itself until it holds', async () => {
     const quick = new BotCommandRulesStore(botCommandRulesPath(dir), 5);
     await quick.setRules(BOT, [{ argv: ['make'] }]);
-    full();
-    full();
+    for (let i = 0; i < 4; i += 1) full();
     await expect(quick.setCommandsEnabled(BOT, false)).rejects.toThrow('Commands are off now');
     await vi.waitFor(() => expect(new BotCommandRulesStore(botCommandRulesPath(dir)).commandsEnabled(BOT)).toBe(false), { timeout: 5_000 });
+    // Said once in the log, however often it was tried.
+    expect(vi.mocked(console.warn).mock.calls.filter(([m]) => String(m).includes('tried again'))).toHaveLength(1);
     // Saved: no further write; and one that gave more is not tried again.
     vi.mocked(atomicWriteJSON).mockClear();
     full();

@@ -99,6 +99,8 @@ export class BotCommandRulesStore {
 
   /** Set while what took something from a bot waits to be saved again. */
   private again: NodeJS.Timeout | null = null;
+  /** That was logged: said once, not at every try. */
+  private unsaved = false;
 
   constructor(private readonly file: string, private readonly retryMs = 60_000) {
     this.persister = createFilePersister(file, () => this.next, { durable: true });
@@ -140,6 +142,8 @@ export class BotCommandRulesStore {
         const why = err instanceof Error ? err.message : String(err);
         const text = held();
         if (text && !this.again) {
+          if (!this.unsaved) console.warn(`[factory] bot command rules not saved; what is in force is tried again until it holds: ${why}`);
+          this.unsaved = true;
           this.again = setTimeout(() => {
             this.again = null;
             void this.save(() => undefined, () => undefined, () => text).catch(() => undefined);
@@ -150,6 +154,7 @@ export class BotCommandRulesStore {
       }
       if (this.again) clearTimeout(this.again);
       this.again = null;
+      this.unsaved = false;
       saved();
     });
   }
