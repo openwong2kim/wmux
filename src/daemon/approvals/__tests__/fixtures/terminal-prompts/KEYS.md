@@ -115,7 +115,10 @@ The hooks of an agent's call carry its `agent_id` (PermissionRequest has no
 `tool_use_id`). The call is in `<session>/subagents/agent-<agent_id>.jsonl` next
 to the lead's transcript within a second of the hook, not yet when the hook
 runs. The lead's Stop lists the agents that still run in `background_tasks`; it
-can come with an agent's dialog up, and does each time another agent ends.
+can come with an agent's dialog up, and does each time another agent ends. A
+background agent lives on over `/clear` and `/resume`: its hooks then carry the
+session id of that moment, and it goes on writing in that session's folder. Neither
+can be typed while a dialog is up.
 
 With a `permissions.ask` rule that names it, any tool asks, also those that
 otherwise never do: `Agent`, `ToolSearch` and `Skill` were drawn, each with `Do you
