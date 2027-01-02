@@ -391,7 +391,7 @@ function proposeRoutine(bot: BotBinding, store: RoutineStore, p: Partial<Routine
     const around = near && ownerAskedTextProblem(near, true) === null ? near : null;
     const asked = service.proposeOwnerAsked(bot, { action: 'routine', routine: checked.fields, ...(address ? { address } : {}) }, around ? { ...proof, excerpt: around } : proof);
     if (!asked.ok) return { ok: false, code: asked.code === 'invalid' ? 'invalid_argument' : asked.code === 'too_many' || asked.code === 'not_started' ? asked.code : 'not_authorized', message: asked.message };
-    return { ok: true, pending: true, approvalId: asked.request.requestId, message: `${address ? ROUTINE_ADDRESS_PENDING : ROUTINE_PENDING}${watchedUrl(p.schedule) !== null ? ` ${REPORTS_IN_DM}` : ''}` };
+    return { ok: true, pending: true, approvalId: asked.request.requestId, message: `${address ? ROUTINE_ADDRESS_PENDING : ROUTINE_PENDING}${checked.fields.threadId === dmThreadId(bot.botId) ? ` ${REPORTS_IN_DM}` : ''}` };
   } catch {
     return refused;
   }

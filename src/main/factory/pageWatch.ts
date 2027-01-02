@@ -409,16 +409,15 @@ function inDate(base: PageBase, at: number): PageBase {
 export interface PageChange { dueAt: number; handed?: number[]; fresh: string[]; more?: number; /** One of `fresh` is not whole. */ cut?: true; /** Of a part, whole: as it was before, and is now. */ before?: string[]; now?: string[]; /** Whether the page went on after them (linesOf). */ beforeFull?: true; nowFull?: true; given?: true; tries?: number; /** The owner stopped its turn. */ stopped?: true; /** A turn had it and told nothing. */ silent?: true }
 
 /** One change for both: each line once, the first ones when not all fit, as
- *  the later ones are still on the page. Of a part first those that came and are
- *  gone again, which are the ones `more` counts: the others stand in `now`. */
+ *  the later ones are still on the page. Of a part all of its new lines are kept,
+ *  after those that came and are gone again, which alone `more` counts. */
 function together(had: PageChange | undefined, next: PageChange): PageChange {
   if (!had) return next;
-  const came = had.now?.filter((l) => !had.before?.includes(l)).map((l) => shown(l)) ?? [];
-  const lines = [...new Set([...had.fresh, ...came, ...next.fresh])];
-  const gone = next.now ? passedOf({ ...next, before: [], fresh: lines }) : [];
-  const all = [...new Set([...gone, ...lines])];
-  const fresh = within(all);
-  const more = (had.more ?? 0) + (next.more ?? 0) + Math.max(0, (next.now ? gone : all).length - fresh.length);
+  const lines = [...new Set([...had.fresh, ...next.fresh])];
+  const gone = next.now ? passedOf({ ...next, before: [], fresh: lines }) : lines;
+  const fits = within(gone);
+  const fresh = next.now ? [...fits, ...lines.filter((l) => !gone.includes(l))] : fits;
+  const more = (had.more ?? 0) + (next.more ?? 0) + gone.length - fits.length;
   return { dueAt: 0, fresh, ...(more > 0 ? { more } : {}), ...(had.cut || next.cut ? { cut: true as const } : {}), ...(next.now ? { ...(had.before ? { before: had.before, ...(had.beforeFull ? { beforeFull: true as const } : {}) } : { before: next.before, ...(next.beforeFull ? { beforeFull: true as const } : {}) }), now: next.now, ...(next.nowFull ? { nowFull: true as const } : {}) } : {}), ...(had.tries ? { tries: had.tries } : {}), ...(had.silent ? { silent: true as const } : {}) };
 }
 
@@ -428,7 +427,7 @@ const PUSHED = '\u2193';
  *  after it, what a new line pushed past its end has not gone, and what came up
  *  into it when one went is not new. Where that cannot be told, one at the
  *  end is marked as no longer in the watched part (PUSHED). */
-function partDiffers({ before = [], now = [], beforeFull, nowFull }: PageChange): string[] {
+function partDiffers({ before = [], now = [], beforeFull, nowFull }: PageChange): { lines: string[]; /** One is not whole. */ cut: boolean } {
   const pairs = common(before, now);
   const [lastB, lastN] = pairs[pairs.length - 1] ?? [-1, -1];
   const [stayed, stands] = [new Set(pairs.map(([i]) => i)), new Set(pairs.map(([, j]) => j))];
@@ -438,8 +437,14 @@ function partDiffers({ before = [], now = [], beforeFull, nowFull }: PageChange)
   const [had, has] = (before.length + 1) * (now.length + 1) > MOST_CELLS ? [new Set(before), new Set(now)] : [new Set<string>(), new Set<string>()];
   const gone = went.filter((i) => !has.has(before[i]));
   const fresh = came.filter((l) => !had.has(l));
-  const told = (l: string, others: readonly string[]): string => shown(l, '', differsAt(l, others), SIGNED_MOST);
-  return [...gone.map((i) => `${nowFull && i > lastB ? PUSHED : '\u2212'} ${told(before[i], fresh)}`), ...fresh.map((l) => `+ ${told(l, gone.map((i) => before[i]))}`)];
+  let cut = false;
+  const told = (l: string, others: () => readonly string[]): string => {
+    if (l.length <= SIGNED_MOST) return l;
+    cut = true;
+    return shown(l, '', differsAt(l, others()), SIGNED_MOST);
+  };
+  const lines = [...gone.map((i) => `${nowFull && i > lastB ? PUSHED : '\u2212'} ${told(before[i], () => fresh)}`), ...fresh.map((l) => `+ ${told(l, () => gone.map((i) => before[i]))}`)];
+  return { lines, cut };
 }
 
 /** What came to a part and was gone again before it was told. */
@@ -448,26 +453,25 @@ function passedOf({ fresh, before, now }: PageChange): string[] {
 }
 
 /** A change as lines for the owner: what is new, of a part what differs, or the
- *  word that came or went. */
-function changed(c: PageChange, rule: PageRule): string[] {
+ *  word that came or went. `signed`: with + or \u2212 before each. */
+function changed(c: PageChange, rule: PageRule): { all: readonly string[]; signed?: true; cut?: boolean } {
   if (c.now) {
-    const differs = partDiffers(c);
+    const { lines, cut } = partDiffers(c);
+    if (lines.length > 0) return { all: [...lines, ...passedOf(c).flatMap((l) => [`+ ${l}`, `${c.nowFull ? PUSHED : '\u2212'} ${l}`])], signed: true, cut };
     // As before again: what came meanwhile.
-    return differs.length > 0 ? [...differs, ...passedOf(c).flatMap((l) => [`+ ${l}`, `${c.nowFull ? PUSHED : '\u2212'} ${l}`])] : c.fresh.length > 0 ? c.fresh : c.now;
+    return { all: c.fresh.length > 0 ? c.fresh : c.now };
   }
-  return c.fresh.length > 0 || rule.word === undefined ? c.fresh : [`${rule.gone ? '\u2212' : '+'} ${rule.word}`];
+  return { all: c.fresh.length > 0 || rule.word === undefined ? c.fresh : [`${rule.gone ? '\u2212' : '+'} ${rule.word}`] };
 }
 /** Those a card holds, how many more there are, and whether one is only no
  *  longer in the watched part (partDiffers). */
 export interface PageLines { some: string[]; more?: number; pushed?: true; /** Not all of it is shown, here or to the bot. */ unseen?: true }
 function linesOfChange(c: PageChange, rule: PageRule): PageLines {
-  const all = changed(c, rule);
+  const { all, signed, cut } = changed(c, rule);
   const some = fitting(all);
   const more = (c.more ?? 0) + all.length - some.length;
-  const { before = [], now = [] } = c;
-  const long = [...before, ...now].some((l) => l.length > SIGNED_MOST && !(before.includes(l) && now.includes(l)));
-  const unseen = more > 0 || c.cut === true || long;
-  return { some, ...(more > 0 ? { more } : {}), ...(unseen ? { unseen: true as const } : {}), ...(c.nowFull && partDiffers(c).length > 0 && all.some((l) => l.startsWith(`${PUSHED} `)) ? { pushed: true as const } : {}) };
+  const unseen = more > 0 || cut === true || (c.cut === true && !c.now) || (c.now !== undefined && passedOf(c).some((l) => l.length > LINE_MOST));
+  return { some, ...(more > 0 ? { more } : {}), ...(unseen ? { unseen: true as const } : {}), ...(signed && all.some((l) => l.startsWith(`${PUSHED} `)) ? { pushed: true as const } : {}) };
 }
 /** A change for the quiet notice of a bot that found nothing in it for the owner. */
 export interface PageChangeShown extends PageLines { url: string; /** The owner waits for this word alone. */ word?: string }
@@ -752,7 +756,7 @@ export class PageWatch {
       this.changed();
     }
     const { fresh, more, now } = s.change;
-    const differs = now ? partDiffers(s.change) : [];
+    const differs = now ? partDiffers(s.change).lines : [];
     const passed = passedOf(s.change);
     const [told, stands] = [fitting(differs), fitting(now ?? [])];
     return { ok: true, url: s.rule.url, ...(linesOfChange(s.change, s.rule).unseen ? { unseen: true as const } : {}), fresh: [...fresh], ...(more ? { more } : {}), ...(now ? { differs: told, ...(differs.length > told.length ? { differsMore: differs.length - told.length } : {}), now: stands, ...(now.length > stands.length ? { nowMore: now.length - stands.length } : {}), ...(passed.length > 0 ? { passed } : {}) } : {}), ...(s.rule.word !== undefined ? { word: s.rule.word } : {}), ...(s.rule.gone ? { gone: true as const } : {}), ...(s.rule.word !== undefined && s.base?.word === (s.rule.gone === true) ? { back: true as const } : {}) };
@@ -933,6 +937,8 @@ export class PageWatch {
     const asked = this.askedAt.get(id) ?? -Infinity;
     const ago = this.now() - asked;
     const over = (s.lookedAt ?? 0) > asked && !s.doubt && !s.via && !s.change;
+    // What is found later is none of it.
+    if (over) this.askedAt.delete(id);
     return ago >= 0 && ago < PAGE_WATCH.ASKED_MS && !over;
   }
 
@@ -1163,8 +1169,8 @@ export class PageWatch {
       return { dueAt: 0, fresh: s.rule.gone ? [] : fitting(lines.filter((l) => says(folded(l), word)).slice(0, 3), word) };
     }
     const all = [...sure.fresh.values()].map((f) => f.line);
-    const fresh = fitting(all);
-    return { dueAt: 0, fresh, ...(all.length > fresh.length && s.rule.part === undefined ? { more: all.length - fresh.length } : {}), ...(all.some((l) => l.length > LINE_MOST) ? { cut: true as const } : {}), ...(s.rule.part !== undefined ? { before: [...(s.base?.part ?? [])], now: [...lines], ...(s.base?.full ? { beforeFull: true as const } : {}), ...(full ? { nowFull: true as const } : {}) } : {}) };
+    const fresh = s.rule.part === undefined ? fitting(all) : all.map((l) => shown(l));
+    return { dueAt: 0, fresh, ...(all.length > fresh.length ? { more: all.length - fresh.length } : {}), ...(all.some((l) => l.length > LINE_MOST) ? { cut: true as const } : {}), ...(s.rule.part !== undefined ? { before: [...(s.base?.part ?? [])], now: [...lines], ...(s.base?.full ? { beforeFull: true as const } : {}), ...(full ? { nowFull: true as const } : {}) } : {}) };
   }
 
   private wakeOf(r: WatchedPage, dueAt: number): WakeItem | undefined {

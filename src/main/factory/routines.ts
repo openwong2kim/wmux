@@ -847,7 +847,7 @@ export class RoutineStore {
   }
 
   /** `had`: the apps of the routine that is changed. */
-  private fields(botId: string, params: RoutineSetParams, had?: readonly string[]): { ok: true; fields: RoutineFields } | Extract<RoutineResult, { ok: false }> {
+  private fields(botId: string, params: RoutineSetParams, had?: readonly string[], fresh = params?.routineId === undefined): { ok: true; fields: RoutineFields } | Extract<RoutineResult, { ok: false }> {
     const p = (params ?? {}) as Partial<RoutineSetParams>;
     const title = oneLine(p.title, ROUTINE_LIMITS.TITLE_MAX);
     if (!title) return bad(`title is required (one line, at most ${ROUTINE_LIMITS.TITLE_MAX} characters)`);
@@ -888,7 +888,8 @@ export class RoutineStore {
     // A page's report is the owner's alone too (threadOf). Nor is one kept in
     // General while that is a group chat its bot is not in.
     const workspaceId = this.deps.bots()?.get(botId)?.workspaceId;
-    const shut = (threadId ?? GENERAL_THREAD) === GENERAL_THREAD && workspaceId !== undefined && this.deps.closedThread?.({ id: botId, workspaceId }, GENERAL_THREAD) === 'left';
+    // One that is there already goes back to it (tellMoved).
+    const shut = fresh && (threadId ?? GENERAL_THREAD) === GENERAL_THREAD && workspaceId !== undefined && this.deps.closedThread?.({ id: botId, workspaceId }, GENERAL_THREAD) === 'left';
     const at = schedule.kind === 'page' || shut ? dmThreadId(botId) : threadId;
     return { ok: true, fields: { title, prompt, schedule, ...(quietHours ? { quietHours } : {}), ...(at ? { threadId: at } : {}) } };
   }
