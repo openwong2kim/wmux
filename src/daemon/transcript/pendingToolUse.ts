@@ -8,6 +8,7 @@
 // the dialog's frame. The transcript is written by the agent itself.
 
 import fs from 'node:fs';
+import path from 'node:path';
 
 export interface PendingToolUse {
   /** The `tool_use` block's id — one dialog instance. */
@@ -47,12 +48,29 @@ export function latestPendingToolUse(
   entries: readonly unknown[],
   opts: { windowCut?: boolean } = {},
 ): PendingToolUse | null {
-  let latest: PendingToolUse | null = null;
+  const { open, latestId, whole } = openToolUses(entries, opts);
+  const found = open[open.length - 1];
+  if (!found || found.id !== latestId) return null;
+  return whole ? { ...found, unanswered: open.length } : found;
+}
+
+/** The unanswered calls of one transcript's window, oldest first. */
+interface OpenToolUses {
+  open: PendingToolUse[];
+  /** The window's last call, answered or not. */
+  latestId?: string;
+  /** No unanswered call can lie before the window (see PendingToolUse.unanswered). */
+  whole: boolean;
+}
+
+/** `sidechain`: the entries are a subagent's own, which Claude Code marks so. */
+function openToolUses(entries: readonly unknown[], opts: { windowCut?: boolean; sidechain?: boolean } = {}): OpenToolUses {
   const answered = new Set<string>();
-  const called: Array<{ id: string; at: number }> = [];
+  const called = new Map<string, { call: PendingToolUse; at: number }>();
+  let latestId: string | undefined;
   let firstUser = -1;
   entries.forEach((entry, index) => {
-    if (!isObject(entry) || entry['isSidechain'] === true) return;
+    if (!isObject(entry) || (entry['isSidechain'] === true) !== (opts.sidechain === true)) return;
     const type = entry['type'];
     if (type === 'user' && firstUser < 0) firstUser = index;
     for (const block of contentBlocks(entry)) {
@@ -60,23 +78,22 @@ export function latestPendingToolUse(
         const id = block['id'];
         const name = block['name'];
         if (typeof id === 'string' && id && typeof name === 'string' && name) {
-          latest = { id, name, input: isObject(block['input']) ? block['input'] : {} };
-          called.push({ id, at: index });
+          const at = called.get(id)?.at ?? index;
+          called.delete(id); // written twice: the order is of the last one
+          called.set(id, { call: { id, name, input: isObject(block['input']) ? block['input'] : {} }, at });
+          latestId = id;
         }
       } else if (type === 'user' && block['type'] === 'tool_result' && typeof block['tool_use_id'] === 'string') {
         answered.add(block['tool_use_id']);
       }
     }
   });
-  const found = latest as PendingToolUse | null;
-  if (!found || answered.has(found.id)) return null;
-  const open = called.filter((c) => !answered.has(c.id));
+  const open = [...called.values()].filter((c) => !answered.has(c.call.id));
   // A cut window may hide an earlier call of the same batch: the count is
   // trusted only when a `user` entry (a prompt or a result) comes before the
   // earliest unanswered call, i.e. the batch started inside the window.
-  const earliest = Math.min(...open.map((c) => c.at));
-  const known = !opts.windowCut || (firstUser >= 0 && firstUser < earliest);
-  return known ? { ...found, unanswered: new Set(open.map((c) => c.id)).size } : { ...found };
+  const whole = !opts.windowCut || (firstUser >= 0 && open.every((c) => firstUser < c.at));
+  return { open: open.map((c) => c.call), ...(latestId !== undefined ? { latestId } : {}), whole };
 }
 
 /**
@@ -87,6 +104,12 @@ export function readPendingToolUse(
   transcriptPath: string,
   maxBytes = PENDING_TOOL_USE_TAIL_BYTES,
 ): PendingToolUse | null {
+  const tail = readEntries(transcriptPath, maxBytes);
+  return tail ? latestPendingToolUse(tail.entries, tail) : null;
+}
+
+/** The entries in the last `maxBytes` of a transcript, or null when it cannot be read. */
+function readEntries(transcriptPath: string, maxBytes: number): { entries: unknown[]; windowCut: boolean } | null {
   let fd: number | null = null;
   try {
     fd = fs.openSync(transcriptPath, 'r');
@@ -106,7 +129,7 @@ export function readPendingToolUse(
         // A half-written last line, or a line cut by the window: skipped.
       }
     }
-    return latestPendingToolUse(entries, { windowCut: start > 0 });
+    return { entries, windowCut: start > 0 };
   } catch {
     return null;
   } finally {
@@ -114,6 +137,58 @@ export function readPendingToolUse(
       try { fs.closeSync(fd); } catch { /* already gone */ }
     }
   }
+}
+
+/** What a Claude session's transcripts say about one of its subagents (see readAgentToolUses). */
+export interface AgentToolUses {
+  /** That subagent's own unanswered calls. */
+  own: PendingToolUse[];
+  /** `own` is all of them: none can lie before the window that was read. */
+  whole: boolean;
+  /** The unanswered calls of the lead and of every other subagent. */
+  others: () => PendingToolUse[];
+}
+
+/** How many other subagents' transcripts are read, the last written first. */
+const OTHER_AGENTS_MAX = 64;
+
+/**
+ * A subagent's calls are not in the lead's transcript: Claude Code writes them
+ * next to it, in `<transcript without .jsonl>/subagents/agent-<id>.jsonl`, where
+ * <id> is the `agent_id` its hooks carry (measured on 2.1.358: the waiting call
+ * is there within a second of its PermissionRequest). Null when that subagent
+ * has no readable transcript.
+ */
+export function readAgentToolUses(
+  leadTranscriptPath: string,
+  agentId: string,
+  maxBytes = PENDING_TOOL_USE_TAIL_BYTES,
+): AgentToolUses | null {
+  if (!/^[\w-]{1,128}$/.test(agentId) || !leadTranscriptPath.endsWith('.jsonl')) return null;
+  const dir = path.join(leadTranscriptPath.slice(0, -'.jsonl'.length), 'subagents');
+  const file = `agent-${agentId}.jsonl`;
+  const openIn = (transcriptPath: string, sidechain: boolean): OpenToolUses | null => {
+    const tail = readEntries(transcriptPath, maxBytes);
+    return tail ? openToolUses(tail.entries, { windowCut: tail.windowCut, sidechain }) : null;
+  };
+  const own = openIn(path.join(dir, file), true);
+  if (!own) return null;
+  return {
+    own: own.open,
+    whole: own.whole,
+    others: () => {
+      const written = (name: string): number => {
+        try { return fs.statSync(path.join(dir, name)).mtimeMs; } catch { return 0; }
+      };
+      const names = fs.readdirSync(dir)
+        .filter((name) => name.startsWith('agent-') && name.endsWith('.jsonl') && name !== file)
+        .map((name) => ({ name, at: written(name) }))
+        .sort((a, b) => b.at - a.at)
+        .slice(0, OTHER_AGENTS_MAX);
+      return [openIn(leadTranscriptPath, false), ...names.map(({ name }) => openIn(path.join(dir, name), true))]
+        .flatMap((found) => found?.open ?? []);
+    },
+  };
 }
 
 /**

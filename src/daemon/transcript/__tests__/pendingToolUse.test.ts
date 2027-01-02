@@ -1,9 +1,9 @@
 // The transcript's pending tool call — what a terminal_prompt binds to.
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { commandOfToolInput, latestPendingToolUse, readPendingToolUse } from '../pendingToolUse';
+import { commandOfToolInput, latestPendingToolUse, readAgentToolUses, readPendingToolUse } from '../pendingToolUse';
 
 const useEntry = (id: string, name: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
   type: 'assistant', ...extra, message: { content: [{ type: 'tool_use', id, name, input }] },
@@ -57,6 +57,47 @@ describe('readPendingToolUse', () => {
     fs.writeFileSync(file, `${lines.join('\n')}\n{"type":"assist`);
     expect(readPendingToolUse(file, 200)?.id).toBe('t9');
     expect(readPendingToolUse(path.join(dir, 'missing.jsonl'))).toBeNull();
+  });
+});
+
+describe('readAgentToolUses', () => {
+  let dir: string;
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-agent-tool-')); });
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+  const side = { isSidechain: true };
+  const write = (name: string, entries: unknown[]) => {
+    const file = path.join(dir, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, entries.map((e) => `${JSON.stringify(e)}\n`).join(''));
+    return file;
+  };
+  const prompt = { type: 'user', ...side, message: { content: 'x'.repeat(300) } };
+
+  it('reads one subagent\'s waiting calls, and who else waits', () => {
+    const lead = write('s1.jsonl', [useEntry('l1', 'Bash', { command: 'lead' }), useEntry('x1', 'Bash', { command: 'copy' }, side)]);
+    write('s1/subagents/agent-a1.jsonl', [prompt, useEntry('a0', 'Bash', { command: 'done' }, side), { ...resultEntry('a0'), ...side }, useEntry('a1', 'Bash', { command: 'mine' }, side)]);
+    write('s1/subagents/agent-b2.jsonl', [prompt, useEntry('b1', 'Bash', { command: 'theirs' }, side)]);
+    write('s1/subagents/agent-c3.jsonl', [prompt, useEntry('c1', 'Bash', { command: 'over' }, side), { ...resultEntry('c1'), ...side }]);
+    write('s1/subagents/agent-b2.meta.json', []);
+    const read = readAgentToolUses(lead, 'a1')!;
+    expect(read.own).toEqual([{ id: 'a1', name: 'Bash', input: { command: 'mine' } }]);
+    expect(read.whole).toBe(true);
+    expect(read.others().map((c) => c.id)).toEqual(['l1', 'b1']);
+  });
+
+  it('says when a call may lie before the part it read', () => {
+    const lead = write('s1.jsonl', []);
+    write('s1/subagents/agent-a1.jsonl', [prompt, useEntry('a1', 'Bash', { command: 'mine' }, side)]);
+    expect(readAgentToolUses(lead, 'a1', 200)).toMatchObject({ own: [{ id: 'a1' }], whole: false });
+  });
+
+  it('is null for an agent with no transcript of this session, and for a name that is no id', () => {
+    const lead = write('s1.jsonl', []);
+    write('s2/subagents/agent-a1.jsonl', [useEntry('a1', 'Bash', { command: 'mine' }, side)]);
+    fs.mkdirSync(path.join(dir, 's1', 'subagents'), { recursive: true });
+    for (const id of ['a1', '', '../../s2/subagents/agent-a1', 'x/../../../s2/subagents/agent-a1']) {
+      expect(readAgentToolUses(lead, id), id).toBeNull();
+    }
   });
 });
 
