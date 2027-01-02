@@ -110,6 +110,7 @@ afterEach(() => {
   resync.mockClear();
   reconnect.mockClear();
   write.mockClear();
+  vi.unstubAllGlobals();
   setDaemonModeActive(false);
 });
 
@@ -173,6 +174,29 @@ const marker = (id: string, recoveredBytes: number) => {
 };
 
 describe('useTerminal: a re-flush main started', { timeout: 60_000 }, () => {
+  it.each([
+    { image: 'bun.exe', expected: 'drag' },
+    { image: undefined, expected: 'none' },
+  ])('sets wheel tracking to $expected on PowerShell replay with child $image', async ({ image, expected }) => {
+    const id = 'wheel';
+    vi.stubGlobal('electronAPI', {
+      ...window.electronAPI, platform: 'win32',
+      pty: {
+        ...window.electronAPI.pty,
+        list: async () => [{ id, shell: 'pwsh.exe', commandRunning: false, agentProcessAlive: true }],
+        resources: async () => ({ [id]: { rss: 1, image } }),
+      },
+    });
+    await mount(id);
+    const snapshot = '\x1b[?1049h\x1b[?1002h\x1b[?1006h';
+    act(() => {
+      replay(id, snapshot);
+      marker(id, snapshot.length);
+    });
+    await settle();
+    expect(termRef?.current?.modes.mouseTrackingMode).toBe(expected);
+  });
+
   it('holds output until the re-flush lands, then repaints once, without asking for one', async () => {
     await mount('m-a');
     act(() => {
