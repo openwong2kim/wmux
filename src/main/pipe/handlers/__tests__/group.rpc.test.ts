@@ -265,6 +265,31 @@ describe('repair of a damaged list', () => {
     for (const s of [again, await reloaded(again)]) expect([readers(s, 'no-bots-yet', 'general', 50), readers(s, 'no-bots-yet', 'general', 51).length]).toEqual([[], 6]);
   });
 
+  it('a file broken or removed by hand before the repair does not bring back an older list, nor open anything', async () => {
+    const older = { version: 1, migrated: true, groups: [{ ...SHIP, memberIds: [A, B, C] }] };
+    for (const now of ['{"version":1,', null]) {
+      const store = broken({ version: 1, migrated: true, groups: [SHIP, { ...SHARED, memberIds: 'x' }] }, older);
+      if (now === null) { fs.rmSync(groupsFilePath(dir)); fs.rmSync(`${groupsFilePath(dir)}.bak`); } else fs.writeFileSync(groupsFilePath(dir), now);
+      expect(await repair(store)).toEqual({ ok: true });
+      for (const s of [store, await reloaded(store)]) {
+        expect(s.byThread('talked', CHAT)?.memberIds, String(now)).toEqual([A, B]);
+        expect(readers(s, 'talked', 'general', Date.now())).toEqual([]);
+      }
+      fs.rmSync(path.join(dir, 'factory'), { recursive: true, force: true });
+    }
+    // The whole list could not be read, and is gone now.
+    const gone = broken({ version: 1, groups: {} });
+    fs.rmSync(groupsFilePath(dir));
+    expect(await repair(gone)).toEqual({ ok: true });
+    for (const ws of WS) expect(readers(gone, ws, 'general', Date.now()), ws).toEqual([]);
+  });
+
+  it('a list whose version alone is damaged tells of its chats itself, before its backup does', async () => {
+    const store = broken({ migrated: true, groups: [{ ...SHIP, name: 'Ship now' }, { ...SHIP, id: 'grp-0000beef', threadId: 'group:grp-0000beef', name: 'New' }] }, { version: 1, migrated: true, groups: [SHIP, SHARED] });
+    expect(await repair(store)).toEqual({ ok: true });
+    expect(shown(store)).toEqual([['talked', 'own', 'Ship now', 0], ['talked', 'own', 'New', 0], ['talked', 'general', '', 0]]);
+  });
+
   it('a change that could not be saved is not dropped by reading the file again', async () => {
     const store = broken({ version: 1, migrated: true, groups: [{ ...SHIP, name: 7 }] });
     const write = vi.spyOn(fs.promises, 'rename').mockRejectedValue(Object.assign(new Error('the disk is full'), { code: 'ENOSPC' }));

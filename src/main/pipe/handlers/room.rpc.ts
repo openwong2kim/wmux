@@ -184,7 +184,11 @@ function generalOrigin(h: HopRecord, ports: WorkPorts): WorkOrigin | null {
     const before = hop.replyTo ?? hop.turnHop ?? hop.forHop ?? chain[chain.length - 1];
     if (!before) return hop.from.kind === 'bot' ? { from: hop.openedIn ?? (hop.opensThread === true ? GENERAL_THREAD : hop.threadId), ws: hop.from.workspaceId, ...(hop.askedAt !== undefined ? { at: hop.askedAt } : {}) } : null;
     const prior = ports.handoff(before);
-    if (!prior) return null;
+    if (!prior) {
+      // Gone: what a card in General kept of it, if one did.
+      const kept = ports.kept?.(`handoff:${before}`);
+      return kept?.from ? { from: kept.from, ...(kept.ws ? { ws: kept.ws } : {}), ...(kept.at !== undefined ? { at: kept.at } : {}), ...(kept.unsure ? { unsure: true } : {}) } : null;
+    }
     if (!hop.replyTo && prior.threadId !== GENERAL_THREAD) return hop.from.kind === 'bot' ? { from: GENERAL_THREAD, ws: hop.from.workspaceId, ...(hop.askedAt !== undefined ? { at: hop.askedAt } : {}) } : null;
     hop = prior;
   }

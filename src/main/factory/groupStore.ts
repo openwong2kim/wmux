@@ -196,9 +196,13 @@ export class GroupStore {
    *  group chat of its own whose workspace is not told does not come back.
    *  `unnamed`: the name for those whose name cannot be read. */
   async repair(unnamed: string): Promise<{ ok: true } | BotGroupRefusal> {
-    // It may have been put right by hand meanwhile.
     await this.persister.settled();
-    if (!this.unsaved) this.load();
+    const bak = `${this.file}.bak`;
+    const isList = (r: Record<string, unknown> | null): boolean => r?.version === GROUPS_FILE_VERSION && Array.isArray(r.groups);
+    // It may have been put right by hand meanwhile. Only the file itself is
+    // read again: its backup is older than what is here, and a file that is gone
+    // would read as no groups at all.
+    if (!this.unsaved && isList(rawList(this.file))) this.load();
     const bots = this.opts.bots?.() ?? null;
     if (!bots) return { ok: false, code: 'not_started', message: 'The bots are not loaded yet. Try again in a moment.' };
     const whole = this.unreadable !== null;
@@ -206,12 +210,13 @@ export class GroupStore {
       this.told();
       return { ok: true };
     }
-    const bak = `${this.file}.bak`;
     const raws = [this.file, bak].map(rawList);
     if (whole && raws.some((r) => typeof r?.version === 'number' && r.version > GROUPS_FILE_VERSION)) {
       return { ok: false, code: 'store_unreadable', message: 'A newer version of wmux saved the group chats. Update wmux to open them.' };
     }
-    const backup = whole && raws[1]?.version === GROUPS_FILE_VERSION && Array.isArray(raws[1].groups) ? raws[1] : null;
+    // What still tells of the chats: the file, where only its version is
+    // damaged, then its backup.
+    const told = whole ? raws.filter((r) => Array.isArray(r?.groups)) : [];
     // Both: the list may have been read from its backup, and the saves that
     // follow write over it.
     for (const file of [bak, this.file]) {
@@ -219,11 +224,10 @@ export class GroupStore {
       try {
         copyToQuarantineSync(file, 'the list of group chats, before its repair');
       } catch (err) {
-        if (file === this.file) return { ok: false, code: 'error', message: `factory/groups.json could not be copied aside, so nothing was changed: ${String(err)}` };
-        this.log(`the backup of ${path.basename(this.file)} was not copied aside: ${String(err)}`);
+        return { ok: false, code: 'error', message: `factory/${path.basename(file)} could not be copied aside, so nothing was changed: ${String(err)}` };
       }
     }
-    const entries = backup ? (backup.groups as unknown[]) : this.lost;
+    const entries = whole ? told.flatMap((r) => r!.groups as unknown[]) : this.lost;
     const at = this.now();
     const label = normalizeGroupName(unnamed) ?? 'Shared chat (repaired)';
     const put = (workspaceId: string, threadId: ThreadId, name: string, deletedAt?: unknown): void => {
@@ -231,9 +235,9 @@ export class GroupStore {
       if (this.groups.some((g) => g.id === id || (g.workspaceId === workspaceId && g.threadId === threadId))) return;
       this.groups = [...this.groups, { id, workspaceId, name, memberIds: [], threadId, createdAt: at, updatedAt: at, ...(typeof deletedAt === 'number' ? { deletedAt } : {}) }];
     };
-    // Which workspaces had a shared chat is told by a backup made after the move
+    // Which workspaces had a shared chat is told by a list saved after the move
     // of rooms into groups, and by nothing else.
-    let everywhere = whole && backup?.migrated !== true;
+    let everywhere = whole && !told.some((r) => r!.migrated === true);
     for (const entry of entries) {
       const r = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
       const thread = parseThreadId(r.threadId);

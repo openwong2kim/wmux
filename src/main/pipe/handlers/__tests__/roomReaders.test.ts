@@ -391,6 +391,9 @@ describe('who reads what in a room', () => {
       const from = { from: 'general', ws: 'ws1', at: now, bots: [abroad.id] };
       expect(write('task:t-1', 'plum late', 'main', {}, 'ws2').work).toEqual(from);
       expect(getRoomWriter()!.originInGeneral({ botId: abroad.id, workspaceId: 'ws2' }, 5, 'h-1')).toEqual(from);
+      // The next one over it too.
+      handoff('h-3', abroad, next, undefined, { opensThread: undefined, threadId: 'general', attribution: { originator: party(member), chain: ['h-1'] } });
+      expect(write('general', 'plum sent on', 'main', { refs: { handoffId: 'h-3' } }, 'ws2').work).toMatchObject({ from: 'general', ws: 'ws1', at: now });
       // One that came in a thread of its own says nothing of what was started in General on purpose.
       handoff('h-2', member, abroad, `dm:${member.id}` as ThreadId);
       write('handoff:h-2', 'plum', 'main', {}, 'ws2');
