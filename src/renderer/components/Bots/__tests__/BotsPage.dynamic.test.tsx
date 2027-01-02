@@ -1453,6 +1453,55 @@ describe('Bots page', () => {
       expect(writes.at(-1)).toBe(900);
     });
 
+    it('keeps to the message while a thread that was read before is read again', async () => {
+      await thread();
+      const key = timelineKey('w1', 'pr:github.com/acme/api#1');
+      const put = (list: RoomCard[], hasMore: boolean) => act(() => useStore.setState({ roomTimelines: { ...useStore.getState().roomTimelines, [key]: { nextSinceSeq: 0, cards: list, hasMore, loading: false } } } as never));
+      const inThread = (id: string, at: number) => card({ id, workspaceId: 'w1', actor: { kind: 'human' }, kind: 'human', threadId: 'pr:github.com/acme/api#1', title: id, at });
+      const all = [...Array.from({ length: 6 }, (_, i) => inThread(`t${i}`, 600 + i))];
+      put(all, false);
+      const writes: number[] = [];
+      const scroll = q('[data-bots-thread-panel] .wmux-bots-side-scroll')!;
+      Object.defineProperty(scroll, 'scrollHeight', { configurable: true, get: () => 900 });
+      Object.defineProperty(scroll, 'scrollTop', { configurable: true, get: () => writes.at(-1) ?? 0, set: (v: number) => { writes.push(v); } });
+      // Its first page again, then the rest.
+      put(all.slice(0, 2), true);
+      put(all, false);
+      expect(writes).toEqual([]);
+      put([...all, inThread('t-new', 700)], false);
+      expect(writes).toEqual([900]);
+    });
+
+    it('a chat that opens at a message is not pulled to its end by what is read in after', async () => {
+      const proto2 = HTMLDivElement.prototype as unknown as Record<string, unknown>;
+      let top = 0;
+      Object.defineProperty(proto2, 'scrollHeight', { configurable: true, get: () => 2000 });
+      Object.defineProperty(proto2, 'clientHeight', { configurable: true, get: () => 500 });
+      Object.defineProperty(proto2, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { top = Math.min(v, 1500); } });
+      try {
+        await openGroup('Settled on [2 Dec](wmux:message/c2)');
+        proto.scrollIntoView = () => { top = 300; };
+        await click('c2');
+        expect(top).toBe(300);
+        act(() => useStore.setState({ botWorkflows: [] } as never));
+        await act(async () => { const key = timelineKey('w1', ALL_THREADS); const tl = useStore.getState().roomTimelines[key]; useStore.setState({ roomTimelines: { ...useStore.getState().roomTimelines, [key]: { ...tl, cards: [...tl.cards, card({ workspaceId: 'w1', actor: by('w1', LEAD), title: 'one more', at: 800 })] } } } as never); });
+        expect(top).toBe(300);
+      } finally {
+        for (const k of ['scrollHeight', 'clientHeight', 'scrollTop']) delete proto2[k];
+      }
+    });
+
+    it('an answer still to come moves nobody after any other click on the page', async () => {
+      await openGroup('On [2 Dec](wmux:message/c-old)');
+      let answer: (v: unknown) => void = () => undefined;
+      message.mockImplementation(() => new Promise((done) => { answer = done; }));
+      await click('c-old');
+      // The open chat's own row: the same chat, and still a choice to stay.
+      act(() => q(GROUP_ROW)!.click());
+      await act(async () => { answer({ ok: true, conversation: { kind: 'bot', id: VERIFIER }, threadId: `dm:${VERIFIER}`, cardId: 'c-old', cards: [old('c-old', `dm:${VERIFIER}`)], earlier: false, later: false }); });
+      expect(openRowId()).toBe('group:grp-000000a1');
+    });
+
     it('closes a panel that lies over the chat to show one in the chat', async () => {
       await older();
       const panel = q('[data-bots-message-panel]')!;
